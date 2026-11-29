@@ -7,12 +7,14 @@ interface FiltersProps {
     date_end: string;
     type_sale: string;
     status: string;
+    agent: string;
   };
+  cashiers?: string[];
   onFiltersChange: (filters: any) => void;
   onReset: () => void;
 }
 
-export default function OrderFilters({ filters, onFiltersChange, onReset }: FiltersProps) {
+export default function OrderFilters({ filters, cashiers = [], onFiltersChange, onReset }: FiltersProps) {
   const filterClass =
     "px-4 py-2 bg-white border border-slate-200 rounded-lg text-sm font-medium text-slate-600 flex items-center gap-2 hover:border-blue-400 transition-all min-w-[140px] outline-none shadow-sm";
 
@@ -44,6 +46,20 @@ export default function OrderFilters({ filters, onFiltersChange, onReset }: Filt
         <option value="Paid">Pagado</option>
         <option value="Cancelled">Cancelado</option>
         <option value="PipelineFailed">Falló el proceso</option>
+      </select>
+      <select
+        className={filterClass}
+        value={filters.agent}
+        onChange={(e) => onFiltersChange({ ...filters, agent: e.target.value })}
+        aria-label="Filtrar por cajero"
+        title="Filtrar por cajero"
+      >
+        <option value="">Todos los cajeros</option>
+        {cashiers.map((cashier) => (
+          <option key={cashier} value={cashier}>
+            {cashier}
+          </option>
+        ))}
       </select>
 
       <button

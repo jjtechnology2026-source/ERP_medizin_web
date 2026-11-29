@@ -1,4 +1,4 @@
-import { useInfiniteQuery } from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { useState, useEffect, useCallback, useRef, useMemo } from "react";
 import api from "@/modules/core/api/client";
 import {
@@ -53,6 +53,11 @@ const ITEMS_PER_PAGE = 20;
 // ponytail: pre-fetch 2 pages ahead so navigation feels instant
 const PREFETCH_PAGES = 2;
 
+// The cashier filter runs over the pages already loaded, so picking one asks for the
+// rest of the filtered set instead of the first couple of pages. Bounded: the loop
+// stops the moment the backend reports no `next_cursor`.
+const CASHIER_PAGE_BUDGET = 30;
+
 export function useOrders(idGroup: string, idPharmacy: string) {
   const [filters, setFilters] = useState({
     id_group: idGroup,
@@ -61,9 +66,48 @@ export function useOrders(idGroup: string, idPharmacy: string) {
     date_end: "",
     type_sale: "",
     status: "",
+    agent: "",
   });
 
   const prefetchRemaining = useRef(0);
+
+  // The cashier dropdown lists the agents the backend knows for this scope, so a
+  // cashier with no orders on screen can still be picked. The response shape is
+  // optional on older backends; names already present in the list are merged in
+  // below, so the select is never empty for an error.
+  const cashiersQuery = useQuery({
+    queryKey: [
+      "orders-cashiers",
+      idGroup,
+      String(idPharmacy ?? ""),
+      filters.date_start,
+      filters.date_end,
+    ],
+    queryFn: async () => {
+      const body: Record<string, string> = { id_group: idGroup };
+      if (idPharmacy && idPharmacy !== "undefined") {
+        body.id_pharmacy = String(idPharmacy);
+      }
+      if (filters.date_start) {
+        body["date.start"] = businessDayStartIso(filters.date_start);
+      }
+      if (filters.date_end) {
+        body["date.end"] = businessDayEndIso(filters.date_end);
+      }
+      const response = await api.post<Array<{ name_agent?: string }>>(
+        "/admin/Orders/SearchOrdersAgents",
+        body,
+      );
+      return Array.isArray(response.data)
+        ? response.data
+            .map((row) => (row?.name_agent ?? "").trim())
+            .filter((name) => name.length > 0)
+        : [];
+    },
+    enabled: Boolean(idGroup),
+    staleTime: 60_000,
+    retry: false,
+  });
 
   // Keep id_group and id_pharmacy updated if they change from props
   useEffect(() => {
@@ -128,7 +172,9 @@ export function useOrders(idGroup: string, idPharmacy: string) {
 
   // Reset pre-fetch counter when filters change (triggers new query)
   useEffect(() => {
-    prefetchRemaining.current = PREFETCH_PAGES;
+    prefetchRemaining.current = filters.agent
+      ? CASHIER_PAGE_BUDGET
+      : PREFETCH_PAGES;
   }, [filters]);
 
   // Pre-fetch next pages automatically when data arrives
@@ -156,6 +202,17 @@ export function useOrders(idGroup: string, idPharmacy: string) {
 
   const total = query.data?.pages[0]?.total ?? 0;
 
+  // Backend agents first, then whichever names the loaded orders already carry.
+  // Sorted so the dropdown does not reshuffle while pages arrive.
+  const cashiers = useMemo(() => {
+    const names = new Set<string>(cashiersQuery.data ?? []);
+    for (const order of orders) {
+      const name = (order?.nameAgent ?? "").trim();
+      if (name) names.add(name);
+    }
+    return [...names].sort((a, b) => a.localeCompare(b));
+  }, [cashiersQuery.data, orders]);
+
   // Scope totals only need the first page: every page carries the same
   // whole-filter-set figures, so reading page 0 keeps them stable while the
   // infinite list keeps loading more rows.
@@ -171,6 +228,7 @@ export function useOrders(idGroup: string, idPharmacy: string) {
     isRefetching: query.isRefetching,
     total,
     totals,
+    cashiers,
     setFilters,
     filters,
     refresh: () => query.refetch(),

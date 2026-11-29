@@ -8,12 +8,14 @@ export interface OrderFiltersValue {
   date_end: string;
   type_sale: string;
   status: string;
+  agent: string;
 }
 
 interface MobileOrderFiltersSheetProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   filters: OrderFiltersValue;
+  cashiers?: string[];
   onFiltersChange: (filters: OrderFiltersValue) => void;
   onReset: () => void;
 }
@@ -83,6 +85,7 @@ export default function MobileOrderFiltersSheet({
   open,
   onOpenChange,
   filters,
+  cashiers = [],
   onFiltersChange,
   onReset,
 }: MobileOrderFiltersSheetProps) {
@@ -102,7 +105,7 @@ export default function MobileOrderFiltersSheet({
       open={open}
       onOpenChange={onOpenChange}
       title="Filtros de órdenes"
-      description="Fechas, tipo de entrega y estado"
+      description="Fechas, cajero, tipo de entrega y estado"
       footer={
         <div className="flex gap-2">
           <button
@@ -150,6 +153,23 @@ export default function MobileOrderFiltersSheet({
             className="min-h-12 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-base font-bold text-slate-700 outline-none focus:border-[#4A69BD] focus:ring-2 focus:ring-[#4A69BD]/20"
           />
         </label>
+
+        <div className="mt-2 border-t border-slate-100 pt-2">
+          <SectionLabel>Cajero</SectionLabel>
+        </div>
+        <select
+          value={local.agent}
+          onChange={(e) => setLocal((prev) => ({ ...prev, agent: e.target.value }))}
+          aria-label="Filtrar por cajero"
+          className="min-h-12 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-base font-bold text-slate-700 outline-none focus:border-[#4A69BD] focus:ring-2 focus:ring-[#4A69BD]/20"
+        >
+          <option value="">Todos los cajeros</option>
+          {cashiers.map((cashier) => (
+            <option key={cashier} value={cashier}>
+              {cashier}
+            </option>
+          ))}
+        </select>
 
         <div className="mt-2 border-t border-slate-100 pt-2">
           <SectionLabel>Tipo de entrega</SectionLabel>
