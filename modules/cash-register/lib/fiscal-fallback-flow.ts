@@ -591,15 +591,33 @@ export async function persistFallbackZ<
  * Solo viaja la identidad que capturo la impresion (Nº Z y serial de la maquina
  * fiscal). Sin print capturado el backend deriva todo desde las facturas del
  * dia, igual que antes. Nunca se manda `invoices`: sobreescribiria el rango real.
+ *
+ * `origen` viaja siempre y es lo que distingue una carga del libro de un Z que ya
+ * salio en papel: el backend no puede adivinarlo (un serial sintetico de la POS80
+ * parece una maquina fiscal), y el canal que imprimio si lo sabe.
  */
 export function buildZRegisterPayload(
-  captured?: { zNumber?: number | null; fiscalSerial?: string | null } | null,
+  captured?: {
+    zNumber?: number | null;
+    fiscalSerial?: string | null;
+    via?: "fiscal" | "pos80" | null;
+  } | null,
 ): CreateZReportDto {
   const payload: CreateZReportDto = {};
   const zNumber = Number(captured?.zNumber);
   if (Number.isInteger(zNumber) && zNumber > 0) payload.z_number = zNumber;
   const fiscalSerial = (captured?.fiscalSerial ?? "").trim();
   if (fiscalSerial) payload.fiscal_serial = fiscalSerial;
+  payload.origen =
+    captured?.via === "pos80"
+      ? "pos80"
+      : captured?.via === "fiscal"
+        ? "maquina_fiscal"
+        : // Sin canal declarado manda la identidad capturada: si hay serial, la
+          // maquina imprimio; sin serial el cierre sale del boton del libro.
+          fiscalSerial
+          ? "maquina_fiscal"
+          : "libro";
   return payload;
 }
 

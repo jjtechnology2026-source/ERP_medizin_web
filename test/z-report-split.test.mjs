@@ -30,17 +30,43 @@ const identity = (over = {}) => ({
 });
 
 test("registrar manda solo la identidad fiscal, nunca las facturas", () => {
-  const payload = buildZRegisterPayload({ zNumber: 42, fiscalSerial: "ABC123" });
-  assert.deepEqual(payload, { z_number: 42, fiscal_serial: "ABC123" });
+  const payload = buildZRegisterPayload({ zNumber: 42, fiscalSerial: "ABC123", via: "fiscal" });
+  assert.deepEqual(payload, {
+    z_number: 42,
+    fiscal_serial: "ABC123",
+    origen: "maquina_fiscal",
+  });
   assert.equal("invoices" in payload, false, "el registro no puede reenviar el rango de facturas");
 });
 
+test("el origen viaja siempre y dice de dónde salió el cierre", () => {
+  // Sin print previo el cierre es una carga del libro; el backend no puede
+  // adivinarlo y una fila sin origen era indistinguible de un Z ya impreso.
+  assert.equal(buildZRegisterPayload().origen, "libro");
+  assert.equal(buildZRegisterPayload(null).origen, "libro");
+  assert.equal(buildZRegisterPayload({}).origen, "libro");
+  assert.equal(
+    buildZRegisterPayload({ zNumber: 7, fiscalSerial: "Z1F1234567" }).origen,
+    "maquina_fiscal",
+    "con identidad capturada y sin canal declarado, imprimió la máquina",
+  );
+  assert.equal(
+    buildZRegisterPayload({ zNumber: 1930, fiscalSerial: "pharm-1-2026-11-14-1930", via: "pos80" }).origen,
+    "pos80",
+    "un Z de POS80 no puede etiquetarse como máquina fiscal",
+  );
+});
+
 test("registrar sin identidad capturada no inventa numeros", () => {
-  assert.deepEqual(buildZRegisterPayload(), {});
-  assert.deepEqual(buildZRegisterPayload(null), {});
-  assert.deepEqual(buildZRegisterPayload({}), {});
-  assert.deepEqual(buildZRegisterPayload({ zNumber: 0, fiscalSerial: "  " }), {});
-  assert.deepEqual(buildZRegisterPayload({ zNumber: Number.NaN, fiscalSerial: "" }), {});
+  const sinNumeros = { origen: "libro" };
+  assert.deepEqual(buildZRegisterPayload(), sinNumeros);
+  assert.deepEqual(buildZRegisterPayload(null), sinNumeros);
+  assert.deepEqual(buildZRegisterPayload({}), sinNumeros);
+  assert.deepEqual(buildZRegisterPayload({ zNumber: 0, fiscalSerial: "  " }), sinNumeros);
+  assert.deepEqual(
+    buildZRegisterPayload({ zNumber: Number.NaN, fiscalSerial: "" }),
+    sinNumeros,
+  );
 });
 
 test("la identidad del ultimo print se guarda por farmacia y gana la ultima", () => {

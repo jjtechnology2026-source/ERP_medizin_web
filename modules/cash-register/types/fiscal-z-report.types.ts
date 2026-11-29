@@ -137,6 +137,12 @@ export interface CreateZReportDto {
   z_number?: number | null;
   fiscal_serial?: string | null;
   fiscal_date?: string;
+  /**
+   * De dónde salió este cierre. Sin este dato el backend deduce `libro` cuando no
+   * hay identidad fiscal, pero no puede distinguir una máquina fiscal de la POS80:
+   * eso lo sabe el canal que imprimió.
+   */
+  origen?: "libro" | "maquina_fiscal" | "pos80";
   invoices?: {
     count: number;
     doc_from: string;
