@@ -5,6 +5,7 @@ import { useCurrencyStore } from "@/modules/core/store/currency.store";
 import { useCurrentOrderStore } from "@/modules/cash-register/store/current-order.store";
 import { useAuthStore } from "@/modules/auth/store/useAuthStore";
 import { resolveModoFacturacion } from "@/modules/auth/api/auth.services";
+import { resolveNotaCreditoPaymentMethod } from "@/modules/facturas/lib/nota-credito-flow";
 import fiscalPrinterClient from "@/modules/cash-register/api/fiscal-printer-client";
 import { buildFiscalPayload } from "@/modules/cash-register/lib/fiscal-payload";
 import { reconcileFiscalTotal } from "@/modules/cash-register/lib/money";
@@ -769,6 +770,36 @@ export const useCashierWorkflowStore = create<CashierWorkflowStore>((set, get) =
       const invoice = get().sessionInvoices.find((i) => i.id === invoiceId);
       if (!invoice) throw new Error("Factura no encontrada");
 
+      // La NC devuelve el dinero por donde entro: hereda el metodo de la venta
+      // que acredita. Mandarlo como EFECTIVO le restaba al cajon un monto que
+      // nunca recibio y el arqueo no podia cuadrar.
+      //
+      // Si no se pueden leer los pagos NO se adivina: una nota de credito queda
+      // escrita con el metodo equivocado y descuadra el cierre igual. Se corta.
+      let transacciones: Parameters<typeof resolveNotaCreditoPaymentMethod>[0] = null;
+      try {
+        const detalle = await cashierAccountantService.fetchInvoiceDetail(invoiceId);
+        transacciones = detalle.transacciones;
+      } catch {
+        set({
+          isSubmitting: false,
+          errorMessage:
+            "No se pudieron leer los pagos de la factura. No se emitió la nota de crédito para no registrarla con un método de pago equivocado. Intente nuevamente.",
+        });
+        return;
+      }
+      const metodoPago = resolveNotaCreditoPaymentMethod(transacciones);
+      if (metodoPago === null) {
+        // Hay pagos pero ninguno reconocible: sin UI donde corregirlo, suponer
+        // "Efectivo" descuadra el cajon. Mejor no emitir.
+        set({
+          isSubmitting: false,
+          errorMessage:
+            "No se pudo determinar el método de pago de esta factura. No se emitió la nota de crédito para no descuadrar la caja.",
+        });
+        return;
+      }
+
       await cashierAccountantService.createCreditNote({
         factura_id: invoiceId,
         sesion_caja_id: activeSession.id,
@@ -782,7 +813,7 @@ export const useCashierWorkflowStore = create<CashierWorkflowStore>((set, get) =
           precio_unitario_ves: l.unitPriceVes,
           iva_porcentaje: l.vatPercentage,
         })),
-        movimientos_caja: [{ moneda: "VES", monto_original: invoice.totalVes, metodo_pago: "EFECTIVO" }],
+        movimientos_caja: [{ moneda: "VES", monto_original: invoice.totalVes, metodo_pago: metodoPago }],
       });
       set({ isSubmitting: false, infoMessage: "Nota de crédito emitida" });
       await get().load();

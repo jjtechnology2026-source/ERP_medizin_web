@@ -408,3 +408,168 @@ export function computeNotaCreditoSelectionTotals(
     detalles,
   };
 }
+
+// ---------------------------------------------------------------------------
+// Metodo de pago de la nota de credito.
+//
+// Regla: la nota de credito devuelve el dinero POR DONDE ENTRO. Hereda el
+// metodo de la venta que acredita; nunca arranca en "Efectivo" porque eso le
+// resta al cajon de efectivo un monto que ese cajon nunca recibio y el arqueo
+// no puede cuadrar (caso real: FarmaDeTodos Vista Mar, 29-11-2026).
+//
+// Sigue siendo puro: sin React, sin DOM, sin red.
+// ---------------------------------------------------------------------------
+
+/** Metodos que el sistema guarda en `transaccion.metodo_pago` y ofrece el dialogo. */
+export const NOTA_CREDITO_METODOS = [
+  "Efectivo",
+  "TarjetaDebito",
+  "TarjetaCredito",
+  "Transferencia",
+  "Cheque",
+  "PagoMovil",
+  "Biopago",
+  // Modelos de venta que el backend tambien persiste, en mayusculas con guion
+  // bajo. Si faltan aca, la NC los guarda como Efectivo: el mismo bug, otro metodo.
+  "DivisaElectronica",
+  "Cashea",
+  "Credito",
+  "SaldoFavor",
+] as const;
+
+/**
+ * Default SOLO para facturas viejas sin transacciones usables: es el valor
+ * historico del dialogo y no se puede deducir otro desde los datos.
+ */
+export const NOTA_CREDITO_METODO_FALLBACK = "Efectivo";
+
+/** Campos de un pago de la factura que necesita la herencia del metodo. */
+export interface NotaCreditoPagoSource {
+  metodo_pago?: unknown;
+  metodoPago?: unknown;
+  monto_ves?: number | string | null;
+  monto_original?: number | string | null;
+  /** El camino de caja entrega los montos en camelCase. */
+  montoVes?: number | string | null;
+  montoOriginal?: number | string | null;
+  /** Moneda del pago y tasa: sin esto un monto en divisa se compara como Bs. */
+  moneda?: string | null;
+  tasa_cambio?: number | string | null;
+  tasaCambio?: number | string | null;
+}
+
+/** Categoria de pago que acepta la impresora/servicio fiscal. */
+export type FiscalUnitMethod =
+  | "cash"
+  | "card"
+  | "credit_card"
+  | "transfer"
+  | "mobile_payment"
+  | "other";
+
+/**
+ * Lee el metodo de un pago. La API lo entrega como string, pero la fila cruda de
+ * SurrealDB es un enum de una sola clave (`{ TarjetaDebito: {} }`): las dos
+ * formas se leen, y cualquier otra cosa se descarta en vez de inventar un metodo.
+ */
+function readMetodoPago(value: unknown): string | null {
+  if (typeof value === "string") {
+    const texto = value.trim();
+    return texto || null;
+  }
+  if (value && typeof value === "object" && !Array.isArray(value)) {
+    const clave = Object.keys(value as Record<string, unknown>)[0];
+    return typeof clave === "string" && clave.trim() ? clave.trim() : null;
+  }
+  return null;
+}
+
+/**
+ * Normaliza un metodo escrito de cualquier forma al nombre canonico, o null si
+ * no es uno de los metodos conocidos. Desconocido NO es Efectivo: es null, para
+ * que el llamador decida el default en vez de atribuirle el dinero al cajon.
+ */
+function canonicalMetodo(metodo: string | null): string | null {
+  if (!metodo) return null;
+  const clave = metodo.toLowerCase().replace(/[\s_-]/g, "");
+  for (const conocido of NOTA_CREDITO_METODOS) {
+    if (conocido.toLowerCase() === clave) return conocido;
+  }
+  return null;
+}
+
+/**
+ * Valor del pago en bolivares. `monto_ves` ya viene en Bs; un `monto_original` en
+ * divisa se lleva a Bs con su tasa. Comparar el numero crudo de un pago en USD
+ * contra uno en Bs elige el canal equivocado en facturas mixtas.
+ */
+function montoEnBs(pago: NotaCreditoPagoSource): number {
+  const enBs = pago?.monto_ves ?? pago?.montoVes;
+  if (enBs != null) return Number(enBs) || 0;
+
+  const original = Number(pago?.monto_original ?? pago?.montoOriginal ?? 0) || 0;
+  const moneda = String(pago?.moneda ?? "").trim().toUpperCase();
+  const tasa = Number(pago?.tasa_cambio ?? pago?.tasaCambio ?? 0) || 0;
+  return moneda === "USD" && tasa > 0 ? original * tasa : original;
+}
+
+/**
+ * Metodo con el que se debe registrar la nota de credito: el de la venta que se
+ * acredita. Los pagos partidos del mismo canal se suman y gana el de mayor valor
+ * en Bs.
+ *
+ * Devuelve `null` cuando la factura TIENE pagos pero ninguno es un metodo
+ * conocido: ahi no se sabe por donde entro el dinero y suponer "Efectivo" le
+ * resta al cajon un monto que nunca recibio. El default solo aplica a facturas
+ * viejas sin transacciones, donde no hay nada que deducir.
+ */
+export function resolveNotaCreditoPaymentMethod(
+  transacciones?: readonly NotaCreditoPagoSource[] | null,
+  fallback: string = NOTA_CREDITO_METODO_FALLBACK,
+): string | null {
+  if (!Array.isArray(transacciones) || transacciones.length === 0) return fallback;
+
+  const totales = new Map<string, number>();
+  for (const pago of transacciones) {
+    const metodo = canonicalMetodo(readMetodoPago(pago?.metodo_pago ?? pago?.metodoPago));
+    if (!metodo) continue;
+    totales.set(metodo, (totales.get(metodo) ?? 0) + montoEnBs(pago));
+  }
+  if (totales.size === 0) return null;
+
+  let mejor: string | null = null;
+  let mejorMonto = Number.NEGATIVE_INFINITY;
+  for (const [metodo, monto] of totales) {
+    if (monto > mejorMonto) {
+      mejorMonto = monto;
+      mejor = metodo;
+    }
+  }
+  return mejor;
+}
+
+/**
+ * Traduce el metodo heredado a la categoria que entiende la maquina fiscal. Sin
+ * coincidencia devuelve `other`: el comprobante fiscal nunca debe declarar
+ * "efectivo" un pago que se hizo por otro canal.
+ *
+ * Acepta tambien el enum crudo de SurrealDB (`{ PagoMovil: {} }`): el llamador le
+ * pasa `transaccion.metodo_pago` sin normalizar y tirar aca un TypeError aborta
+ * la emision fiscal.
+ */
+export function mapMetodoPagoToFiscalUnit(metodo?: unknown): FiscalUnitMethod {
+  switch (canonicalMetodo(readMetodoPago(metodo))) {
+    case "Efectivo":
+      return "cash";
+    case "TarjetaDebito":
+      return "card";
+    case "TarjetaCredito":
+      return "credit_card";
+    case "Transferencia":
+      return "transfer";
+    case "PagoMovil":
+      return "mobile_payment";
+    default:
+      return "other";
+  }
+}

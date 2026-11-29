@@ -16,6 +16,8 @@ import {
   validateNotaCreditoLineSelection,
   computeNotaCreditoLineTotal,
   computeNotaCreditoSelectionTotals,
+  resolveNotaCreditoPaymentMethod,
+  mapMetodoPagoToFiscalUnit,
 } from "../modules/facturas/lib/nota-credito-flow.ts";
 
 // --- Persistencia fallida: nunca exito, nunca impresion ---
@@ -388,4 +390,122 @@ test("el total ignora las lineas seleccionadas con cantidad invalida", () => {
   assert.equal(totales.totalVes, 6775.95 + 20880.0 + 3927.26);
   assert.notEqual(validateNotaCreditoLine(lineas[0]), null);
   assert.equal(validateNotaCreditoLine(lineas[1]), null);
+});
+
+// ---------------------------------------------------------------------------
+// Metodo de pago de la nota de credito: lo dicta la venta que se acredita.
+//
+// Caso real de produccion (FarmaDeTodos Vista Mar, 29-11-2026): la venta se
+// cobro con TarjetaDebito el 28-11 y la nota de credito del 29-11 se guardo
+// como "Efectivo" porque el dialogo arrancaba con ese default. El cuadre le
+// resto 7.790,45 Bs al cajon de efectivo, que nunca habia recibido ese dinero,
+// y el arqueo no pudo cuadrar. La regla: la NC hereda el metodo de la venta.
+// ---------------------------------------------------------------------------
+
+test("la NC hereda el metodo de la venta acreditada, no el default Efectivo", () => {
+  const metodo = resolveNotaCreditoPaymentMethod([
+    { metodo_pago: "TarjetaDebito", monto_ves: 7790.45 },
+  ]);
+
+  assert.equal(metodo, "TarjetaDebito");
+  assert.notEqual(metodo, "Efectivo");
+});
+
+test("con varios pagos hereda el del mayor monto", () => {
+  const metodo = resolveNotaCreditoPaymentMethod([
+    { metodo_pago: "Efectivo", monto_ves: 500 },
+    { metodo_pago: "PagoMovil", monto_ves: 7790.45 },
+    { metodo_pago: "Biopago", monto_ves: 300 },
+  ]);
+
+  assert.equal(metodo, "PagoMovil");
+});
+
+test("una factura vieja sin transacciones mantiene el default historico Efectivo", () => {
+  for (const transacciones of [undefined, null, []]) {
+    assert.equal(resolveNotaCreditoPaymentMethod(transacciones), "Efectivo");
+    assert.equal(resolveNotaCreditoPaymentMethod(transacciones, "TarjetaCredito"), "TarjetaCredito");
+  }
+});
+
+test("si HAY pagos pero ninguno usable no se adivina: devuelve null, no Efectivo", () => {
+  // Atribuirle el dinero al cajon sin saber por donde entro es justo el bug
+  // original. null obliga al llamador a cortar o a preguntar, nunca a suponer.
+  assert.equal(resolveNotaCreditoPaymentMethod([{ metodo_pago: "Criptomoneda", monto_ves: 100 }]), null);
+  assert.equal(resolveNotaCreditoPaymentMethod([{ metodo_pago: "   ", monto_ves: 10 }]), null);
+  assert.equal(resolveNotaCreditoPaymentMethod([{ monto_ves: 10 }]), null);
+});
+
+test("un pago en divisa se compara por su valor real en Bs, no por el numero crudo", () => {
+  // 10 USD a 900 Bs son 9.000 Bs: tiene que ganarle a 500 Bs en efectivo.
+  assert.equal(
+    resolveNotaCreditoPaymentMethod([
+      { metodo_pago: "Efectivo", monto_original: 500, moneda: "VES" },
+      { metodo_pago: "TarjetaCredito", monto_original: 10, moneda: "USD", tasa_cambio: 900 },
+    ]),
+    "TarjetaCredito",
+  );
+});
+
+test("los pagos partidos del mismo metodo se suman antes de comparar", () => {
+  // 4.000 + 4.000 en pago movil le ganan a 5.000 en efectivo.
+  assert.equal(
+    resolveNotaCreditoPaymentMethod([
+      { metodo_pago: "PagoMovil", monto_ves: 4000 },
+      { metodo_pago: "Efectivo", monto_ves: 5000 },
+      { metodo_pago: "PagoMovil", monto_ves: 4000 },
+    ]),
+    "PagoMovil",
+  );
+});
+
+test("acepta el enum de la base (objeto de una clave) sin perder el metodo", () => {
+  assert.equal(resolveNotaCreditoPaymentMethod([{ metodo_pago: { PagoMovil: {} }, monto_ves: 100 }]), "PagoMovil");
+});
+
+test("el metodo heredado llega a la impresora fiscal con su categoria real", () => {
+  // Antes todo pago de una NC se mandaba como "cash": la maquina imprimia
+  // efectivo aunque la venta hubiera sido con tarjeta o pago movil.
+  assert.equal(mapMetodoPagoToFiscalUnit("PagoMovil"), "mobile_payment");
+  assert.equal(mapMetodoPagoToFiscalUnit("TarjetaDebito"), "card");
+  assert.equal(mapMetodoPagoToFiscalUnit("TarjetaCredito"), "credit_card");
+  assert.equal(mapMetodoPagoToFiscalUnit("Transferencia"), "transfer");
+  assert.equal(mapMetodoPagoToFiscalUnit("Biopago"), "other");
+  assert.equal(mapMetodoPagoToFiscalUnit("Efectivo"), "cash");
+});
+
+test("un metodo que la maquina fiscal no conoce no se imprime como efectivo", () => {
+  assert.equal(mapMetodoPagoToFiscalUnit("Criptomoneda"), "other");
+  assert.equal(mapMetodoPagoToFiscalUnit(undefined), "other");
+});
+
+test("S1: tambien hereda los metodos que la base guarda en mayusculas con guion bajo", () => {
+  // Modelos de venta reales del backend (model_accountant.rs): si no estan en la
+  // lista canonica, la NC los vuelve a guardar como Efectivo. Mismo bug, otro metodo.
+  for (const metodo of ["DIVISA_ELECTRONICA", "CASHEA", "CREDITO", "SALDO_FAVOR"]) {
+    assert.notEqual(
+      resolveNotaCreditoPaymentMethod([{ metodo_pago: metodo, monto_ves: 100 }]),
+      "Efectivo",
+      `${metodo} no debe acreditarse como Efectivo`,
+    );
+  }
+  assert.equal(resolveNotaCreditoPaymentMethod([{ metodo_pago: "DIVISA_ELECTRONICA", monto_ves: 100 }]), "DivisaElectronica");
+  assert.equal(resolveNotaCreditoPaymentMethod([{ metodo_pago: "CASHEA", monto_ves: 100 }]), "Cashea");
+});
+
+test("S1: gana el mayor monto aunque el pago venga en camelCase (camino de caja)", () => {
+  assert.equal(
+    resolveNotaCreditoPaymentMethod([
+      { metodoPago: "Efectivo", montoVes: 500 },
+      { metodoPago: "PagoMovil", montoVes: 7790.45 },
+    ]),
+    "PagoMovil",
+  );
+});
+
+test("el enum crudo de la base no rompe la emision fiscal", () => {
+  // mapMetodoPagoToFiscalUnit recibe t.metodo_pago tal cual: si llega como objeto
+  // de una clave, antes lanzaba TypeError y abortaba la impresion de la NC.
+  assert.equal(mapMetodoPagoToFiscalUnit({ PagoMovil: {} }), "mobile_payment");
+  assert.equal(mapMetodoPagoToFiscalUnit({ Efectivo: {} }), "cash");
 });

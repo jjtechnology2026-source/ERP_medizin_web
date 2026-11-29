@@ -25,6 +25,9 @@ import {
   validateNotaCreditoLineSelection,
   computeNotaCreditoLineTotal,
   computeNotaCreditoSelectionTotals,
+  resolveNotaCreditoPaymentMethod,
+  mapMetodoPagoToFiscalUnit,
+  NOTA_CREDITO_METODO_FALLBACK,
 } from "../lib/nota-credito-flow";
 import type { FacturaListItem, FacturaDetail } from "../types";
 
@@ -81,6 +84,7 @@ async function emitirNotaCreditoFiscal(
   detalles: NotaCreditoDetallePayload[],
   lineas: NotaCreditoLineSelection[],
   totalVes: number,
+  metodoPagoFallback: string,
 ): Promise<void> {
   const rif = parseRif(detail.cliente_rif || "");
   const productoPorDetalle = new Map(lineas.map((l) => [l.detalleFacturaId, l.productoId]));
@@ -104,12 +108,12 @@ async function emitirNotaCreditoFiscal(
     })),
     payments: detail.transacciones?.length
       ? detail.transacciones.map((t) => ({
-          method: "cash" as const,
+          method: mapMetodoPagoToFiscalUnit(t.metodo_pago ?? metodoPagoFallback),
           amount: toBs2(t.monto_original || t.monto_ves),
           currency: (t.moneda === "USD" ? "USD" : "VES") as "VES" | "USD",
           ...(t.moneda === "USD" && t.tasa_cambio ? { exchange_rate: t.tasa_cambio } : {}),
         }))
-      : [{ method: "cash" as const, amount: toBs2(totalVes), currency: "VES" as const }],
+      : [{ method: mapMetodoPagoToFiscalUnit(metodoPagoFallback), amount: toBs2(totalVes), currency: "VES" as const }],
     prices_include_tax: true,
     dry_run: false,
     affected_fiscal_number: detail.numero_control,
@@ -150,6 +154,14 @@ export default function FacturaNotaCreditoDialog({ factura, onClose, onSuccess, 
       .then((d) => {
         setDetail(d);
         setLineas(buildNotaCreditoLineSelection(d.detalles));
+        // La nota devuelve el dinero por donde entro: hereda el metodo de la
+        // venta que acredita. Arrancar en "Efectivo" le restaba al cajon de
+        // efectivo un monto que nunca recibio y el arqueo no cuadraba.
+        // Un `null` significa "hay pagos pero ninguno reconocible": aca hay un
+        // operador mirando el selector, asi que se muestra el default editable.
+        setMetodoPago(
+          resolveNotaCreditoPaymentMethod(d.transacciones) ?? NOTA_CREDITO_METODO_FALLBACK,
+        );
         setStep("form");
       })
       .catch(() => {
@@ -347,7 +359,7 @@ export default function FacturaNotaCreditoDialog({ factura, onClose, onSuccess, 
     }
 
     try {
-      await emitirNotaCreditoFiscal(detail, motivo.trim(), seleccion.detalles, lineas, totalVes);
+      await emitirNotaCreditoFiscal(detail, motivo.trim(), seleccion.detalles, lineas, totalVes, metodoPago);
     } catch (e) {
       console.error("❌ [FacturaNotaCreditoDialog] Impresión fiscal de la NC falló:", e);
       applyDecision(
@@ -595,6 +607,7 @@ export default function FacturaNotaCreditoDialog({ factura, onClose, onSuccess, 
                     <option value="Efectivo">Efectivo</option>
                     <option value="TarjetaDebito">Tarjeta Débito</option>
                     <option value="TarjetaCredito">Tarjeta Crédito</option>
+                    <option value="PagoMovil">Pago Móvil</option>
                     <option value="Transferencia">Transferencia</option>
                     <option value="Cheque">Cheque</option>
                     <option value="Biopago">Biopago</option>
