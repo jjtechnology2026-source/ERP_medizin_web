@@ -2,7 +2,12 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { buildZRegisterPayload } from "../modules/cash-register/lib/fiscal-fallback-flow.ts";
-import { recordLastZPrint, readLastZPrint } from "../modules/cash-register/lib/fiscal-fallback.ts";
+import {
+  readBookRegistration,
+  recordBookRegistration,
+  recordLastZPrint,
+  readLastZPrint,
+} from "../modules/cash-register/lib/fiscal-fallback.ts";
 
 // S4: imprimir el reporte Z y registrarlo en el libro de ventas son dos
 // operaciones distintas. Imprimir nunca registra; registrar nunca imprime.
@@ -54,6 +59,70 @@ test("sin storage o con basura no explota y devuelve null", () => {
   assert.equal(readLastZPrint("", memStorage()), null);
   const corrupt = { getItem: () => "{no es json", setItem: () => {} };
   assert.equal(readLastZPrint("pharm-1", corrupt), null);
+});
+
+test("la carga del libro se recuerda por farmacia y fecha fiscal", () => {
+  const storage = memStorage();
+  recordBookRegistration(
+    { pharmacyId: "pharm-1", fiscalDate: "2026-11-14", zNumber: 42, registeredAt: "2026-11-14T23:00:00.000Z" },
+    storage,
+  );
+  recordBookRegistration(
+    { pharmacyId: "pharm-2", fiscalDate: "2026-11-14", zNumber: 9, registeredAt: "2026-11-14T10:00:00.000Z" },
+    storage,
+  );
+  recordBookRegistration(
+    { pharmacyId: "pharm-1", fiscalDate: "2026-11-15", zNumber: 43, registeredAt: "2026-11-15T10:00:00.000Z" },
+    storage,
+  );
+
+  assert.equal(readBookRegistration("pharm-1", storage)?.fiscalDate, "2026-11-15", "gana la ultima carga");
+  assert.equal(readBookRegistration("pharm-2", storage)?.fiscalDate, "2026-11-14");
+  assert.equal(readBookRegistration("pharm-3", storage), null, "no se filtra la carga de otra farmacia");
+  assert.equal(readBookRegistration("", storage), null);
+  assert.equal(
+    readBookRegistration("pharm-1", { getItem: () => "{no es json", setItem: () => {} }),
+    null,
+  );
+});
+
+// La evidencia local tiene que llegar al aviso: si el registro del libro no se
+// guarda, o la tarjeta no lo lee, el aviso falso vuelve.
+test("la evidencia del libro llega desde el registro hasta el aviso", () => {
+  const dialog = readFileSync(
+    new URL("../modules/cash-register/components/ZReportDialog.tsx", import.meta.url),
+    "utf8",
+  );
+  assert.match(dialog, /recordBookRegistration/, "registrar el libro tiene que dejar la evidencia local");
+
+  const card = readFileSync(
+    new URL("../modules/settings/components/FiscalConfigCard.tsx", import.meta.url),
+    "utf8",
+  );
+  assert.match(card, /readBookRegistration/, "la tarjeta tiene que leer esa evidencia");
+  assert.match(card, /operation: target/, "la verificacion tiene que saber si va a imprimir o registrar");
+
+  // El aviso no se suprime: cambia el texto cuando la fila es la carga del libro.
+  const warning = readFileSync(
+    new URL("../modules/cash-register/components/ZReportDayWarningDialog.tsx", import.meta.url),
+    "utf8",
+  );
+  assert.match(warning, /result\.bookOnly/, "el aviso tiene que explicar la carga del libro");
+  assert.match(warning, /Sí, sacar el reporte Z/, "el aviso sigue pidiendo confirmacion");
+});
+
+// Cada operacion pide confirmacion explicita antes de abrir el dialogo del Z.
+test("las dos operaciones piden confirmacion", () => {
+  const card = readFileSync(
+    new URL("../modules/settings/components/FiscalConfigCard.tsx", import.meta.url),
+    "utf8",
+  );
+  assert.match(card, /<ZReportConfirmDialog\s+mode=\{/, "falta el modal de confirmacion");
+  assert.doesNotMatch(
+    card,
+    /onClick=\{\(\) => setShowZReport\(/,
+    "ningun boton puede abrir el dialogo sin confirmar",
+  );
 });
 
 // El componente y la tarjeta no son ejecutables en node --test (JSX), asi que el

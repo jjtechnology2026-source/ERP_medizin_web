@@ -13,7 +13,9 @@ import { useAuthStore } from "@/modules/auth/store/useAuthStore";
 import { useCashierWorkflowStore } from "@/modules/cash-register/store/cashier-workflow.store";
 import { useCurrencyStore } from "@/modules/core/store/currency.store";
 import {
+  caracasCalendarDate,
   readLastZPrint,
+  recordBookRegistration,
   recordFallbackZ,
   recordLastZPrint,
   type ZPrintedIdentity,
@@ -58,6 +60,30 @@ function todayUtcDate(): string {
 function formatMoney(value: number | null | undefined): string {
   if (value == null || Number.isNaN(value)) return "—";
   return `Bs ${value.toLocaleString("es-VE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+}
+
+/**
+ * Deja constancia de que el libro del dia se cargo desde esta terminal. El aviso
+ * de "ya se emitio un Z hoy" lee la fila que deja esta carga: sin esta marca
+ * confundiria "el dia esta en el libro" con "el papel ya salio".
+ */
+function rememberBookRegistration(
+  pharmacyId: string,
+  report: Pick<CreatedZReport, "zNumber" | "fiscalDate">,
+) {
+  // La fecha fiscal es el dia calendario de Caracas, igual que el Z de la POS80:
+  // un ISO en UTC a las 21:00 locales ya es el dia siguiente y guardaria la
+  // carga del libro bajo la fecha equivocada.
+  const fiscalDate =
+    String(report.fiscalDate ?? "")
+      .trim()
+      .slice(0, 10) || caracasCalendarDate();
+  recordBookRegistration({
+    pharmacyId,
+    fiscalDate,
+    zNumber: Number.isInteger(report.zNumber) ? report.zNumber : null,
+    registeredAt: new Date().toISOString(),
+  });
 }
 
 export default function ZReportDialog({ onClose, mode }: ZReportDialogProps) {
@@ -298,6 +324,7 @@ export default function ZReportDialog({ onClose, mode }: ZReportDialogProps) {
       });
     }
 
+    rememberBookRegistration(pharmacyId, result.report);
     setReport(result.report);
     setStep("result");
   }, [pharmacyId]);
@@ -376,6 +403,7 @@ export default function ZReportDialog({ onClose, mode }: ZReportDialogProps) {
         return;
       }
 
+      rememberBookRegistration(pharmacyId, result.report);
       setReport(result.report);
       setStep("result");
     },

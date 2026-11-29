@@ -128,6 +128,85 @@ test("S12: el serial sintetico de un Z de POS80 no se toma como serial de maquin
   assert.equal(usableMachineSerial(null, PHARM), null);
 });
 
+// S13: sacar el libro de venta NO es haber sacado el Z. Si esta terminal ya
+// cargo el libro del dia y nunca imprimio, el aviso no puede acusar "ya se
+// emitio un Z": es exactamente el caso del operador que registra el libro y
+// recien despues imprime su primer Z del dia. El aviso sigue apareciendo (la
+// impresion no se puede deshacer), pero con el hecho real, no con una acusacion.
+const bookOnly = { printedToday: false, bookRegisteredToday: true };
+
+test("S13: imprimir el primer Z avisa que el libro esta cargado, no que el Z salio", () => {
+  const r = evaluateZReportDayGuard(
+    input({ operation: "print", evidence: bookOnly, reports: [report()] }),
+  );
+
+  assert.equal(r.status, "duplicate", "el aviso no se puede suprimir: pide confirmacion");
+  assert.equal(r.bookOnly, true, "el hecho real es la carga del libro");
+  assert.equal(r.match?.zNumber, 42, "la evidencia del libro no se descarta");
+  assert.equal(r.todayCount, 1);
+});
+
+test("S14: despues de imprimir en esta terminal el aviso vuelve a ser el duro", () => {
+  const r = evaluateZReportDayGuard(
+    input({
+      operation: "print",
+      evidence: { printedToday: true, bookRegisteredToday: true },
+      reports: [report()],
+    }),
+  );
+
+  assert.equal(r.status, "duplicate");
+  assert.equal(r.bookOnly, false);
+  assert.equal(r.matchedBy, "serial");
+});
+
+test("S15: un Z que salio por la POS80 nunca se explica con el libro", () => {
+  const r = evaluateZReportDayGuard(
+    input({
+      operation: "print",
+      evidence: bookOnly,
+      reports: [report({ zNumber: 1930, fiscalSerial: `${PHARM}-${HOY}-1930` })],
+    }),
+  );
+
+  assert.equal(r.status, "duplicate", "el papel ya salio: el aviso duro tiene que quedar");
+  assert.equal(r.matchedBy, "fallback");
+  assert.equal(r.bookOnly, false);
+});
+
+test("S16: registrar dos veces el libro el mismo dia no se explica con el libro", () => {
+  const r = evaluateZReportDayGuard(
+    input({ operation: "register", evidence: bookOnly, reports: [report()] }),
+  );
+
+  assert.equal(r.status, "duplicate");
+  assert.equal(r.bookOnly, false);
+});
+
+test("S17: sin evidencia local (otra terminal) el aviso sigue siendo el conservador", () => {
+  const r = evaluateZReportDayGuard(input({ operation: "print", reports: [report()] }));
+
+  assert.equal(r.status, "duplicate");
+  assert.equal(r.bookOnly, false);
+});
+
+test("S18: en alcance farmacia el aviso no se suprime aunque el libro se haya cargado", () => {
+  // Serial ilegible: la fila del dia puede ser el Z de otra caja. Frenar es
+  // obligatorio; lo unico que cambia es el texto.
+  const r = evaluateZReportDayGuard(
+    input({
+      operation: "print",
+      evidence: bookOnly,
+      machineSerial: null,
+      reports: [report({ fiscalSerial: "Z9X9999999" })],
+    }),
+  );
+
+  assert.equal(r.status, "duplicate");
+  assert.equal(r.scope, "pharmacy");
+  assert.equal(r.bookOnly, true, "el texto explica la carga del libro");
+});
+
 test("S10: la orquestacion degrada a farmacia si la impresora no responde", async () => {
   const r = await resolveZReportDayGuard({
     pharmacyId: PHARM,

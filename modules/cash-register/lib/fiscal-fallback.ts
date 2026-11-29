@@ -351,3 +351,79 @@ export function readLastZPrint(
   if (!pharmacyId) return null;
   return readLastPrints(storage).find((entry) => entry.pharmacyId === pharmacyId) ?? null;
 }
+
+const BOOK_REGISTRATION_STORAGE_KEY = "book-registration";
+
+/**
+ * Ultima vez que ESTE navegador cargo el libro de ventas de una farmacia.
+ *
+ * Existe por un falso positivo real: cargar el libro crea la fila del Z del dia
+ * en el backend (sin imprimir nada), y el aviso de "ya se emitio un Z hoy"
+ * leia esa fila como si el papel ya hubiera salido. Con este registro la
+ * verificacion puede distinguir "el dia ya esta en el libro" de "el Z ya se
+ * imprimio en esta caja". Mismo limite conocido que el resto de los registros
+ * locales: vive en el navegador de esta terminal, no se comparte entre equipos.
+ */
+export interface BookRegistration {
+  pharmacyId: string;
+  /** Fecha fiscal (calendario Caracas) del libro que se cargo. */
+  fiscalDate: string;
+  zNumber: number | null;
+  /** ISO de cuando se cargo. */
+  registeredAt: string;
+}
+
+function readBookRegistrations(
+  storage?: Pick<Storage, "getItem" | "setItem">,
+): BookRegistration[] {
+  const s =
+    storage ??
+    (typeof localStorage !== "undefined" ? localStorage : undefined);
+  if (!s) return [];
+  try {
+    const raw = s.getItem(BOOK_REGISTRATION_STORAGE_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (entry): entry is BookRegistration =>
+        !!entry &&
+        typeof entry === "object" &&
+        typeof entry.pharmacyId === "string" &&
+        typeof entry.fiscalDate === "string",
+    );
+  } catch {
+    return [];
+  }
+}
+
+/** Guarda la carga del libro: una entrada por farmacia, gana la ultima. */
+export function recordBookRegistration(
+  entry: BookRegistration,
+  storage?: Pick<Storage, "getItem" | "setItem">,
+): void {
+  const s =
+    storage ??
+    (typeof localStorage !== "undefined" ? localStorage : undefined);
+  if (!s) return;
+  const list = readBookRegistrations(s).filter(
+    (item) => item.pharmacyId !== entry.pharmacyId,
+  );
+  list.push(entry);
+  // La carga del libro YA quedo hecha en el backend: un almacenamiento lleno o
+  // bloqueado no puede tumbar el registro que el operador acaba de completar.
+  try {
+    s.setItem(BOOK_REGISTRATION_STORAGE_KEY, JSON.stringify(list));
+  } catch {
+    // Sin marca local el aviso del dia vuelve a ser el conservador; nada mas.
+  }
+}
+
+export function readBookRegistration(
+  pharmacyId: string,
+  storage?: Pick<Storage, "getItem" | "setItem">,
+): BookRegistration | null {
+  if (!pharmacyId) return null;
+  return (
+    readBookRegistrations(storage).find((entry) => entry.pharmacyId === pharmacyId) ?? null
+  );
+}

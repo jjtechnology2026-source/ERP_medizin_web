@@ -6,8 +6,13 @@ import FiscalDiagnosticDialog from "@/modules/settings/components/FiscalDiagnost
 import ZReportDialog from "@/modules/cash-register/components/ZReportDialog";
 import type { ZReportMode } from "@/modules/cash-register/components/ZReportDialog";
 import ZReportDayWarningDialog from "@/modules/cash-register/components/ZReportDayWarningDialog";
+import ZReportConfirmDialog from "@/modules/cash-register/components/ZReportConfirmDialog";
 import { fiscalZReportService } from "@/modules/cash-register/api/fiscal-z-report.service";
-import { caracasCalendarDate, readLastZPrint } from "@/modules/cash-register/lib/fiscal-fallback";
+import {
+  caracasCalendarDate,
+  readBookRegistration,
+  readLastZPrint,
+} from "@/modules/cash-register/lib/fiscal-fallback";
 import {
   pickMachineSerial,
   resolveZReportDayGuard,
@@ -104,6 +109,9 @@ export default function FiscalConfigCard() {
   const [serviceInstalled, setServiceInstalled] = useState<boolean | null>(null);
   const [serviceVersion, setServiceVersion] = useState<string | null>(null);
   const [showZReport, setShowZReport] = useState<ZReportMode | null>(null);
+  // Confirmacion explicita antes de abrir el dialogo que dispara la operacion:
+  // adentro ya no hay donde frenar.
+  const [confirmZ, setConfirmZ] = useState<ZReportMode | null>(null);
   // Aviso "ya hay un Z hoy en esta maquina" + que operacion queria ejecutar
   // la persona cuando se topo con el aviso.
   const [zGuard, setZGuard] = useState<{ result: ZReportDayGuardResult; mode: ZReportMode } | null>(
@@ -127,12 +135,22 @@ export default function FiscalConfigCard() {
     const idPharmacy = profile?.pharmacyId || profile?.id_group || "";
     // Sin farmacia el alta falla igual: que lo explique el dialogo del Z.
     if (!idPharmacy) {
-      setShowZReport(target);
+      setConfirmZ(target);
       return;
     }
     // Fecha fiscal = dia calendario de Caracas, igual que el Z de la POS80.
     const fiscalDate = caracasCalendarDate();
     const preferSerial = !(profile?.usesDigitalBilling ?? false);
+
+    // Lo que ESTA terminal sabe del dia: si ya saco papel y si ya cargo el
+    // libro. Sin esto, la fila que deja la carga del libro se leia como si el
+    // Z ya se hubiera emitido y el operador recibia un aviso falso.
+    const lastPrint = readLastZPrint(idPharmacy);
+    const printedAt = lastPrint?.printedAt ? new Date(lastPrint.printedAt) : null;
+    const evidence = {
+      printedToday: printedAt ? caracasCalendarDate(printedAt) === fiscalDate : false,
+      bookRegisteredToday: readBookRegistration(idPharmacy)?.fiscalDate === fiscalDate,
+    };
 
     setZGuardBusy(target);
     try {
@@ -140,6 +158,8 @@ export default function FiscalConfigCard() {
         pharmacyId: idPharmacy,
         fiscalDate,
         preferSerial,
+        operation: target,
+        evidence,
         readMachineSerial: async () => {
           let fromStatus: string | null = null;
           try {
@@ -173,7 +193,7 @@ export default function FiscalConfigCard() {
       });
 
       if (result.status === "none") {
-        setShowZReport(target);
+        setConfirmZ(target);
         return;
       }
       setZGuard({ result, mode: target });
@@ -755,6 +775,17 @@ export default function FiscalConfigCard() {
           onConfirm={() => {
             const target = zGuard.mode;
             setZGuard(null);
+            setShowZReport(target);
+          }}
+        />
+      )}
+      {confirmZ && (
+        <ZReportConfirmDialog
+          mode={confirmZ}
+          onCancel={() => setConfirmZ(null)}
+          onConfirm={() => {
+            const target = confirmZ;
+            setConfirmZ(null);
             setShowZReport(target);
           }}
         />

@@ -1,0 +1,100 @@
+"use client";
+import { HiOutlineDocumentReport, HiOutlineBookOpen } from "react-icons/hi";
+import type { ZReportMode } from "@/modules/cash-register/components/ZReportDialog";
+
+/**
+ * Confirmacion previa a cada operacion del cierre.
+ *
+ * Imprimir el Z y cargar el libro de ventas son dos acciones distintas y las
+ * dos se disparan solas al abrir su dialogo: no hay donde arrepentirse despues.
+ * Este modal es el unico freno, asi que dice exactamente que va a pasar y que
+ * NO va a pasar.
+ */
+interface ZReportConfirmDialogProps {
+  mode: ZReportMode;
+  onCancel: () => void;
+  onConfirm: () => void;
+}
+
+const COPY: Record<
+  ZReportMode,
+  { title: string; subtitle: string; does: string; doesNot: string; warning: string; confirm: string }
+> = {
+  print: {
+    title: "¿Sacar el reporte Z?",
+    subtitle: "Está seguro de que quiere sacar el reporte Z.",
+    does: "El reporte Z se imprime y cierra el día en el papel. Si el servicio fiscal no está conectado, el cierre sale por la POS80.",
+    doesNot: "No carga nada en el libro de ventas: eso lo hace el botón «Registrar en libro de ventas».",
+    warning:
+      "La impresión no se puede deshacer. Si el Z del día ya salió en otra caja de la farmacia, no lo saques de nuevo.",
+    confirm: "Sí, sacar el reporte Z",
+  },
+  register: {
+    title: "¿Sacar el libro de venta?",
+    subtitle: "Está seguro de que quiere sacar el libro de venta.",
+    does: "Carga las ventas del día en el libro de ventas del sistema. No imprime nada y no cierra el día en la máquina fiscal.",
+    doesNot: "El papel del Z sale sólo con el botón «Generar reporte Z».",
+    warning:
+      "El libro del día se carga una sola vez: un segundo registro del mismo día lo rechaza el sistema.",
+    confirm: "Sí, sacar el libro de venta",
+  },
+};
+
+export default function ZReportConfirmDialog({
+  mode,
+  onCancel,
+  onConfirm,
+}: ZReportConfirmDialogProps) {
+  const copy = COPY[mode];
+  const Icon = mode === "print" ? HiOutlineDocumentReport : HiOutlineBookOpen;
+
+  return (
+    <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/40 backdrop-blur-sm p-4">
+      <div className="bg-white rounded-3xl shadow-2xl w-full max-w-lg max-h-[90vh] max-lg:overflow-x-hidden overflow-y-auto">
+        <div className="p-6 flex flex-col gap-5">
+          <div className="flex items-start gap-4">
+            <div className="p-3 rounded-2xl bg-slate-900 text-white">
+              <Icon size={28} />
+            </div>
+            <div>
+              <h2 className="text-lg font-black text-slate-800 tracking-tight">{copy.title}</h2>
+              <p className="text-xs font-bold text-slate-400 mt-1">{copy.subtitle}</p>
+            </div>
+          </div>
+
+          <div className="bg-slate-50 border border-slate-100 rounded-2xl p-4 space-y-2">
+            <p className="text-[11px] font-medium text-slate-600 leading-relaxed">{copy.does}</p>
+            <p className="text-[11px] font-medium text-slate-400 leading-relaxed">{copy.doesNot}</p>
+          </div>
+
+          <div className="bg-amber-50 border border-amber-100 rounded-2xl p-4">
+            <p className="text-[11px] font-medium text-amber-800/80 leading-relaxed">
+              {copy.warning}
+            </p>
+          </div>
+
+          <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-3 pt-1">
+            <button
+              type="button"
+              onClick={onCancel}
+              className="px-6 py-3 bg-slate-900 hover:bg-slate-800 text-white rounded-xl font-bold text-sm transition-all shadow-lg"
+            >
+              No, cancelar
+            </button>
+            <button
+              type="button"
+              onClick={onConfirm}
+              className={`px-6 py-3 rounded-xl font-bold text-sm transition-all text-white ${
+                mode === "print"
+                  ? "bg-[#1f2937] hover:brightness-125"
+                  : "bg-[#5b21b6] hover:brightness-125"
+              }`}
+            >
+              {copy.confirm}
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

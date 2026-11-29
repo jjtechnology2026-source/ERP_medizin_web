@@ -40,6 +40,9 @@ export default function ZReportDayWarningDialog({
   onConfirm,
 }: ZReportDayWarningDialogProps) {
   const unverified = result.status === "unverified";
+  // El dia esta en el libro pero esta caja no imprimio: acusar "ya se emitio un
+  // Z" es falso, y el operador tiene que poder decidir con el dato real.
+  const bookOnly = !unverified && result.bookOnly;
   const reason = matchReason(result);
   const nextAction = mode === "print" ? "emitir el segundo Z" : "registrar otro Z";
 
@@ -50,10 +53,14 @@ export default function ZReportDayWarningDialog({
           <div className="flex items-start gap-4">
             <div
               className={`p-3 rounded-2xl ${
-                unverified ? "bg-amber-50 text-amber-500" : "bg-red-50 text-red-500"
+                unverified
+                  ? "bg-amber-50 text-amber-500"
+                  : bookOnly
+                    ? "bg-slate-100 text-slate-700"
+                    : "bg-red-50 text-red-500"
               }`}
             >
-              {unverified ? (
+              {unverified || bookOnly ? (
                 <HiOutlineExclamationCircle size={28} />
               ) : (
                 <HiOutlineShieldExclamation size={28} />
@@ -63,12 +70,16 @@ export default function ZReportDayWarningDialog({
               <h2 className="text-lg font-black text-slate-800 tracking-tight">
                 {unverified
                   ? "No se pudo verificar si ya hay un Z hoy"
-                  : "Ya se emitió un reporte Z hoy"}
+                  : bookOnly
+                    ? "El libro del día ya está cargado"
+                    : "Ya se emitió un reporte Z hoy"}
               </h2>
               <p className="text-xs font-bold text-slate-400 mt-1">
                 {unverified
                   ? "Seguí solo si sabés que el día no está cerrado."
-                  : `Estás por ${nextAction} en esta caja.`}
+                  : bookOnly
+                    ? "¿Está seguro de que quiere sacar el reporte Z?"
+                    : `Estás por ${nextAction} en esta caja.`}
               </p>
             </div>
           </div>
@@ -104,7 +115,9 @@ export default function ZReportDayWarningDialog({
                   <span className="text-[10px] font-black text-slate-400 uppercase tracking-widest">
                     Z ya registrado
                   </span>
-                  <span className="text-sm font-black text-red-600">
+                  <span
+                    className={`text-sm font-black ${bookOnly ? "text-slate-800" : "text-red-600"}`}
+                  >
                     {result.match?.zNumber ? `#${result.match.zNumber}` : "sin número informado"}
                   </span>
                 </div>
@@ -120,17 +133,26 @@ export default function ZReportDayWarningDialog({
                 )}
               </div>
 
-              {reason && (
+              {reason && !bookOnly && (
                 <p className="text-[11px] font-medium text-slate-500 leading-relaxed">{reason}</p>
               )}
 
-              <div className="bg-red-50 border border-red-100 rounded-2xl p-4">
-                <p className="text-xs font-black text-red-600 uppercase tracking-wider">
-                  Segundo Z del mismo día
+              <div
+                className={`rounded-2xl p-4 border ${
+                  bookOnly ? "bg-slate-50 border-slate-100" : "bg-red-50 border-red-100"
+                }`}
+              >
+                <p
+                  className={`text-xs font-black uppercase tracking-wider ${
+                    bookOnly ? "text-slate-700" : "text-red-600"
+                  }`}
+                >
+                  {bookOnly ? "Cierre del día ya cargado" : "Segundo Z del mismo día"}
                 </p>
-                <p className="text-[11px] font-medium text-red-800/80 leading-relaxed mt-1">
-                  Emitir un Z repetido duplica el cierre y descuadra el libro de ventas. Continuá
-                  solo si el Z anterior fue anulado o si soporte lo indicó.
+                <p className="text-[11px] font-medium text-slate-600/80 leading-relaxed mt-1">
+                  {bookOnly
+                    ? "En esta caja no se imprimió ningún Z hoy. Si el Z del día ya salió en otra caja de la farmacia, no lo saques otra vez: quedaría un segundo cierre del mismo día. Si solo cargaste el libro, este es el primer Z del día."
+                    : "Emitir un Z repetido duplica el cierre y descuadra el libro de ventas. Continuá solo si el Z anterior fue anulado o si soporte lo indicó."}
                 </p>
               </div>
             </>
@@ -150,10 +172,16 @@ export default function ZReportDayWarningDialog({
               className={`px-6 py-3 rounded-xl font-bold text-sm transition-all ${
                 unverified
                   ? "bg-amber-500 hover:bg-amber-600 text-white"
-                  : "bg-red-50 hover:bg-red-100 text-red-700 border border-red-200"
+                  : bookOnly
+                    ? "bg-[#1f2937] hover:brightness-125 text-white"
+                    : "bg-red-50 hover:bg-red-100 text-red-700 border border-red-200"
               }`}
             >
-              {unverified ? "Continuar igual" : `Sí, ${nextAction}`}
+              {unverified
+                ? "Continuar igual"
+                : bookOnly
+                  ? "Sí, sacar el reporte Z"
+                  : `Sí, ${nextAction}`}
             </button>
           </div>
         </div>

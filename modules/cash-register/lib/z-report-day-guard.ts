@@ -25,6 +25,21 @@ export type ZGuardScope = "serial" | "pharmacy";
 /** Que provoco la coincidencia (para explicarlo en el modal). */
 export type ZGuardMatchedBy = "serial" | "fallback" | "pharmacy" | "none";
 
+/** Operacion que la persona esta por ejecutar: no son la misma cosa. */
+export type ZReportOperation = "print" | "register";
+
+/**
+ * Lo que ESTA terminal sabe del dia fiscal que se esta por tocar.
+ *
+ * `printedToday`: salio papel de un Z hoy desde este navegador (last-z-print).
+ * `bookRegisteredToday`: el libro del dia ya se cargo desde este navegador, sin
+ * que eso signifique que el Z se imprimio.
+ */
+export interface ZReportLocalEvidence {
+  printedToday: boolean;
+  bookRegisteredToday: boolean;
+}
+
 export interface ZReportDayGuardResult {
   status: ZGuardStatus;
   scope: ZGuardScope;
@@ -34,6 +49,11 @@ export interface ZReportDayGuardResult {
   todayCount: number;
   /** Motivo legible cuando el aviso degrada o no se pudo verificar. */
   note: string | null;
+  /**
+   * El dia ya tiene fila y esta terminal cargo el libro sin imprimir: el aviso
+   * tiene que decir eso, no "ya se emitio un Z". Sigue siendo una confirmacion.
+   */
+  bookOnly: boolean;
 }
 
 export const Z_GUARD_SERIAL_NOTE =
@@ -96,7 +116,7 @@ export function usableMachineSerial(
   return isFallbackSerial(normalized, pharmacyId) ? null : normalized;
 }
 
-export function evaluateZReportDayGuard(input: {
+function rawDayGuard(input: {
   /** false cuando el listado del dia no respondio. */
   fetchOk: boolean;
   reports: ZReportDayEntry[];
@@ -108,7 +128,7 @@ export function evaluateZReportDayGuard(input: {
   /** false = facturacion digital: no hay maquina fiscal que distinguir. */
   preferSerial?: boolean;
   todayCount?: number;
-}): ZReportDayGuardResult {
+}): Omit<ZReportDayGuardResult, "bookOnly"> {
   const preferSerial = input.preferSerial ?? true;
   const serial = pickMachineSerial([input.machineSerial]);
   const scope: ZGuardScope = preferSerial && serial ? "serial" : "pharmacy";
@@ -185,6 +205,57 @@ export function evaluateZReportDayGuard(input: {
 }
 
 /**
+ * El aviso lee la fila del dia que dejo la carga del libro como si el papel ya
+ * hubiera salido. Cuando esta terminal cargo el libro hoy y NO imprimio, la
+ * fila no prueba un Z emitido: el aviso no puede acusar "ya se emitio un Z".
+ *
+ * Lo que NO cambia: el aviso sigue apareciendo y sigue pidiendo confirmacion.
+ * El alcance farmacia (serial ilegible) y el multi-caja no pueden distinguir la
+ * carga del libro de un Z impreso en otra terminal, asi que ahi el aviso tiene
+ * que seguir frenando; solo cambia el texto, nunca el hecho de avisar.
+ */
+function withLocalEvidence(
+  result: Omit<ZReportDayGuardResult, "bookOnly">,
+  operation: ZReportOperation,
+  evidence: ZReportLocalEvidence,
+): ZReportDayGuardResult {
+  const bookOnly =
+    operation === "print" &&
+    result.status === "duplicate" &&
+    result.matchedBy !== "fallback" &&
+    !evidence.printedToday &&
+    evidence.bookRegisteredToday;
+  return { ...result, bookOnly };
+}
+
+export function evaluateZReportDayGuard(input: {
+  /** false cuando el listado del dia no respondio. */
+  fetchOk: boolean;
+  reports: ZReportDayEntry[];
+  /** Serial de esta maquina fiscal, si se pudo leer. */
+  machineSerial?: string | null;
+  pharmacyId: string;
+  /** Fecha fiscal del dia que se esta cerrando (calendario Caracas). */
+  fiscalDate: string;
+  /** false = facturacion digital: no hay maquina fiscal que distinguir. */
+  preferSerial?: boolean;
+  todayCount?: number;
+  /**
+   * Que se va a hacer. Por defecto "register": sin saber que se va a imprimir
+   * no se descarta nada, porque una advertencia de mas cuesta menos que un
+   * cierre fiscal duplicado.
+   */
+  operation?: ZReportOperation;
+  evidence?: ZReportLocalEvidence;
+}): ZReportDayGuardResult {
+  return withLocalEvidence(
+    rawDayGuard(input),
+    input.operation ?? "register",
+    input.evidence ?? { printedToday: false, bookRegisteredToday: false },
+  );
+}
+
+/**
  * Orquestacion con dependencias inyectadas: la lectura del serial de la
  * impresora y el listado del dia son responsabilidad del llamador, para que
  * esta logica siga siendo probable sin red ni hardware.
@@ -193,6 +264,8 @@ export async function resolveZReportDayGuard(deps: {
   pharmacyId: string;
   fiscalDate: string;
   preferSerial: boolean;
+  operation?: ZReportOperation;
+  evidence?: ZReportLocalEvidence;
   readMachineSerial: () => Promise<string | null> | string | null;
   fetchToday: () => Promise<{ ok: boolean; reports: ZReportDayEntry[] }>;
 }): Promise<ZReportDayGuardResult> {
@@ -219,5 +292,7 @@ export async function resolveZReportDayGuard(deps: {
     pharmacyId: deps.pharmacyId,
     fiscalDate: deps.fiscalDate,
     preferSerial: deps.preferSerial,
+    operation: deps.operation,
+    evidence: deps.evidence,
   });
 }
