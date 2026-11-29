@@ -20,6 +20,9 @@ import {
   mapMetodoPagoToFiscalUnit,
   NOTA_CREDITO_METODOS,
   notaCreditoPaymentOptions,
+  notaCreditoSaleChannels,
+  isNotaCreditoChannelMismatch,
+  describeNotaCreditoChannelMismatch,
 } from "../modules/facturas/lib/nota-credito-flow.ts";
 
 // --- Persistencia fallida: nunca exito, nunca impresion ---
@@ -541,4 +544,58 @@ test("cada opcion trae una etiqueta legible y sin repetidos", () => {
   assert.equal(etiqueta("PagoMovil"), "Pago Móvil");
   assert.equal(etiqueta("DivisaElectronica"), "Divisa Electrónica");
   assert.equal(etiqueta("TarjetaDebito"), "Tarjeta Débito");
+});
+
+// ---------------------------------------------------------------------------
+// Canal distinto al de la venta: se permite, pero se avisa y se exige confirmar.
+//
+// Caso real Vista Mar 29-11-2026: venta cobrada con TarjetaDebito y devolucion
+// pagada en efectivo desde un cajon que no habia vendido nada en efectivo. El
+// arqueo de esa caja no puede cuadrar: le pide entregar plata que no recibio.
+// ---------------------------------------------------------------------------
+
+test("los canales de la venta son los que realmente se cobraron", () => {
+  assert.deepEqual(
+    notaCreditoSaleChannels([{ metodo_pago: "TarjetaDebito", monto_ves: 7790.45 }]),
+    ["TarjetaDebito"],
+  );
+  assert.deepEqual(
+    notaCreditoSaleChannels([
+      { metodo_pago: "Efectivo", monto_ves: 500 },
+      { metodo_pago: "PagoMovil", monto_ves: 4000 },
+      { metodo_pago: "Efectivo", monto_ves: 300 },
+    ]).sort(),
+    ["Efectivo", "PagoMovil"],
+  );
+  assert.deepEqual(notaCreditoSaleChannels(undefined), []);
+});
+
+test("devolver en efectivo una venta con tarjeta es un canal distinto", () => {
+  const transacciones = [{ metodo_pago: "TarjetaDebito", monto_ves: 7790.45 }];
+  assert.equal(isNotaCreditoChannelMismatch("Efectivo", transacciones), true);
+  assert.equal(isNotaCreditoChannelMismatch("TarjetaDebito", transacciones), false);
+});
+
+test("una factura vieja sin pagos no se puede juzgar: no hay aviso que dar", () => {
+  for (const t of [undefined, null, []]) {
+    assert.equal(isNotaCreditoChannelMismatch("Efectivo", t), false);
+    assert.equal(isNotaCreditoChannelMismatch("PagoMovil", t), false);
+  }
+});
+
+test("un pago partido en dos canales admite la devolucion por cualquiera de los dos", () => {
+  const transacciones = [
+    { metodo_pago: "Efectivo", monto_ves: 2000 },
+    { metodo_pago: "PagoMovil", monto_ves: 6000 },
+  ];
+  assert.equal(isNotaCreditoChannelMismatch("Efectivo", transacciones), false);
+  assert.equal(isNotaCreditoChannelMismatch("PagoMovil", transacciones), false);
+  assert.equal(isNotaCreditoChannelMismatch("TarjetaCredito", transacciones), true);
+});
+
+test("el aviso dice en que canal se cobro y que le pasa al cajon", () => {
+  const aviso = describeNotaCreditoChannelMismatch("Efectivo", ["TarjetaDebito"]);
+  assert.ok(aviso.includes("Efectivo"));
+  assert.ok(aviso.includes("Tarjeta Débito"));
+  assert.ok(aviso.toLowerCase().includes("cajón") || aviso.toLowerCase().includes("caja"));
 });

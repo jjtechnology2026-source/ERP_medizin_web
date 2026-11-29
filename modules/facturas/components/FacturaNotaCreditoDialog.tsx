@@ -29,6 +29,9 @@ import {
   mapMetodoPagoToFiscalUnit,
   NOTA_CREDITO_METODO_FALLBACK,
   notaCreditoPaymentOptions,
+  notaCreditoSaleChannels,
+  isNotaCreditoChannelMismatch,
+  describeNotaCreditoChannelMismatch,
 } from "../lib/nota-credito-flow";
 import type { FacturaListItem, FacturaDetail } from "../types";
 
@@ -137,6 +140,9 @@ export default function FacturaNotaCreditoDialog({ factura, onClose, onSuccess, 
   const [lineas, setLineas] = useState<NotaCreditoLineSelection[]>([]);
   const [motivo, setMotivo] = useState("");
   const [metodoPago, setMetodoPago] = useState("Efectivo");
+  // Devolver por un canal que la venta no uso deja al cajon pagando plata que no
+  // recibio. Se permite, pero con confirmacion explicita del operador.
+  const [canalConfirmado, setCanalConfirmado] = useState(false);
   const [moneda, setMoneda] = useState("VES");
   const [errorMsg, setErrorMsg] = useState("");
   const [errorHint, setErrorHint] = useState("");
@@ -225,6 +231,9 @@ export default function FacturaNotaCreditoDialog({ factura, onClose, onSuccess, 
     // Con la seleccion invalida el boton ya esta deshabilitado y los motivos se
     // muestran al lado; este guard es defensa extra y no imprime nada.
     if (validateNotaCreditoLineSelection(lineas).length > 0) return;
+    const canalesVenta = notaCreditoSaleChannels(detail.transacciones);
+    const canalDistinto = isNotaCreditoChannelMismatch(metodoPago, detail.transacciones);
+    if (canalDistinto && !canalConfirmado) return;
 
     const seleccion = computeNotaCreditoSelectionTotals(lineas);
 
@@ -246,7 +255,11 @@ export default function FacturaNotaCreditoDialog({ factura, onClose, onSuccess, 
       monto_original: montoOriginal,
       tasa_cambio: moneda === "USD" ? tasa : undefined,
       metodo_pago: metodoPago,
-      descripcion: undefined,
+      // Queda escrito en la transaccion y en el cierre: esta devolucion salio por
+      // un canal que la venta no uso, y por eso ese cajon no puede cuadrar.
+      descripcion: canalDistinto
+        ? `Devolución por ${metodoPago} de una venta cobrada con ${canalesVenta.join(", ")}`
+        : undefined,
     };
     const context: StoredPrintContext = {
       total: totalVes,
@@ -697,6 +710,25 @@ export default function FacturaNotaCreditoDialog({ factura, onClose, onSuccess, 
                 {razones.map((razon) => (
                   <li key={razon} className="text-[10px] font-bold text-amber-600">• {razon}</li>
                 ))}
+                {isNotaCreditoChannelMismatch(metodoPago, detail?.transacciones) && (
+                  <li className="space-y-2 pt-1">
+                    <p className="text-[11px] font-semibold text-amber-700 bg-amber-50 border border-amber-200 rounded-xl p-3">
+                      {describeNotaCreditoChannelMismatch(
+                        metodoPago,
+                        notaCreditoSaleChannels(detail?.transacciones),
+                      )}
+                    </p>
+                    <label className="flex items-start gap-2 text-[11px] font-semibold text-slate-600">
+                      <input
+                        type="checkbox"
+                        checked={canalConfirmado}
+                        onChange={(e) => setCanalConfirmado(e.target.checked)}
+                        className="h-4 w-4 mt-0.5 shrink-0 accent-[#059669]"
+                      />
+                      Entiendo que ese cajón no va a cuadrar y autorizo la devolución igual.
+                    </label>
+                  </li>
+                )}
               </ul>
               <div className="flex gap-3 shrink-0">
                 <button
@@ -707,7 +739,11 @@ export default function FacturaNotaCreditoDialog({ factura, onClose, onSuccess, 
                 </button>
                 <button
                   onClick={handleEmit}
-                  disabled={razones.length > 0 || step === "submitting"}
+                  disabled={
+                    razones.length > 0 ||
+                    step === "submitting" ||
+                    (isNotaCreditoChannelMismatch(metodoPago, detail?.transacciones) && !canalConfirmado)
+                  }
                   className="px-5 py-2.5 bg-[#059669] hover:bg-[#047857] text-white rounded-xl font-bold text-xs transition-all duration-200 shadow-sm disabled:opacity-50 disabled:hover:bg-[#059669]"
                 >
                   {step === "submitting" ? "Emitiendo..." : "Emitir nota de crédito"}

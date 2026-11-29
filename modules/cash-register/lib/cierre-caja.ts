@@ -195,6 +195,13 @@ export interface CierreMethodBreakdownRow {
   counted: number;
   /** Contado − esperado: positivo sobra, negativo falta. */
   difference: number;
+  /**
+   * true cuando el esperado es negativo: ese cajon tendria que entregar dinero
+   * que nunca recibio, asi que el arqueo es imposible. Pasa cuando se devuelve
+   * por un canal en el que no hubo ventas (una NC en efectivo de una venta con
+   * tarjeta). La pantalla lo muestra como descubierto, no como un numero mas.
+   */
+  unfunded?: boolean;
 }
 
 export interface CierreMethodBreakdown {
@@ -229,7 +236,13 @@ export function buildMethodBreakdown(input: {
     const counted = toBs2(input.countedByMethod?.[key] ?? 0);
     // Un metodo sin movimiento ni conteo no aporta nada al desglose.
     if (expected === 0 && counted === 0) continue;
-    rows.push({ key, expected, counted, difference: toBs2(counted - expected) });
+    rows.push({
+      key,
+      expected,
+      counted,
+      difference: toBs2(counted - expected),
+      unfunded: expected < 0,
+    });
   }
 
   const expectedLocalTotal = sumMethodTotals(input.expectedByMethod);

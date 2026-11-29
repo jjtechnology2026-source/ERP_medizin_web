@@ -261,3 +261,19 @@ test("resumen fiscal: una venta sin comprobante no entra al libro y se informa a
   assert.equal(mixto.grandTotal, 116, "el libro fiscal solo cuenta comprobantes fiscales");
   assert.deepEqual(mixto.nonFiscal, { count: 1, total: 58 });
 });
+
+// El cajon no puede pagar plata que no recibio: si un metodo esperado queda en
+// negativo el arqueo es imposible y la pantalla tiene que decirlo.
+// Caso real: devolucion en efectivo de una venta cobrada con tarjeta.
+test("un metodo con esperado negativo queda marcado como descubierto", () => {
+  const b = buildMethodBreakdown({
+    expectedByMethod: { efectivo: -7790.45, tarjeta: 5000 },
+    countedByMethod: { efectivo: 0, tarjeta: 5000 },
+    authoritativeTotal: -2790.45,
+  });
+  const filaEfectivo = b.rows.find((fila) => fila["key"] === "efectivo");
+  const filaTarjeta = b.rows.find((fila) => fila["key"] === "tarjeta");
+  assert.equal(filaEfectivo["expected"], -7790.45);
+  assert.equal(filaEfectivo["unfunded"], true);
+  assert.equal(filaTarjeta["unfunded"], false);
+});

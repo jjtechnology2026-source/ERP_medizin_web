@@ -613,3 +613,58 @@ export function notaCreditoPaymentOptions(): NotaCreditoPaymentOption[] {
     label: NOTA_CREDITO_METODO_LABELS[metodo] ?? metodo,
   }));
 }
+
+// ---------------------------------------------------------------------------
+// Canal distinto al de la venta.
+//
+// Devolver por un canal que la venta no uso deja al cajon de ese canal pagando
+// plata que nunca recibio: el arqueo no puede cuadrar. Se permite (a veces el
+// cliente necesita el efectivo), pero el operador tiene que saberlo y
+// confirmarlo, y el cierre lo marca.
+// ---------------------------------------------------------------------------
+
+/** Canales con los que se cobro la venta. Vacio = no hay dato (factura vieja). */
+export function notaCreditoSaleChannels(
+  transacciones?: readonly NotaCreditoPagoSource[] | null,
+): string[] {
+  if (!Array.isArray(transacciones)) return [];
+  const canales = new Set<string>();
+  for (const pago of transacciones) {
+    const metodo = canonicalMetodo(readMetodoPago(pago?.metodo_pago ?? pago?.metodoPago));
+    if (metodo) canales.add(metodo);
+  }
+  return [...canales];
+}
+
+/**
+ * true cuando el metodo elegido no es ninguno de los que la venta uso. Sin pagos
+ * conocidos no se puede juzgar: no se avisa de algo que no se sabe.
+ */
+export function isNotaCreditoChannelMismatch(
+  metodo: string | null | undefined,
+  transacciones?: readonly NotaCreditoPagoSource[] | null,
+): boolean {
+  const canales = notaCreditoSaleChannels(transacciones);
+  if (canales.length === 0) return false;
+  const elegido = canonicalMetodo(readMetodoPago(metodo));
+  if (!elegido) return false;
+  return !canales.includes(elegido);
+}
+
+/** Etiqueta legible de un canal, para los textos al operador. */
+function etiquetaCanal(metodo: string): string {
+  return NOTA_CREDITO_METODO_LABELS[metodo] ?? metodo;
+}
+
+/**
+ * Aviso para el operador: en que canal se cobro, por cual esta devolviendo y que
+ * le va a pasar al cajon. Es texto para mostrar, no una decision.
+ */
+export function describeNotaCreditoChannelMismatch(
+  metodo: string,
+  canales: readonly string[],
+): string {
+  const cobrado = canales.map(etiquetaCanal).join(", ");
+  const devuelto = etiquetaCanal(metodo);
+  return `Esta venta se cobró con ${cobrado} y estás devolviendo por ${devuelto}. El cajón de ${devuelto} va a tener que entregar dinero que no recibió en este turno, así que su arqueo no va a cuadrar. Si el cliente necesita efectivo, esto no es una nota de crédito: es una salida de caja.`;
+}
