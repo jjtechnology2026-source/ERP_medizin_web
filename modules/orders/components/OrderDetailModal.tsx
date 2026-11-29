@@ -164,6 +164,7 @@ export default function OrderDetailModal({ order, onClose }: OrderDetailModalPro
           <DetailItem label="RIF o Cédula" value={visibleOrder.client?.documento} />
           <DetailItem label="Nombres y Apellidos" value={visibleOrder.client?.name} />
           <DetailItem label="Dirección" value={visibleOrder.client?.direccion} isFull />
+          <DetailItem label="Teléfono" value={visibleOrder.client?.phone} />
           <DetailItem label="Sexo" value={visibleOrder.gender || ''} />
           <DetailItem label="Número de la orden" value={visibleOrder.id} isSmall />
           <DetailItem label="Tipo de entrega" value={visibleOrder.saleType} />
