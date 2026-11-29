@@ -28,6 +28,7 @@ import {
   resolveNotaCreditoPaymentMethod,
   mapMetodoPagoToFiscalUnit,
   NOTA_CREDITO_METODO_FALLBACK,
+  notaCreditoPaymentOptions,
 } from "../lib/nota-credito-flow";
 import type { FacturaListItem, FacturaDetail } from "../types";
 
@@ -604,13 +605,14 @@ export default function FacturaNotaCreditoDialog({ factura, onClose, onSuccess, 
                     onChange={(e) => setMetodoPago(e.target.value)}
                     className="w-full p-2.5 text-xs font-semibold bg-white border border-[#E4E7EB] rounded-xl outline-none transition-all duration-200 focus:border-[#2563EB] focus:ring-2 focus:ring-[#2563EB]/10"
                   >
-                    <option value="Efectivo">Efectivo</option>
-                    <option value="TarjetaDebito">Tarjeta Débito</option>
-                    <option value="TarjetaCredito">Tarjeta Crédito</option>
-                    <option value="PagoMovil">Pago Móvil</option>
-                    <option value="Transferencia">Transferencia</option>
-                    <option value="Cheque">Cheque</option>
-                    <option value="Biopago">Biopago</option>
+                    {/* Derivadas de NOTA_CREDITO_METODOS: si el resolver aprende
+                        un metodo y esto se escribe a mano, el select queda en
+                        blanco y el operador elige cualquier cosa visible. */}
+                    {notaCreditoPaymentOptions().map((opcion) => (
+                      <option key={opcion.value} value={opcion.value}>
+                        {opcion.label}
+                      </option>
+                    ))}
                   </select>
                 </div>
                 <div>

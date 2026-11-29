@@ -573,3 +573,43 @@ export function mapMetodoPagoToFiscalUnit(metodo?: unknown): FiscalUnitMethod {
       return "other";
   }
 }
+
+// ---------------------------------------------------------------------------
+// Opciones del selector de metodo de pago.
+//
+// Se derivan de NOTA_CREDITO_METODOS a proposito: cuando el resolver aprende un
+// metodo nuevo y la lista del <select> se escribe a mano, el campo queda en
+// blanco y el operador termina eligiendo cualquier cosa visible, que es como
+// vuelve el descuadre del cajon. Una sola fuente, sin desincronizacion posible.
+// ---------------------------------------------------------------------------
+
+/** Nombre que ve el operador para cada metodo canonico. */
+export const NOTA_CREDITO_METODO_LABELS: Record<string, string> = {
+  Efectivo: "Efectivo",
+  TarjetaDebito: "Tarjeta Débito",
+  TarjetaCredito: "Tarjeta Crédito",
+  PagoMovil: "Pago Móvil",
+  Transferencia: "Transferencia",
+  Cheque: "Cheque",
+  Biopago: "Biopago",
+  DivisaElectronica: "Divisa Electrónica",
+  Cashea: "Cashea",
+  Credito: "Crédito",
+  SaldoFavor: "Saldo a favor",
+};
+
+export interface NotaCreditoPaymentOption {
+  value: string;
+  label: string;
+}
+
+/**
+ * Opciones del selector, en el orden de NOTA_CREDITO_METODOS. Un metodo sin
+ * etiqueta cae a su propio identificador en vez de desaparecer del selector.
+ */
+export function notaCreditoPaymentOptions(): NotaCreditoPaymentOption[] {
+  return NOTA_CREDITO_METODOS.map((metodo) => ({
+    value: metodo,
+    label: NOTA_CREDITO_METODO_LABELS[metodo] ?? metodo,
+  }));
+}

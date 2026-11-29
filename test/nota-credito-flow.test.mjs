@@ -18,6 +18,8 @@ import {
   computeNotaCreditoSelectionTotals,
   resolveNotaCreditoPaymentMethod,
   mapMetodoPagoToFiscalUnit,
+  NOTA_CREDITO_METODOS,
+  notaCreditoPaymentOptions,
 } from "../modules/facturas/lib/nota-credito-flow.ts";
 
 // --- Persistencia fallida: nunca exito, nunca impresion ---
@@ -508,4 +510,35 @@ test("el enum crudo de la base no rompe la emision fiscal", () => {
   // de una clave, antes lanzaba TypeError y abortaba la impresion de la NC.
   assert.equal(mapMetodoPagoToFiscalUnit({ PagoMovil: {} }), "mobile_payment");
   assert.equal(mapMetodoPagoToFiscalUnit({ Efectivo: {} }), "cash");
+});
+
+// --- Opciones del selector: no pueden desincronizarse de la lista canonica ---
+
+test("el selector ofrece TODOS los metodos que el resolver puede devolver", () => {
+  const opciones = notaCreditoPaymentOptions();
+  const valores = opciones.map((o) => o.value);
+
+  for (const metodo of NOTA_CREDITO_METODOS) {
+    assert.ok(valores.includes(metodo), `falta la opcion para ${metodo}: el select quedaria en blanco`);
+  }
+  // Los que el POS de ventas cobra y el dialogo no ofrecia. Caso real: una venta
+  // en Cashea o Divisa Electronica acreditada desde un select que no las tiene.
+  for (const metodo of ["PagoMovil", "Cashea", "Credito", "DivisaElectronica"]) {
+    assert.ok(valores.includes(metodo), `falta ${metodo}`);
+  }
+});
+
+test("cada opcion trae una etiqueta legible y sin repetidos", () => {
+  const opciones = notaCreditoPaymentOptions();
+  const valores = opciones.map((o) => o.value);
+
+  assert.equal(new Set(valores).size, valores.length, "no puede haber valores repetidos");
+  for (const o of opciones) {
+    assert.ok(typeof o.label === "string" && o.label.trim().length > 0, `${o.value} sin etiqueta`);
+  }
+  // Los que el identificador crudo delata: el operador no debe leer "PagoMovil".
+  const etiqueta = (v) => opciones.find((o) => o.value === v)?.label;
+  assert.equal(etiqueta("PagoMovil"), "Pago Móvil");
+  assert.equal(etiqueta("DivisaElectronica"), "Divisa Electrónica");
+  assert.equal(etiqueta("TarjetaDebito"), "Tarjeta Débito");
 });
