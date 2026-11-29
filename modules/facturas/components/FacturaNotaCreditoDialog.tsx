@@ -615,7 +615,12 @@ export default function FacturaNotaCreditoDialog({ factura, onClose, onSuccess, 
                   </label>
                   <select
                     value={metodoPago}
-                    onChange={(e) => setMetodoPago(e.target.value)}
+                    onChange={(e) => {
+                      setMetodoPago(e.target.value);
+                      // La confirmacion es de UN canal concreto: si cambia el
+                      // canal, la anterior no dice nada del nuevo.
+                      setCanalConfirmado(false);
+                    }}
                     className="w-full p-2.5 text-xs font-semibold bg-white border border-[#E4E7EB] rounded-xl outline-none transition-all duration-200 focus:border-[#2563EB] focus:ring-2 focus:ring-[#2563EB]/10"
                   >
                     {/* Derivadas de NOTA_CREDITO_METODOS: si el resolver aprende

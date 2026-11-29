@@ -405,6 +405,14 @@ export default function CashClosurePage() {
                           {METHOD_ICONS[row.key]}
                         </span>
                         <span className="font-bold text-slate-600 text-xs truncate">{METHOD_LABELS[row.key]}</span>
+                        {row.unfunded && (
+                          <span
+                            className="shrink-0 text-[9px] font-black uppercase tracking-wider text-amber-700 bg-amber-100 px-1.5 py-0.5 rounded"
+                            title="Este método tiene devoluciones mayores a sus ventas: el cajón tendría que entregar dinero que no recibió en este turno."
+                          >
+                            descubierto
+                          </span>
+                        )}
                       </div>
                       <span className="text-right font-mono text-xs text-slate-600">{row.expected.toFixed(2)}</span>
                       <span className="text-right font-mono text-xs font-bold text-slate-800">{row.counted.toFixed(2)}</span>

@@ -666,5 +666,5 @@ export function describeNotaCreditoChannelMismatch(
 ): string {
   const cobrado = canales.map(etiquetaCanal).join(", ");
   const devuelto = etiquetaCanal(metodo);
-  return `Esta venta se cobró con ${cobrado} y estás devolviendo por ${devuelto}. El cajón de ${devuelto} va a tener que entregar dinero que no recibió en este turno, así que su arqueo no va a cuadrar. Si el cliente necesita efectivo, esto no es una nota de crédito: es una salida de caja.`;
+  return `Esta venta se cobró con ${cobrado} y estás devolviendo por ${devuelto}. La caja de ${devuelto} va a tener que entregar dinero que no recibió en este turno, así que su arqueo no va a cuadrar. Si el cliente necesita el dinero por un medio distinto al de la venta, esto no es una nota de crédito: es una salida de caja.`;
 }
