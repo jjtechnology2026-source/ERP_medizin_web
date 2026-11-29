@@ -295,9 +295,15 @@ export default function ZReportDialog({ onClose, mode }: ZReportDialogProps) {
       setStep("error");
       return;
     }
-    // Identidad capturada por la ultima impresion de esta farmacia. Sin print
-    // previo el payload va vacio y el backend deriva Nº Z, serial y rango.
-    const captured = readLastZPrint(pharmacyId);
+    // Identidad capturada por la ultima impresion de esta farmacia, SOLO si es de
+    // hoy: reusar el serial de un cierre de ayer convertia una carga del libro en
+    // un Z de maquina con el numero y el serial viejos.
+    const captureGuardada = readLastZPrint(pharmacyId);
+    const captured =
+      captureGuardada?.printedAt &&
+      caracasCalendarDate(new Date(captureGuardada.printedAt)) === caracasCalendarDate()
+        ? captureGuardada
+        : null;
     setLastPrint(captured);
     setErrorMessage("");
     setErrorDetails(null);
