@@ -105,6 +105,33 @@ function issuedForCurrentCart(
   return id ? issued[String(id)] : undefined;
 }
 
+/**
+ * Renders whatever the fiscal channel answered as a readable sentence.
+ *
+ * The printer service replies with `{ detail: {...} }` for some failures, and
+ * interpolating that object into the message printed `[object Object]`: the
+ * operator lost the only clue about why the machine refused the document.
+ * Nested objects are walked by their usual message keys before falling back to
+ * the raw JSON, so the real reason always reaches the screen.
+ */
+function describeChannelError(value: unknown, fallback: string): string {
+  if (typeof value === "string" && value.trim().length > 0) return value.trim();
+  if (value && typeof value === "object") {
+    const record = value as Record<string, unknown>;
+    for (const key of ["message", "detail", "error", "descripcion", "reason"]) {
+      const rendered = describeChannelError(record[key], "");
+      if (rendered.length > 0) return rendered;
+    }
+    try {
+      const json = JSON.stringify(value);
+      if (json && json !== "{}" && json !== "null") return json;
+    } catch {
+      // Un serializable value: keep the caller's fallback.
+    }
+  }
+  return fallback;
+}
+
 export const useCashierWorkflowStore = create<CashierWorkflowStore>((set, get) => ({
   ...initialState,
   pharmacyId: undefined,
@@ -424,8 +451,10 @@ export const useCashierWorkflowStore = create<CashierWorkflowStore>((set, get) =
         // emision, se informa el motivo: nunca se da por emitido un comprobante
         // que el backend dice que no emitio.
         if (facturacionRejected(simple.facturacion)) {
-          const motivo =
-            simple.facturacion?.error ?? "el backend no devolvió el motivo";
+          const motivo = describeChannelError(
+            simple.facturacion?.error,
+            "el backend no devolvió el motivo",
+          );
           await get().load();
           set({
             isSubmitting: false,
@@ -483,7 +512,12 @@ export const useCashierWorkflowStore = create<CashierWorkflowStore>((set, get) =
           try {
             fiscalResult = await fiscalPrinterClient.createInvoice(fiscalPayload);
           } catch (error: any) {
-            const mensaje = error.response?.data?.detail || error.response?.data?.message || error.message || "Error al procesar la venta";
+            const mensaje = describeChannelError(
+              error?.response?.data?.detail ??
+                error?.response?.data?.message ??
+                error?.message,
+              "Error al procesar la venta",
+            );
             console.error("❌ [registerSale] Error fiscal local:", mensaje);
             // Servicio vivo y la maquina no emitio: error con el motivo a la
             // vista. NO se prueba la POS80 (Spec S3): cambiar de canal por un
