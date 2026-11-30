@@ -6,6 +6,15 @@ import { useNotifications } from "@/modules/core/providers/NotificationProvider"
 import { cn } from "@/modules/core/utils/ui";
 import { useCurrencyStore } from "@/modules/core/store/currency.store";
 import { useAuthStore } from "@/modules/auth/store/useAuthStore";
+import { resolveModoFacturacion } from "@/modules/auth/api/auth.services";
+import { resolveBillingBadge, type BillingBadgeTone } from "@/modules/auth/lib/billing-mode-badge";
+
+/** Clases completas por tono: Tailwind no compone nombres dinámicos. */
+const BADGE_TONE_CLASS: Record<BillingBadgeTone, string> = {
+  emerald: "bg-emerald-50 text-emerald-700 border border-emerald-200",
+  amber: "bg-amber-50 text-amber-700 border border-amber-200",
+  sky: "bg-sky-50 text-sky-700 border border-sky-200",
+};
 
 export const SearchBar = ({ value, onChange }: any) => (
   <div className="relative flex-1 max-w-md hidden md:block group">
@@ -31,7 +40,13 @@ export const CurrencySwitch = ({
   const profile = useAuthStore((s) => s.profile);
 
   const displayRate = !initialized ? null : rate;
-  const isDigital = profile?.usesDigitalBilling ?? false;
+  const badge = resolveBillingBadge(resolveModoFacturacion(profile));
+  const BadgeIcon =
+    badge.mode === "digital"
+      ? HiOutlineCheckCircle
+      : badge.mode === "simple"
+        ? HiOutlineInformationCircle
+        : HiOutlineExclamationCircle;
 
   return (
     <div
@@ -115,14 +130,12 @@ export const CurrencySwitch = ({
       <div
         className={cn(
           "flex items-center gap-1.5 px-2 py-1 rounded-lg text-[10px] font-black uppercase tracking-wider select-none",
-          isDigital
-            ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
-            : "bg-amber-50 text-amber-700 border border-amber-200"
+          BADGE_TONE_CLASS[badge.tone]
         )}
-        title={isDigital ? "Facturación electrónica activada" : "Facturación fiscal — máquina fiscal"}
+        title={badge.title}
       >
-        {isDigital ? <HiOutlineCheckCircle size={14} /> : <HiOutlineExclamationCircle size={14} />}
-        {isDigital ? "Digital" : "Fiscal"}
+        <BadgeIcon size={14} />
+        {badge.label}
       </div>
 
       <div className={cn("h-4 w-[1px] bg-slate-200", stacked && "hidden")} />
