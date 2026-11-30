@@ -1,3 +1,5 @@
+import { describeErrorBody } from "../../core/lib/error-message.ts";
+
 const BASE_URL = "http://127.0.0.1:8000";
 
 /** Opciones de una lectura de estado: `signal` aborta y cierra el socket. */
@@ -145,7 +147,7 @@ const api = {
     });
     if (!res.ok) {
       const detail = await res.json().catch(() => ({ detail: res.statusText }));
-      throw new Error(detail.detail || `Fiscal printer error: ${res.status}`);
+      throw new Error(describeErrorBody(detail) || `Fiscal printer error: ${res.status}`);
     }
     return res.json();
   },

@@ -13,6 +13,7 @@ import { facturacionRejected } from "@/modules/cash-register/lib/fiscal-fallback
 import { runOrderFallback } from "@/modules/cash-register/lib/fiscal-fallback-flow";
 import { persistLocalSale, quoteBlockReasonForCart, issuedFiscalForCart, cartSignature, matchesControlNumber, type IssuedFiscalDocument } from "@/modules/cash-register/lib/local-sale-persist";
 import { printNoFiscalTicket } from "@/modules/cash-register/lib/pos80-print";
+import { describeApiError } from "@/modules/core/lib/error-message";
 import {
   resolveTerminalChannel,
   type ChannelDecision,
@@ -106,31 +107,10 @@ function issuedForCurrentCart(
 }
 
 /**
- * Renders whatever the fiscal channel answered as a readable sentence.
- *
- * The printer service replies with `{ detail: {...} }` for some failures, and
- * interpolating that object into the message printed `[object Object]`: the
- * operator lost the only clue about why the machine refused the document.
- * Nested objects are walked by their usual message keys before falling back to
- * the raw JSON, so the real reason always reaches the screen.
+ * El motivo del canal se renderiza con `describeApiError`, el mismo extractor
+ * que usa la persistencia de la venta: un solo lugar decide que se lee del
+ * cuerpo del error y que no, en vez de dos heuristicas que se desincronizan.
  */
-function describeChannelError(value: unknown, fallback: string): string {
-  if (typeof value === "string" && value.trim().length > 0) return value.trim();
-  if (value && typeof value === "object") {
-    const record = value as Record<string, unknown>;
-    for (const key of ["message", "detail", "error", "descripcion", "reason"]) {
-      const rendered = describeChannelError(record[key], "");
-      if (rendered.length > 0) return rendered;
-    }
-    try {
-      const json = JSON.stringify(value);
-      if (json && json !== "{}" && json !== "null") return json;
-    } catch {
-      // Un serializable value: keep the caller's fallback.
-    }
-  }
-  return fallback;
-}
 
 export const useCashierWorkflowStore = create<CashierWorkflowStore>((set, get) => ({
   ...initialState,
@@ -424,11 +404,7 @@ export const useCashierWorkflowStore = create<CashierWorkflowStore>((set, get) =
         } catch (error: any) {
           // Se informa el motivo REAL. Ni se inventa papel ni se prueba otro
           // canal: en este modo no hay ninguno.
-          const motivo =
-            error?.response?.data?.detail ||
-            error?.response?.data?.message ||
-            error?.message ||
-            "error desconocido";
+          const motivo = describeApiError(error, "error desconocido");
           console.error("❌ [registerSale] Error en modo simple:", motivo);
           set({
             isSubmitting: false,
@@ -451,7 +427,7 @@ export const useCashierWorkflowStore = create<CashierWorkflowStore>((set, get) =
         // emision, se informa el motivo: nunca se da por emitido un comprobante
         // que el backend dice que no emitio.
         if (facturacionRejected(simple.facturacion)) {
-          const motivo = describeChannelError(
+          const motivo = describeApiError(
             simple.facturacion?.error,
             "el backend no devolvió el motivo",
           );
@@ -512,12 +488,7 @@ export const useCashierWorkflowStore = create<CashierWorkflowStore>((set, get) =
           try {
             fiscalResult = await fiscalPrinterClient.createInvoice(fiscalPayload);
           } catch (error: any) {
-            const mensaje = describeChannelError(
-              error?.response?.data?.detail ??
-                error?.response?.data?.message ??
-                error?.message,
-              "Error al procesar la venta",
-            );
+            const mensaje = describeApiError(error, "Error al procesar la venta");
             console.error("❌ [registerSale] Error fiscal local:", mensaje);
             // Servicio vivo y la maquina no emitio: error con el motivo a la
             // vista. NO se prueba la POS80 (Spec S3): cambiar de canal por un

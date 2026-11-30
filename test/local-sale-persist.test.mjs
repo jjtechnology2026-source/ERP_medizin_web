@@ -292,3 +292,57 @@ test("un cambio de IVA cambia la huella: no reusa el comprobante emitido", () =>
   );
   assert.notEqual(cartSignature(cart), cartSignature(exento));
 });
+
+// --- Motivo del rechazo ------------------------------------------------------
+// El backend Rust explica el rechazo en `detail` (o en `message`/`error`), pero
+// el cajero veia solo "Request failed with status code 400". Reproducido en
+// produccion el 30/11/2026: la maquina fiscal habia impreso y el motivo real
+// -"product has no inventory row"- no llego nunca a la pantalla.
+
+test("informa el motivo que el backend puso en `detail`, no el texto de axios", async () => {
+  const axiosError = Object.assign(new Error("Request failed with status code 400"), {
+    response: {
+      status: 400,
+      data: { detail: "decrease_inventory: product has no inventory row barCode= 7702133445095" },
+    },
+  });
+  const submit = fakeSubmit([axiosError]);
+  const lookup = fakeLookup(false);
+
+  const outcome = await persistLocalSale({
+    order: ORDER,
+    saleType: "local",
+    sessionId: "SES-1",
+    controlNumber: CONTROL,
+    submitOrder: submit.fn,
+    findPersistedInvoice: lookup.fn,
+  });
+
+  assert.equal(outcome.persisted, false);
+  assert.match(outcome.error, /product has no inventory row/);
+  assert.doesNotMatch(
+    outcome.error,
+    /Request failed with status code/,
+    "el texto de axios no dice por que fallo la venta",
+  );
+  assert.equal(submit.calls.length, 1, "seguir informando el motivo no habilita reenviar");
+});
+
+test("un rechazo con el cuerpo en texto plano tambien llega con su motivo", async () => {
+  const plainTextError = Object.assign(new Error("Request failed with status code 400"), {
+    response: { status: 400, data: "orden duplicada: numero de control 00052465 ya existe" },
+  });
+  const submit = fakeSubmit([plainTextError]);
+  const lookup = fakeLookup(false);
+
+  const outcome = await persistLocalSale({
+    order: ORDER,
+    saleType: "local",
+    sessionId: "SES-1",
+    controlNumber: CONTROL,
+    submitOrder: submit.fn,
+    findPersistedInvoice: lookup.fn,
+  });
+
+  assert.match(outcome.error, /numero de control 00052465 ya existe/);
+});
