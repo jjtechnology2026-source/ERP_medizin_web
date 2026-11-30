@@ -1,5 +1,6 @@
 import { toBs2, fiscalItemsTotal, fiscalUnitPriceBs } from "./money.ts";
 import { effectiveVat } from "../../products/lib/pricing.ts";
+import { normalizeBarcode } from "./barcode.ts";
 
 export type FiscalTaxCode = "EXENTO" | "IVA_GENERAL" | "IVA_REDUCIDO" | "IVA_ADICIONAL" | "PERCIBIDO";
 
@@ -91,7 +92,7 @@ export function buildFiscalPayload(order: any): FiscalPayload {
       // `mapVatToTaxCode` applies the shared default: explicit 0% and an absent
       // VAT both map to EXENTO instead of a fabricated IVA_GENERAL.
       tax_code: mapVatToTaxCode(m.vat),
-      sku: m.barCode || "",
+      sku: normalizeBarcode(m.barCode),
     })),
     payments:
       order.payments?.length > 0

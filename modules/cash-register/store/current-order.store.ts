@@ -4,6 +4,7 @@ import type { Medication, Order } from "@/modules/orders/types/orders";
 import { useCurrencyStore } from "@/modules/core/store/currency.store";
 import { toBs2 } from "@/modules/cash-register/lib/money";
 import { computeFiscalTotals } from "@/modules/cash-register/lib/fiscal-totals";
+import { hasUsableBarcode, normalizeBarcode } from "@/modules/cash-register/lib/barcode";
 
 interface CurrentOrderState {
   orders: Order[];
@@ -122,23 +123,32 @@ export const useCurrentOrderStore = create<CurrentOrderStore>()((set, get) => ({
     const order = orders[currentOrderIndex];
     if (!order) return { success: false, error: "No hay orden activa" };
 
-    const existingIdx = order.medications.findIndex((m) => m.barCode === med.barCode);
+    // El codigo entra por busqueda, agregado manual, escaner y presupuesto
+    // hidratado: si llega con un espacio al inicio, el backend no encuentra la
+    // fila de inventario y aborta la orden DESPUES de que la fiscal imprimio.
+    // Se normaliza aca, en la unica puerta por la que pasan los cuatro.
+    if (!hasUsableBarcode(med.barCode)) {
+      return { success: false, error: "El producto no tiene un código de barra válido" };
+    }
+    const incoming = { ...med, barCode: normalizeBarcode(med.barCode) };
+
+    const existingIdx = order.medications.findIndex((m) => m.barCode === incoming.barCode);
     let updatedMeds: Medication[];
 
     if (existingIdx >= 0) {
       const existing = order.medications[existingIdx];
       const newQty = existing.quantity + quantity;
-      if (newQty > med.stock) {
-        return { success: false, error: `Cantidad excede el stock disponible (${med.stock})` };
+      if (newQty > incoming.stock) {
+        return { success: false, error: `Cantidad excede el stock disponible (${incoming.stock})` };
       }
       updatedMeds = order.medications.map((m, i) =>
         i === existingIdx ? { ...m, quantity: newQty } : m
       );
     } else {
-      if (quantity > med.stock) {
-        return { success: false, error: `Cantidad excede el stock disponible (${med.stock})` };
+      if (quantity > incoming.stock) {
+        return { success: false, error: `Cantidad excede el stock disponible (${incoming.stock})` };
       }
-      updatedMeds = [...order.medications, { ...med, quantity }];
+      updatedMeds = [...order.medications, { ...incoming, quantity }];
     }
 
     const updatedOrders = orders.map((o, i) =>
@@ -393,7 +403,7 @@ export const useCurrentOrderStore = create<CurrentOrderStore>()((set, get) => ({
         activeIngredient: m.activeIngredient || "",
         dosage: m.dosage || "",
         tablets: m.tablets || "",
-        barCode: m.barCode,
+        barCode: normalizeBarcode(m.barCode),
         name: m.name,
         image: m.image || "",
         category: m.category || "",
@@ -462,7 +472,7 @@ export const useCurrentOrderStore = create<CurrentOrderStore>()((set, get) => ({
       activeIngredient: item.activeIngredient ?? "",
       dosage: item.dosage ?? "",
       tablets: item.tablets ?? "",
-      barCode: item.barCode ?? "",
+      barCode: normalizeBarcode(item.barCode),
       name: item.name ?? "",
       image: item.image ?? "",
       category: item.category ?? "",
