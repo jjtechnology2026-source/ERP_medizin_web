@@ -299,3 +299,26 @@ test("con COO impreso, fiscalAvailable=false no cae a No Fiscal", async () => {
   assert.deepEqual(submitControls, ["COO-1", "COO-1"], "ninguna escritura lleva control inventado");
   assert.doesNotMatch(String(replay.facturacion.numeroControl), /FALLO|NF-/);
 });
+
+// --- Carrito viejo con el codigo sucio --------------------------------------
+// addMedication ya normaliza, pero un carrito armado ANTES de este cambio
+// (pestana abierta, borrador en memoria) sigue con `" 7702133445095"`. El
+// payload que sale hacia el backend y hacia la fiscal tambien se normaliza, o
+// esa venta vuelve a morir despues de imprimir.
+test("un carrito con el codigo sucio envia codigo limpio al backend y a la fiscal", async () => {
+  const cart = makeCart("ORD-SUCIO", { code: " 7702133445095", price: 0.05 });
+  setCart(cart);
+
+  const sent = [];
+  cashierAccountantService.submitOrder = async (order) => {
+    sent.push(order);
+    return { ordenId: "ORD-SUCIO", facturacion: { success: true, numeroControl: "COO-1" } };
+  };
+
+  const result = await store().registerSale("local");
+
+  assert.notEqual(result, null, "la venta se registra");
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].medications[0].barCode, "7702133445095", "sin espacio al backend");
+  assert.equal(invoice.calls[0].items[0].sku, "7702133445095", "sin espacio a la fiscal");
+});
