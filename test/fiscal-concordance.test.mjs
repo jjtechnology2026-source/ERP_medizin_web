@@ -254,3 +254,30 @@ test("el desglose por alicuota suma exactamente el IVA total", () => {
   const suma = Object.values(t.vatByRateBs).reduce((s, v) => s + v, 0);
   assert.equal(Math.round(suma * 100) / 100, t.totalVatBs);
 });
+
+test("con varias alicuotas ninguna queda negativa y el desglose sigue sumando", () => {
+  const t = computeFiscalTotals([
+    { price: (25.03 * 1.16) / 40, quantity: 1, vat: 16 },
+    { price: (25.01 * 1.16) / 40, quantity: 1, vat: 16 },
+    { price: (10 * 1.08) / 40, quantity: 1, vat: 8 },
+  ], 40);
+  for (const [tasa, monto] of Object.entries(t.vatByRateBs)) {
+    assert.ok(monto >= 0, `la alicuota ${tasa}% no puede ser negativa (${monto})`);
+  }
+  const suma = Math.round(Object.values(t.vatByRateBs).reduce((s, v) => s + v, 0) * 100) / 100;
+  assert.ok(Math.abs(suma - t.totalVatBs) <= 0.01, `alicuotas ${suma} vs IVA ${t.totalVatBs}`);
+});
+
+test("el desglose por alicuota siempre suma el IVA total, aun con varias tasas", () => {
+  for (const caso of [
+    [{ price: (25.03 * 1.16) / 40, quantity: 1, vat: 16 }, { price: (25.01 * 1.16) / 40, quantity: 1, vat: 16 }],
+    [{ price: (10 * 1.08) / 40, quantity: 1, vat: 8 }, { price: (3.335 * 1.16) / 40, quantity: 3, vat: 16 }, { price: (0.005 * 1.08) / 40, quantity: 1, vat: 8 }],
+  ]) {
+    const t = computeFiscalTotals(caso, 40);
+    const suma = Math.round(Object.values(t.vatByRateBs).reduce((s, v) => s + v, 0) * 100) / 100;
+    assert.equal(suma, t.totalVatBs, "las alicuotas deben sumar el IVA total");
+    for (const [tasa, monto] of Object.entries(t.vatByRateBs)) {
+      assert.ok(monto >= 0, `la alicuota ${tasa}% no puede ser negativa`);
+    }
+  }
+});

@@ -83,16 +83,20 @@ export function computeFiscalTotals(
   // Cada alicuota se redondea una vez, y el residuo del redondeo va a la de
   // mayor monto para que la suma de las alicuotas de exactamente el IVA total.
   let sumaAlicuotas = 0;
-  let tasaMayor: number | null = null;
   for (const [tasa, monto] of Object.entries(vatPorTasaCrudo)) {
     const n = Number(tasa);
     vatByRateBs[n] = toBs2(monto);
     sumaAlicuotas = toBs2(sumaAlicuotas + vatByRateBs[n]);
-    if (tasaMayor === null || vatByRateBs[n] > vatByRateBs[tasaMayor]) tasaMayor = n;
   }
-  if (tasaMayor !== null) {
-    const sobra = toBs2(vat - sumaAlicuotas);
-    if (sobra !== 0) vatByRateBs[tasaMayor] = toBs2(vatByRateBs[tasaMayor] + sobra);
+  // El residuo se reparte de mayor a menor sin dejar ninguna alicuota negativa
+  // y sin perder plata: el desglose tiene que sumar el IVA total SIEMPRE, y con
+  // varias tasas chicas la suma de los redondeos puede pasarse del total.
+  let sobra = toBs2(vat - sumaAlicuotas);
+  for (const tasa of [...Object.keys(vatByRateBs).map(Number)].sort((a, b) => vatByRateBs[b] - vatByRateBs[a])) {
+    if (sobra === 0) break;
+    const quita = sobra < 0 ? Math.max(sobra, -vatByRateBs[tasa]) : sobra;
+    vatByRateBs[tasa] = toBs2(vatByRateBs[tasa] + quita);
+    sobra = toBs2(sobra - quita);
   }
 
   return {
