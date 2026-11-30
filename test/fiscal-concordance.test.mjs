@@ -245,3 +245,12 @@ test("el guardian fiscal detecta una diferencia de un centimo", () => {
   assert.notEqual(reconcileFiscalTotal("301.50", items), null, "un centimo debe detectarse");
   assert.equal(reconcileFiscalTotal("301.51", items), null, "el total correcto no reporta nada");
 });
+
+test("el desglose por alicuota suma exactamente el IVA total", () => {
+  const t = computeFiscalTotals([
+    { price: (25.03 * 1.16) / 40, quantity: 1, vat: 16 },
+    { price: (25.01 * 1.16) / 40, quantity: 1, vat: 16 },
+  ], 40);
+  const suma = Object.values(t.vatByRateBs).reduce((s, v) => s + v, 0);
+  assert.equal(Math.round(suma * 100) / 100, t.totalVatBs);
+});

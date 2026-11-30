@@ -197,6 +197,8 @@ export interface CierreMethodBreakdownRow {
   expectedInCountUnit?: number;
   /** true cuando este metodo se cuenta en USD y la fila esta en USD. */
   countedInUsd?: boolean;
+  /** false cuando falta la tasa y no se puede comparar Bs contra USD. */
+  comparable?: boolean;
   /** Contado − esperado, ambos en la unidad del conteo. */
   difference: number;
   /**
@@ -249,17 +251,22 @@ export function buildMethodBreakdown(input: {
     // se cuentan en USD. Compararlos crudos inventaba faltantes enormes (una
     // venta de 10 USD a tasa 40 daba diferencia -390). Se comparan en la unidad
     // del conteo, que es la que el cajero tiene en la mano.
-    const tasa = Number(input.rate) > 0 ? Number(input.rate) : 1;
-    const esperadoEnUnidadContada = METODOS_CONTADOS_EN_USD.includes(key)
-      ? toBs2(expected / tasa)
-      : expected;
+    // Sin una tasa usable no hay forma de comparar Bs contra un conteo en USD:
+    // suponer 1 reproduciria justo el faltante falso que esto viene a eliminar,
+    // asi que la fila se marca no comparable y no inventa diferencia.
+    const tasa = Number(input.rate);
+    const tasaUsable = Number.isFinite(tasa) && tasa > 0;
+    const esUsd = METODOS_CONTADOS_EN_USD.includes(key);
+    const comparable = !esUsd || tasaUsable;
+    const esperadoEnUnidadContada = esUsd && tasaUsable ? toBs2(expected / tasa) : expected;
     rows.push({
       key,
       expected,
       counted,
       expectedInCountUnit: esperadoEnUnidadContada,
-      countedInUsd: METODOS_CONTADOS_EN_USD.includes(key),
-      difference: toBs2(counted - esperadoEnUnidadContada),
+      countedInUsd: esUsd,
+      comparable,
+      difference: comparable ? toBs2(counted - esperadoEnUnidadContada) : 0,
       unfunded: expected < 0,
     });
   }

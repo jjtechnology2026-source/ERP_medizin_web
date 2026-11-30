@@ -145,6 +145,9 @@ test("desglose: un metodo por encima/debajo de su esperado da la diferencia por 
     expectedByMethod: { efectivo: 100, dolares: 50, tarjeta: 0, pagomovil: 0, biopago: 0 },
     countedByMethod: { efectivo: 120, dolares: 40, tarjeta: 0, pagomovil: 0, biopago: 0 },
     authoritativeTotal: 150,
+    // dolares se cuenta en USD: sin tasa no hay comparacion posible (ver el test
+    // "sin tasa usable"). Con tasa 1 la aritmetica del caso queda igual.
+    rate: 1,
   });
 
   const efectivo = res.rows.find((row) => row.key === "efectivo");
@@ -301,4 +304,15 @@ test("sin tasa, el desglose no rompe: asume 1 y no inventa", () => {
   });
   const fila = b.rows.find((f) => f["key"] === "dolares");
   assert.ok(Number.isFinite(fila["difference"]));
+});
+
+test("sin tasa usable la fila en USD no inventa diferencia", () => {
+  const b = buildMethodBreakdown({
+    expectedByMethod: { dolares: 400 },
+    countedByMethod: { dolares: 10 },
+    authoritativeTotal: 400,
+  });
+  const fila = b.rows.find((f) => f["key"] === "dolares");
+  assert.equal(fila["comparable"], false);
+  assert.equal(fila["difference"], 0);
 });

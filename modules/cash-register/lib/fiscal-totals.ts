@@ -40,6 +40,7 @@ export function computeFiscalTotals(
   let taxableBaseBs = 0;
   let itemCount = 0;
   const vatByRateBs: Record<number, number> = {};
+  const vatPorTasaCrudo: Record<number, number> = {};
 
   for (const med of medications) {
     const vat = med.vat ?? 0;
@@ -59,7 +60,9 @@ export function computeFiscalTotals(
       exemptTotalBs += baseLinea;
     } else {
       taxableBaseBs += baseLinea;
-      vatByRateBs[vat] = toBs2((vatByRateBs[vat] || 0) + ivaLinea);
+      // Se acumula crudo igual que totalVatBs: si aca se redondeara por linea,
+      // la suma de las alicuotas podria no dar el IVA total (8.00 vs 8.01).
+      vatPorTasaCrudo[vat] = (vatPorTasaCrudo[vat] || 0) + ivaLinea;
     }
   }
 
@@ -75,6 +78,21 @@ export function computeFiscalTotals(
     if (base > 0) base = toBs2(base + residual);
     else if (exempt > 0) exempt = toBs2(exempt + residual);
     else vat = toBs2(vat + residual);
+  }
+
+  // Cada alicuota se redondea una vez, y el residuo del redondeo va a la de
+  // mayor monto para que la suma de las alicuotas de exactamente el IVA total.
+  let sumaAlicuotas = 0;
+  let tasaMayor: number | null = null;
+  for (const [tasa, monto] of Object.entries(vatPorTasaCrudo)) {
+    const n = Number(tasa);
+    vatByRateBs[n] = toBs2(monto);
+    sumaAlicuotas = toBs2(sumaAlicuotas + vatByRateBs[n]);
+    if (tasaMayor === null || vatByRateBs[n] > vatByRateBs[tasaMayor]) tasaMayor = n;
+  }
+  if (tasaMayor !== null) {
+    const sobra = toBs2(vat - sumaAlicuotas);
+    if (sobra !== 0) vatByRateBs[tasaMayor] = toBs2(vatByRateBs[tasaMayor] + sobra);
   }
 
   return {
