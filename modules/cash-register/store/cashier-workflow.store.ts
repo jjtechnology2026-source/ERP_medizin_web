@@ -13,6 +13,7 @@ import { facturacionRejected } from "@/modules/cash-register/lib/fiscal-fallback
 import { runOrderFallback } from "@/modules/cash-register/lib/fiscal-fallback-flow";
 import { persistLocalSale, quoteBlockReasonForCart, issuedFiscalForCart, cartSignature, matchesControlNumber, type IssuedFiscalDocument } from "@/modules/cash-register/lib/local-sale-persist";
 import { printNoFiscalTicket } from "@/modules/cash-register/lib/pos80-print";
+import { describeApiError } from "@/modules/core/lib/error-message";
 import {
   resolveTerminalChannel,
   type ChannelDecision,
@@ -397,11 +398,7 @@ export const useCashierWorkflowStore = create<CashierWorkflowStore>((set, get) =
         } catch (error: any) {
           // Se informa el motivo REAL. Ni se inventa papel ni se prueba otro
           // canal: en este modo no hay ninguno.
-          const motivo =
-            error?.response?.data?.detail ||
-            error?.response?.data?.message ||
-            error?.message ||
-            "error desconocido";
+          const motivo = describeApiError(error, "error desconocido");
           console.error("❌ [registerSale] Error en modo simple:", motivo);
           set({
             isSubmitting: false,
@@ -483,7 +480,7 @@ export const useCashierWorkflowStore = create<CashierWorkflowStore>((set, get) =
           try {
             fiscalResult = await fiscalPrinterClient.createInvoice(fiscalPayload);
           } catch (error: any) {
-            const mensaje = error.response?.data?.detail || error.response?.data?.message || error.message || "Error al procesar la venta";
+            const mensaje = describeApiError(error, "Error al procesar la venta");
             console.error("❌ [registerSale] Error fiscal local:", mensaje);
             // Servicio vivo y la maquina no emitio: error con el motivo a la
             // vista. NO se prueba la POS80 (Spec S3): cambiar de canal por un

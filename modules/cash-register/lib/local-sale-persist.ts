@@ -7,6 +7,8 @@
 // la regla es: reconciliar antes de reenviar, y reenviar solo con evidencia de
 // que no se guardo.
 
+import { describeApiError } from "../../core/lib/error-message.ts";
+
 export interface LocalSaleFacturacionLike {
   success?: boolean;
   numeroControl?: string | null;
@@ -56,13 +58,16 @@ export interface PersistLocalSaleOutcome<TResult extends LocalSaleResultLike> {
   error?: string;
 }
 
+/**
+ * Motivo del fallo, tal como lo explico el backend.
+ *
+ * Se delega en `describeApiError` porque aca solo se leian `message` y `error`
+ * del cuerpo: cuando el backend Rust respondio el motivo en `detail` -o mando
+ * un texto plano-, el cajero veia `Request failed with status code 400` y el
+ * motivo real se perdia justo en la venta que ya estaba impresa en papel.
+ */
 function messageOf(error: unknown, fallback: string): string {
-  if (error instanceof Error && error.message) return error.message;
-  const shaped = error as {
-    response?: { data?: { message?: string; error?: string } };
-    message?: string;
-  } | null;
-  return shaped?.response?.data?.message || shaped?.response?.data?.error || shaped?.message || fallback;
+  return describeApiError(error, fallback);
 }
 
 /**
