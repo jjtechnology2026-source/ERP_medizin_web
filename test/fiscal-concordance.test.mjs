@@ -5,8 +5,9 @@ import {
   computeFiscalItemsExpectedTotal,
   mapVatToTaxCode,
 } from "../modules/cash-register/lib/fiscal-payload.ts";
-import { toBs2, fiscalItemsTotal } from "../modules/cash-register/lib/money.ts";
+import { toBs2, fiscalItemsTotal, reconcileFiscalTotal } from "../modules/cash-register/lib/money.ts";
 import { computeFiscalTotals } from "../modules/cash-register/lib/fiscal-totals.ts";
+import { fiscalPrinterTotal } from "../modules/cash-register/lib/money.ts";
 
 // Convención service_fiscal (schemas.py): precios incluyen IVA ->
 // line_total = round2(qty * price); total = round2(sum(line_total))
@@ -205,4 +206,42 @@ test("resumen fiscal: base + IVA + exento == total en Bs (carrito mixto)", () =>
 
   assert.equal(t.totalBs, fiscalItemsTotal(items));
   assert.equal(toBs2(t.taxableBaseBs + t.totalVatBs + t.exemptTotalBs), t.totalBs);
+});
+
+// --- Un solo redondeo: el total del POS es el de la maquina ---
+//
+// Antes el POS redondeaba el total de LINEA (301,50) mientras la maquina y la
+// factura redondeaban el NETO unitario (301,51). Ese centimo diario obligaba al
+// backend a reescribir un pago para que las sumas cuadraran.
+test("el total del carrito coincide con el de la maquina fiscal", () => {
+  const t = computeFiscalTotals([{ price: 100.5 / 40, quantity: 3, vat: 16 }], 40);
+  const maquina = fiscalPrinterTotal([
+    { quantity: 3, unit_price: 100.5, tax_code: "IVA_GENERAL" },
+  ]);
+
+  assert.equal(t.totalBs, 301.51);
+  assert.equal(maquina, 301.51);
+  assert.equal(t.totalBs, maquina, "POS y maquina no pueden diferir");
+});
+
+test("el desglose del carrito suma exactamente el total", () => {
+  for (const caso of [
+    [{ price: 100.5 / 40, quantity: 3, vat: 16 }],
+    [
+      { price: 10 / 40, quantity: 1, vat: 16 },
+      { price: 3.335 / 40, quantity: 3, vat: 8 },
+      { price: 7.77 / 40, quantity: 2, vat: 0 },
+    ],
+  ]) {
+    const t = computeFiscalTotals(caso, 40);
+    const suma = Math.round((t.taxableBaseBs + t.totalVatBs + t.exemptTotalBs) * 100) / 100;
+    assert.equal(suma, t.totalBs, `base+iva+exento (${suma}) debe dar el total (${t.totalBs})`);
+  }
+});
+
+test("el guardian fiscal detecta una diferencia de un centimo", () => {
+  const items = [{ quantity: 3, unit_price: 100.5, tax_code: "IVA_GENERAL" }];
+  // 301.50 es lo que el POS cobraba antes del arreglo; la maquina dice 301.51.
+  assert.notEqual(reconcileFiscalTotal("301.50", items), null, "un centimo debe detectarse");
+  assert.equal(reconcileFiscalTotal("301.51", items), null, "el total correcto no reporta nada");
 });

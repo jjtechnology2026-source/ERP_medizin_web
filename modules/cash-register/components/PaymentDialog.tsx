@@ -159,8 +159,13 @@ export default function PaymentDialog({
     .filter((m) => m === "dolares" || m === "divisa_electronica" || (m === "efectivo" && (payments[m] as any)?.currency === "USD"))
     .map((m) => payments[m]?.amount || 0);
   const usdTotal = usdPayments.reduce((s, a) => s + a, 0);
-  const igtfUsd = r2(usdTotal * 0.03);
-  const igtfVes = usdTotal > 0 ? r2(igtfUsd * rate) : 0;
+  // El IGTF grava el pago en divisas de la VENTA, no el billete que el cliente
+  // entrega: si paga 5 USD por algo de 2,65, el 3% es sobre 2,65. Antes se
+  // calculaba sobre lo entregado y el cajon se quedaba con la diferencia.
+  const ventaEnUsd = rate > 0 ? totalVes / rate : 0;
+  const baseIgtfUsd = Math.min(usdTotal, ventaEnUsd);
+  const igtfUsd = r2(baseIgtfUsd * 0.03);
+  const igtfVes = baseIgtfUsd > 0 ? r2(igtfUsd * rate) : 0;
   const totalConIgtfVes = r2(totalVes + igtfVes);
 
   const updatePayment = (method: PaymentMethod, partial: Record<string, any>) => {

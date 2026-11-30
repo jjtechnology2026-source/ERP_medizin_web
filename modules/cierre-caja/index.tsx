@@ -128,8 +128,9 @@ export default function CashClosurePage() {
         expectedByMethod: totalsByMethod,
         countedByMethod,
         authoritativeTotal: theoreticalBalanceVes,
+        rate: currentRate,
       }),
-    [totalsByMethod, countedByMethod, theoreticalBalanceVes]
+    [totalsByMethod, countedByMethod, theoreticalBalanceVes, currentRate]
   );
 
   const formatPrice = (amount: number) => `Bs ${amount.toFixed(2)}`;

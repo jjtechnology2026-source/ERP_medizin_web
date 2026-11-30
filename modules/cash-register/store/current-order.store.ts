@@ -326,8 +326,13 @@ export const useCurrentOrderStore = create<CurrentOrderStore>()((set, get) => ({
       (p: any) => p.type === "dolares" || p.type === "divisa_electronica" || (p.type === "efectivo" && p.currency === "USD")
     );
     const usdTotal = usdPayment.reduce((s: number, p: any) => s + p.amount, 0);
-    const igtfUsd = r2(usdTotal * 0.03);
-    const igtfVes = usdTotal > 0 ? r2(igtfUsd * rate) : 0;
+    // El IGTF grava el pago en divisas de la venta, no el billete entregado:
+    // pagar 5 USD por algo de 2,65 no genera 3% sobre 5. Se topa contra el valor
+    // de la venta. Antes el cajon se quedaba con la diferencia sin respaldo.
+    const ventaEnUsd = subtotal; // price y quantity ya estan en USD
+    const baseIgtfUsd = Math.min(usdTotal, ventaEnUsd);
+    const igtfUsd = r2(baseIgtfUsd * 0.03);
+    const igtfVes = baseIgtfUsd > 0 ? r2(igtfUsd * rate) : 0;
     const totalConIgtfVes = r2(subtotal * rate + igtfVes);
 
     const totalPaidIn = invoicePayments.reduce((s, p) => {

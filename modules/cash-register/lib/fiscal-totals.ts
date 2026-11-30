@@ -1,10 +1,14 @@
-// Totales fiscales del carrito, SIEMPRE en Bs y con la misma matematica que el
-// servicio/impresora fiscal: precio unitario redondeado a 2 decimales, total de
-// linea redondeado a 2 decimales, y suma de lineas. Es la fuente unica que
-// consume el "Resumen Fiscal" (PaymentDialog) y CheckoutBar; el USD que se
-// muestra es presentacion derivada (bs / tasa). Ver money.ts fiscalLineTotalBs.
+// Totales fiscales del carrito, SIEMPRE en Bs y con la MISMA matematica que la
+// maquina fiscal (ver money.ts fiscalPrinterTotal y hka80 brand.py
+// `_fiscal_total`): se redondea el precio NETO unitario y recien entonces se
+// multiplica por cantidad y por (1 + alicuota); el redondeo final es del total.
+//
+// Antes se redondeaba el total de LINEA, lo que daba un centimo distinto al de
+// la factura y al de la maquina (100,50 x 3 al 16%: 301,50 aca vs 301,51 alla).
+// Ese centimo diario es el que obligaba al backend a reescribir un pago para que
+// las sumas cuadraran. Un solo redondeo, un solo total.
 
-import { toBs2, fiscalLineTotalBs } from "./money.ts";
+import { toBs2 } from "./money.ts";
 
 export interface FiscalMedication {
   price: number;
@@ -39,26 +43,45 @@ export function computeFiscalTotals(
 
   for (const med of medications) {
     const vat = med.vat ?? 0;
-    const lineBs = fiscalLineTotalBs(med.price, med.quantity, rate);
-    const taxBs = toBs2((lineBs * vat) / (100 + vat));
+    // Precio unitario CON IVA en Bs, y su neto redondeado: el redondeo que hace
+    // la maquina. No se redondea el total de linea.
+    const unitConIvaBs = toBs2(med.price * rate);
+    const netoUnitBs = toBs2(unitConIvaBs / (1 + vat / 100));
 
-    totalBs += lineBs;
-    totalVatBs += taxBs;
+    const baseLinea = netoUnitBs * med.quantity;
+    const ivaLinea = (baseLinea * vat) / 100;
+
+    totalBs += baseLinea + ivaLinea;
+    totalVatBs += ivaLinea;
     itemCount += med.quantity;
 
     if (vat === 0) {
-      exemptTotalBs += lineBs;
+      exemptTotalBs += baseLinea;
     } else {
-      taxableBaseBs += toBs2(lineBs - taxBs);
-      vatByRateBs[vat] = toBs2((vatByRateBs[vat] || 0) + taxBs);
+      taxableBaseBs += baseLinea;
+      vatByRateBs[vat] = toBs2((vatByRateBs[vat] || 0) + ivaLinea);
     }
   }
 
+  // El total es el de la maquina: se redondea UNA vez, al final. El desglose se
+  // ajusta contra ese total para que base + IVA + exento lo den exacto y la
+  // pantalla no invente un centimo por su cuenta.
+  const total = toBs2(totalBs);
+  let vat = toBs2(totalVatBs);
+  let exempt = toBs2(exemptTotalBs);
+  let base = toBs2(taxableBaseBs);
+  const residual = toBs2(total - (base + vat + exempt));
+  if (residual !== 0) {
+    if (base > 0) base = toBs2(base + residual);
+    else if (exempt > 0) exempt = toBs2(exempt + residual);
+    else vat = toBs2(vat + residual);
+  }
+
   return {
-    totalBs: toBs2(totalBs),
-    totalVatBs: toBs2(totalVatBs),
-    exemptTotalBs: toBs2(exemptTotalBs),
-    taxableBaseBs: toBs2(taxableBaseBs),
+    totalBs: total,
+    totalVatBs: vat,
+    exemptTotalBs: exempt,
+    taxableBaseBs: base,
     vatByRateBs,
     itemCount,
   };

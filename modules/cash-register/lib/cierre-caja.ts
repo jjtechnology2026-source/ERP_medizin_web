@@ -193,7 +193,11 @@ export interface CierreMethodBreakdownRow {
   expected: number;
   /** Monto contado fisicamente para el metodo. */
   counted: number;
-  /** Contado − esperado: positivo sobra, negativo falta. */
+  /** Esperado expresado en la misma unidad que el conteo (USD si aplica). */
+  expectedInCountUnit?: number;
+  /** true cuando este metodo se cuenta en USD y la fila esta en USD. */
+  countedInUsd?: boolean;
+  /** Contado − esperado, ambos en la unidad del conteo. */
   difference: number;
   /**
    * true cuando el esperado es negativo: ese cajon tendria que entregar dinero
@@ -224,10 +228,15 @@ export interface CierreMethodBreakdown {
  * cero, los movimientos de caja registrados no cuadran con los documentos
  * fiscales y la pantalla debe mostrarlo, no esconderlo.
  */
+/** Metodos cuyo conteo fisico se declara en USD, no en bolivares. */
+const METODOS_CONTADOS_EN_USD: CierreMethodKey[] = ["dolares", "divisa_electronica"];
+
 export function buildMethodBreakdown(input: {
   expectedByMethod: Record<CierreMethodKey, number>;
   countedByMethod: Record<CierreMethodKey, number>;
   authoritativeTotal: number;
+  /** Tasa de la sesion: sin esto no se puede comparar Bs contra un conteo USD. */
+  rate?: number;
 }): CierreMethodBreakdown {
   const rows: CierreMethodBreakdownRow[] = [];
 
@@ -236,11 +245,21 @@ export function buildMethodBreakdown(input: {
     const counted = toBs2(input.countedByMethod?.[key] ?? 0);
     // Un metodo sin movimiento ni conteo no aporta nada al desglose.
     if (expected === 0 && counted === 0) continue;
+    // El esperado sale de los movimientos en Bs; dolares y divisa electronica
+    // se cuentan en USD. Compararlos crudos inventaba faltantes enormes (una
+    // venta de 10 USD a tasa 40 daba diferencia -390). Se comparan en la unidad
+    // del conteo, que es la que el cajero tiene en la mano.
+    const tasa = Number(input.rate) > 0 ? Number(input.rate) : 1;
+    const esperadoEnUnidadContada = METODOS_CONTADOS_EN_USD.includes(key)
+      ? toBs2(expected / tasa)
+      : expected;
     rows.push({
       key,
       expected,
       counted,
-      difference: toBs2(counted - expected),
+      expectedInCountUnit: esperadoEnUnidadContada,
+      countedInUsd: METODOS_CONTADOS_EN_USD.includes(key),
+      difference: toBs2(counted - esperadoEnUnidadContada),
       unfunded: expected < 0,
     });
   }

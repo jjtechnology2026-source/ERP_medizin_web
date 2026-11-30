@@ -277,3 +277,28 @@ test("un metodo con esperado negativo queda marcado como descubierto", () => {
   assert.equal(filaEfectivo["unfunded"], true);
   assert.equal(filaTarjeta["unfunded"], false);
 });
+
+// Una venta en dolares se cuenta en USD; el esperado sale de los movimientos en
+// Bs. Compararlos crudos inventaba un faltante de -390 por cada venta de 10 USD.
+test("el desglose compara bolivares contra dolares en la misma unidad", () => {
+  const b = buildMethodBreakdown({
+    expectedByMethod: { dolares: 400 },
+    countedByMethod: { dolares: 10 },
+    authoritativeTotal: 400,
+    rate: 40,
+  });
+  const fila = b.rows.find((f) => f["key"] === "dolares");
+  assert.equal(fila["expectedInCountUnit"], 10, "400 Bs a tasa 40 son 10 USD");
+  assert.equal(fila["difference"], 0, "10 contados contra 10 esperados no tiene diferencia");
+  assert.equal(fila["countedInUsd"], true);
+});
+
+test("sin tasa, el desglose no rompe: asume 1 y no inventa", () => {
+  const b = buildMethodBreakdown({
+    expectedByMethod: { dolares: 400 },
+    countedByMethod: { dolares: 10 },
+    authoritativeTotal: 400,
+  });
+  const fila = b.rows.find((f) => f["key"] === "dolares");
+  assert.ok(Number.isFinite(fila["difference"]));
+});

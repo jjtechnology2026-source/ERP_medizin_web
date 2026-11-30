@@ -71,7 +71,10 @@ export function reconcileFiscalTotal(
 ): string | null {
   const expected = fiscalPrinterTotal(items);
   const printedNum = Number(printed || 0);
-  if (Math.abs(printedNum - expected) > 0.01) {
+  // Media unidad del ultimo digito: cualquier diferencia de UN centimo se
+  // detecta. Antes el umbral era 0.01 y con `>` el centimo exacto pasaba: el
+  // error que este guardia existe para atrapar era, por construccion, invisible.
+  if (Math.abs(printedNum - expected) > 0.005) {
     return `[RECON-FISCAL] impreso=${printedNum.toFixed(2)} esperado=${expected.toFixed(2)}`;
   }
   return null;
