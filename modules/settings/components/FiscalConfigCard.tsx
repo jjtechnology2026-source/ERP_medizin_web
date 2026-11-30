@@ -376,7 +376,14 @@ export default function FiscalConfigCard() {
 
   const handleDownloadInstaller = () => {
     const origin = window.location.origin;
-    const cmd = `@echo off\r\npowershell -NoProfile -ExecutionPolicy Bypass -Command "$u='${origin}/install-fiscal-service.ps1'; $p=Join-Path $env:TEMP 'install_fiscal_service.ps1'; Invoke-WebRequest $u -OutFile $p; & $p"\r\npause\r\n`;
+    // El .cmd solo baja y ejecuta el instalador del MISMO host donde esta el
+    // usuario, asi que nunca puede quedar viejo. Las dos precauciones son por
+    // fallas reales en cajas Windows:
+    //  - TLS 1.2 explicito: PowerShell 5.1 con .NET viejo negocia TLS 1.0 y el
+    //    servidor lo rechaza.
+    //  - -UseBasicParsing: sin el motor de IE inicializado, Invoke-WebRequest
+    //    falla con "Internet Explorer engine is not available" y no descarga nada.
+    const cmd = `@echo off\r\npowershell -NoProfile -ExecutionPolicy Bypass -Command "[Net.ServicePointManager]::SecurityProtocol='Tls12'; $u='${origin}/install-fiscal-service.ps1'; $p=Join-Path $env:TEMP 'install_fiscal_service.ps1'; Invoke-WebRequest $u -OutFile $p -UseBasicParsing; & $p"\r\npause\r\n`;
     const blob = new Blob([cmd], { type: "application/x-msdownload" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
