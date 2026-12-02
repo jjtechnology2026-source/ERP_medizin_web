@@ -29,6 +29,8 @@
     "test:date-utils": "TZ=America/Caracas node --experimental-strip-types --test test/date-utils.test.mjs",
     "test:quote": "node --experimental-strip-types --import ./test/register-loader.mjs --test test/quote-pdf.test.mjs",
     "test:barcode": "node --experimental-strip-types --import ./test/register-loader.mjs --test test/barcode-normalize.test.mjs test/barcode-cart.test.mjs",
+    "test:cart-id": "node --experimental-strip-types --import ./test/register-loader.mjs --test test/cart-order-id.test.mjs",
+    "test:cart-quote": "node --experimental-strip-types --import ./test/register-loader.mjs --test test/cart-quote-collision.test.mjs",
     "test:error-message": "node --experimental-strip-types --test test/error-message.test.mjs",
     "test:local-sale": "node --experimental-strip-types --test test/local-sale-persist.test.mjs",
     "test:local-sale-cart": "node --experimental-strip-types --import ./test/register-loader.mjs --test test/local-sale-fiscal-cart.test.mjs",

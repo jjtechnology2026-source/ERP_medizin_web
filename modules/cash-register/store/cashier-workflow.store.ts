@@ -663,6 +663,10 @@ export const useCashierWorkflowStore = create<CashierWorkflowStore>((set, get) =
     set({ isSubmitting: true, errorMessage: null });
     try {
       const result = await cashierAccountantService.submitQuote(order, activeSession.id);
+      // La cotizacion YA escribio `orders:<id del carrito>`: se estrena id para
+      // que cobrar este mismo carrito no choque con esa fila (el 500 que dejo
+      // la venta 00030042 sin registrar con el papel ya impreso).
+      useCurrentOrderStore.getState().renewOrderId();
       set({
         isSubmitting: false,
         lastQuoteNumber: result.quoteNumber,
@@ -713,6 +717,8 @@ export const useCashierWorkflowStore = create<CashierWorkflowStore>((set, get) =
     set({ isSubmitting: true, errorMessage: null });
     try {
       const result = await cashierAccountantService.submitDeliveryNote(order, activeSession.id);
+      // Misma razon que la cotizacion: la nota de entrega ya ocupa ese id.
+      useCurrentOrderStore.getState().renewOrderId();
       set({
         isSubmitting: false,
         lastQuoteNumber: result.quoteNumber,

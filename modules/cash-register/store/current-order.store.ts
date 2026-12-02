@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { ulid } from "ulid";
 import type { Payment, PaymentMethod, CashPayment, DollarPayment, CardPayment, MobilePayment, BiopagoPayment, CasheaPayment, DivisaElectronicaPayment, PendingQuote } from "@/modules/cash-register/types/cashier.types";
 import type { Medication, Order } from "@/modules/orders/types/orders";
 import { useCurrencyStore } from "@/modules/core/store/currency.store";
@@ -16,6 +17,18 @@ interface CurrentOrderState {
 
 interface CurrentOrderActions {
   newOrder: () => void;
+  /**
+   * Estrena identificador para el carrito actual sin tocar su contenido.
+   *
+   * El id del carrito ES la clave primaria de la fila que se escribe en
+   * `orders`, y una cotizacion o nota de entrega ya escribe esa fila. Si el
+   * cajero guarda el presupuesto y despues cobra el MISMO carrito, el INSERT
+   * de la venta choca con la cotizacion (`Database record ... already exists`)
+   * y la venta se pierde con el comprobante fiscal ya impreso. Renovar el id
+   * despues de guardar el documento derivado deja el carrito en pantalla y le
+   * da a la venta una clave nueva.
+   */
+  renewOrderId: () => void;
   deleteOrder: () => void;
   deleteAllOrders: () => void;
   switchOrder: (index: number) => void;
@@ -41,10 +54,22 @@ interface CurrentOrderActions {
   hydrateFromQuote: (quote: PendingQuote) => void;
 }
 
+/**
+ * Id del carrito = clave del record `orders`.
+ *
+ * ULID y no `Date.now()`: monotono dentro del mismo milisegundo (dos carritos
+ * abiertos seguidos no comparten clave) y unico sin depender del reloj de la
+ * terminal. El prefijo `ORD-` se conserva porque el backend y el libro lo leen
+ * (`trim_start_matches("ORD-")` en `facturacio`) y hace legible el log.
+ */
+function newOrderId(): string {
+  return `ORD-${ulid()}`;
+}
+
 function createEmptyOrder(): Order {
   return {
     date: new Date().toISOString(),
-    id: `ORD-${Date.now()}`,
+    id: newOrderId(),
     nameGroup: "",
     idAgent: "",
     nameAgent: "",
@@ -96,6 +121,14 @@ export const useCurrentOrderStore = create<CurrentOrderStore>()((set, get) => ({
       currentOrderIndex: s.orders.length,
       payments: createDefaultPayments(),
       activePaymentMethods: ["efectivo"],
+    }));
+  },
+
+  renewOrderId: () => {
+    set((s) => ({
+      orders: s.orders.map((o, i) =>
+        i === s.currentOrderIndex ? { ...o, id: newOrderId() } : o,
+      ),
     }));
   },
 
