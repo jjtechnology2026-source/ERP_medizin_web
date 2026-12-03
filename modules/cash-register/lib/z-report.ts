@@ -147,3 +147,50 @@ export function buildSessionSummary(input: {
     summary: buildZSummary({ invoicedTotalVes, salesByMethod: paymentBreakdown, deviationsByMethod }),
   };
 }
+
+/** Diferencia visible entre las órdenes y la máquina fiscal. */
+export interface AvisoDiferenciaMaquina {
+  /** `maquina − sistema`, ya redondeada a dos decimales. */
+  monto: number;
+  documentosMaquina: number | null;
+  documentosSistema: number | null;
+}
+
+/**
+ * Aviso de diferencia entre las órdenes y la máquina fiscal (regla E).
+ *
+ * Devuelve `null` cuando no hay nada que avisar: sin lectura de máquina no existe
+ * comparación, y un cero contra cero no es una diferencia. Cuando hay aviso **no
+ * bloquea nada**: gana la máquina, y esto sólo lo hace visible con el monto y los
+ * documentos.
+ */
+export function avisoDeDiferenciaMaquina(
+  reporte?:
+    | {
+        diferencia?: {
+          total?: number | null;
+          documentosEsperados?: number | null;
+          documentosSistema?: number | null;
+        } | null;
+      }
+    | null,
+): AvisoDiferenciaMaquina | null {
+  const diferencia = reporte?.diferencia;
+  if (!diferencia) return null;
+
+  const monto = typeof diferencia.total === "number" ? diferencia.total : 0;
+  const documentosMaquina =
+    typeof diferencia.documentosEsperados === "number" ? diferencia.documentosEsperados : null;
+  const documentosSistema =
+    typeof diferencia.documentosSistema === "number" ? diferencia.documentosSistema : null;
+  const documentosDistintos =
+    documentosMaquina !== null && documentosSistema !== null && documentosMaquina !== documentosSistema;
+
+  if (Math.abs(monto) < 0.005 && !documentosDistintos) return null;
+
+  return {
+    monto: Math.round(monto * 100) / 100,
+    documentosMaquina,
+    documentosSistema,
+  };
+}

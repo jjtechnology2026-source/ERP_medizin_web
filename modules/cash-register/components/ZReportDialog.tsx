@@ -27,7 +27,7 @@ import {
   printZReportFallback,
   zReportErrorMessage,
 } from "@/modules/cash-register/lib/fiscal-fallback-flow";
-import { buildZSummary } from "@/modules/cash-register/lib/z-report";
+import { avisoDeDiferenciaMaquina, buildZSummary } from "@/modules/cash-register/lib/z-report";
 import { resolveTerminalChannel, type ChannelDecision } from "@/modules/cash-register/lib/channel-detect";
 import { printNoFiscalTicket, prepairPrinter } from "@/modules/cash-register/lib/pos80-print";
 import type { CreatedZReport } from "@/modules/cash-register/types/fiscal-z-report.types";
@@ -151,6 +151,9 @@ export default function ZReportDialog({ onClose, mode }: ZReportDialogProps) {
   // coincida con el ticket fisico.
   const [lastPrint, setLastPrint] = useState<ZPrintedIdentity | null>(null);
   const [report, setReport] = useState<CreatedZReport | null>(null);
+  // Diferencia entre las órdenes y la máquina fiscal (regla E). Se calcula del Z ya
+  // registrado: si no hay segunda lectura, no hay aviso.
+  const avisoMaquina = useMemo(() => avisoDeDiferenciaMaquina(report), [report]);
   const [errorMessage, setErrorMessage] = useState("");
   const [errorDetails, setErrorDetails] = useState<string | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
@@ -753,6 +756,24 @@ export default function ZReportDialog({ onClose, mode }: ZReportDialogProps) {
 
         {step === "result" && report && (
           <div className="p-6 space-y-5 max-lg:px-4">
+            {avisoMaquina && (
+              <div className="bg-amber-50 border border-amber-200 rounded-2xl p-4">
+                <p className="text-xs font-black text-amber-700 uppercase tracking-wider">
+                  Hay una diferencia entre las órdenes y la máquina fiscal
+                </p>
+                <p className="text-sm font-bold text-amber-800 mt-1">
+                  {formatMoney(avisoMaquina.monto)}
+                  {avisoMaquina.documentosMaquina != null &&
+                  avisoMaquina.documentosSistema != null
+                    ? ` · la máquina declara ${avisoMaquina.documentosMaquina} documentos y el sistema ${avisoMaquina.documentosSistema}`
+                    : ""}
+                </p>
+                <p className="text-[11px] font-bold text-amber-700/80 mt-1">
+                  El cierre queda registrado con los montos de la máquina. Revisalo con la
+                  contadora antes de emitir el período.
+                </p>
+              </div>
+            )}
             {!zSummary.ok && (
               <div className="bg-red-50 border border-red-100 rounded-2xl p-4">
                 <p className="text-xs font-black text-red-600 uppercase tracking-wider">

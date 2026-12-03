@@ -17,6 +17,9 @@ import type {
   CreateZReportResult,
   CreatedZReport,
   ZReportDocRange,
+  ZReportMaquina,
+  ZReportSistema,
+  ZReportDiferencia,
 } from "@/modules/cash-register/types/fiscal-z-report.types";
 
 function readString(val: unknown): string {
@@ -34,6 +37,18 @@ function readInt(val: unknown): number {
   if (typeof val === "number") return Math.floor(val);
   const parsed = parseInt(String(val ?? ""), 10);
   return isNaN(parsed) ? 0 : parsed;
+}
+
+function readNullableDouble(val: unknown): number | null {
+  if (val == null || val === "null") return null;
+  const parsed = typeof val === "number" ? val : parseFloat(String(val));
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+function readNullableInt(val: unknown): number | null {
+  if (val == null || val === "null") return null;
+  const parsed = typeof val === "number" ? Math.trunc(val) : parseInt(String(val), 10);
+  return Number.isFinite(parsed) ? parsed : null;
 }
 
 function readBool(val: unknown): boolean {
@@ -228,7 +243,52 @@ function parseCreatedZReport(raw: unknown): CreatedZReport | null {
     creditNotes: parseDocRange(m["credit_notes"] ?? m["creditNotes"]),
     debitNotes: parseDocRange(m["debit_notes"] ?? m["debitNotes"]),
     taxWithholdingsCount: withholdingsCount,
+    maquina: parseMaquina(m["maquina"]),
+    sistema: parseSistema(m["sistema"]),
+    diferencia: parseDiferencia(m["diferencia"]),
     raw: m,
+  };
+}
+
+/**
+ * `maquina`, `sistema` y `diferencia` viajan como bloques anidados. Se parsean a
+ * campos con nombre para que la pantalla no dependa del snake_case del backend.
+ */
+function parseMaquina(raw: unknown): ZReportMaquina | null {
+  const m = readMap(raw);
+  if (!m) return null;
+  return {
+    total: readNullableDouble(m["total"]),
+    exento: readNullableDouble(m["exento"]),
+    base: readNullableDouble(m["base"]),
+    iva: readNullableDouble(m["iva"]),
+    docFrom: readNullableString(m["doc_from"] ?? m["docFrom"]),
+    docTo: readNullableString(m["doc_to"] ?? m["docTo"]),
+  };
+}
+
+function parseSistema(raw: unknown): ZReportSistema | null {
+  const m = readMap(raw);
+  if (!m) return null;
+  return {
+    facturas: readNullableInt(m["facturas"]),
+    total: readNullableDouble(m["total"]),
+    exento: readNullableDouble(m["exento"]),
+    base: readNullableDouble(m["base"]),
+    iva: readNullableDouble(m["iva"]),
+  };
+}
+
+function parseDiferencia(raw: unknown): ZReportDiferencia | null {
+  const m = readMap(raw);
+  if (!m) return null;
+  return {
+    total: readNullableDouble(m["total"]),
+    iva: readNullableDouble(m["iva"]),
+    documentosEsperados: readNullableInt(
+      m["documentos_esperados"] ?? m["documentosEsperados"],
+    ),
+    documentosSistema: readNullableInt(m["documentos_sistema"] ?? m["documentosSistema"]),
   };
 }
 
@@ -290,6 +350,11 @@ function parsePresentZReportFull(raw: unknown): CreatedZReport | null {
         }
       : null,
     taxWithholdingsCount: m["tax_withholdings_count"] != null ? readInt(m["tax_withholdings_count"]) : null,
+    // El present del listado es plano y no publica los bloques anidados: si algún día
+    // muestra diferencias, se parsean acá igual que en el cierre.
+    maquina: null,
+    sistema: null,
+    diferencia: null,
     raw: m,
   };
 }

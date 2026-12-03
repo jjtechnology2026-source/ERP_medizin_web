@@ -1,6 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { buildZSummary } from "../modules/cash-register/lib/z-report.ts";
+import {
+  avisoDeDiferenciaMaquina,
+  buildZSummary,
+} from "../modules/cash-register/lib/z-report.ts";
 import { buildReportTicket } from "../modules/cash-register/lib/pos80-ticket.ts";
 
 test("Z cuadra: ventas por método == facturado y neto == bruto − devoluciones", () => {
@@ -145,4 +148,58 @@ test("runXReportFallback: imprime REPORTE X con neto y cuadre, sin persistir ni 
   assert.ok(text.includes("Cuadre:"), "imprime el cuadre");
   assert.equal(text.toUpperCase().includes("NO FISCAL"), false, "el papel no dice NO FISCAL");
   assert.equal(text.toLowerCase().includes("sin validez fiscal"), false);
+});
+
+// --- Diferencia entre las órdenes y la máquina fiscal (regla E) ---
+
+test("sin lectura de máquina no hay aviso: no hay con qué comparar", () => {
+  assert.equal(avisoDeDiferenciaMaquina(null), null);
+  assert.equal(avisoDeDiferenciaMaquina({}), null);
+  assert.equal(avisoDeDiferenciaMaquina({ diferencia: null }), null);
+});
+
+test("un cierre que cuadra no genera aviso", () => {
+  assert.equal(
+    avisoDeDiferenciaMaquina({
+      diferencia: { total: 0, documentosEsperados: 52, documentosSistema: 52 },
+    }),
+    null,
+  );
+  // El redondeo del backend puede dejar centavos: menos de medio centavo no es nada.
+  assert.equal(
+    avisoDeDiferenciaMaquina({
+      diferencia: { total: 0.004, documentosEsperados: 52, documentosSistema: 52 },
+    }),
+    null,
+  );
+});
+
+test("una diferencia de monto se avisa con el monto", () => {
+  const aviso = avisoDeDiferenciaMaquina({
+    diferencia: { total: 827.74, documentosEsperados: 46, documentosSistema: 46 },
+  });
+  assert.ok(aviso);
+  assert.equal(aviso.monto, 827.74);
+  assert.equal(aviso.documentosMaquina, 46);
+  assert.equal(aviso.documentosSistema, 46);
+});
+
+test("una diferencia sólo de documentos también se avisa", () => {
+  // La máquina declara 52 facturas y el sistema tiene 46 en el rango: el monto puede
+  // coincidir y aun así falta un documento.
+  const aviso = avisoDeDiferenciaMaquina({
+    diferencia: { total: 0, documentosEsperados: 52, documentosSistema: 46 },
+  });
+  assert.ok(aviso);
+  assert.equal(aviso.monto, 0);
+  assert.equal(aviso.documentosMaquina, 52);
+  assert.equal(aviso.documentosSistema, 46);
+});
+
+test("el aviso nunca bloquea: sólo informa montos y documentos", () => {
+  const aviso = avisoDeDiferenciaMaquina({ diferencia: { total: -40.5 } });
+  assert.ok(aviso);
+  assert.equal(aviso.monto, -40.5, "una diferencia negativa se informa con su signo");
+  assert.equal(aviso.documentosMaquina, null);
+  assert.equal(aviso.documentosSistema, null);
 });

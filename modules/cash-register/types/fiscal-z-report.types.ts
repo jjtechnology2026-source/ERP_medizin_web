@@ -185,7 +185,37 @@ export interface CreatedZReport {
   creditNotes: ZReportDocRange | null;
   debitNotes: ZReportDocRange | null;
   taxWithholdingsCount: number | null;
+  /** Lectura de la máquina fiscal. `null` si el cierre no la trajo. */
+  maquina: ZReportMaquina | null;
+  /** Lo que el sistema calculó para el rango del Z. */
+  sistema: ZReportSistema | null;
+  /** `maquina − sistema`, materializada por el backend. */
+  diferencia: ZReportDiferencia | null;
   raw: Record<string, unknown>;
+}
+
+export interface ZReportMaquina {
+  total: number | null;
+  exento: number | null;
+  base: number | null;
+  iva: number | null;
+  docFrom: string | null;
+  docTo: string | null;
+}
+
+export interface ZReportSistema {
+  facturas: number | null;
+  total: number | null;
+  exento: number | null;
+  base: number | null;
+  iva: number | null;
+}
+
+export interface ZReportDiferencia {
+  total: number | null;
+  iva: number | null;
+  documentosEsperados: number | null;
+  documentosSistema: number | null;
 }
 
 export interface CreateZReportResult {
