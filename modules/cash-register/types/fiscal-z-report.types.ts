@@ -148,6 +148,18 @@ export interface CreateZReportDto {
     doc_from: string;
     doc_to: string;
   } | null;
+  /**
+   * Lo que imprimió la máquina. Sin IGTF: en Medizin el IGTF es el que calcula el
+   * sistema, así que `maquina.igtf` y `diferencia.igtf` no existen (B25.3).
+   */
+  maquina?: {
+    total: number;
+    exento: number;
+    base: number;
+    iva: number;
+    doc_from?: string;
+    doc_to?: string;
+  } | null;
 }
 
 export interface ZReportDocRange {

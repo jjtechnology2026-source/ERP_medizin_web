@@ -296,10 +296,64 @@ export function isFallbackZ(
  * el papel salio por la POS80, los campos quedan en null y el backend deriva la
  * identidad desde las facturas del dia.
  */
+export interface ZReportMaquinaCapturada {
+  total: number;
+  exento: number;
+  base: number;
+  iva: number;
+  /** Última factura que declaró la máquina. El `desde` lo deriva el backend (R2). */
+  doc_to?: string;
+}
+
+/**
+ * Traduce el `ReportData` del servicio al bloque `maquina` del Z.
+ *
+ * `total` es la suma de los componentes que informó la máquina, no un total que
+ * calcule el POS: si la trama no trae montos —firmware cuyo layout no está
+ * documentado— devuelve `null` y el Z se guarda sin segunda lectura. Inventar ceros
+ * haría aparecer una diferencia falsa contra el sistema.
+ */
+export function maquinaDesdeReporte(report: unknown): ZReportMaquinaCapturada | null {
+  if (!report || typeof report !== "object") return null;
+  const fila = report as Record<string, unknown>;
+  const monto = (valor: unknown) =>
+    typeof valor === "number" && Number.isFinite(valor) ? valor : 0;
+  const dos = (valor: number) => Math.round(valor * 100) / 100;
+
+  const exento = monto(fila.freeSalesTax);
+  const base =
+    monto(fila.generalRate1Sale) + monto(fila.reducedRate2Sale) + monto(fila.additionalRate3Sale);
+  const iva =
+    monto(fila.generalRate1Tax) + monto(fila.reducedRate2Tax) + monto(fila.additionalRate3Tax);
+  const total = dos(exento) + dos(base) + dos(iva);
+  // Sin un solo monto no hay nada que comparar: cero sería una lectura inventada.
+  if (total === 0) return null;
+
+  const ultima = fila.numberOfLastInvoice;
+  const doc_to =
+    typeof ultima === "number" && Number.isInteger(ultima) && ultima > 0
+      ? String(ultima)
+      : undefined;
+
+  return {
+    total: dos(total),
+    exento: dos(exento),
+    base: dos(base),
+    iva: dos(iva),
+    ...(doc_to ? { doc_to } : {}),
+  };
+}
+
 export interface ZPrintedIdentity {
   pharmacyId: string;
   zNumber: number | null;
   fiscalSerial: string | null;
+  /**
+   * Lectura de la máquina capturada al imprimir. Viaja al backend cuando se
+   * registra el Z, y es lo único que permite comparar máquina contra sistema.
+   * Ausente en las identidades viejas: no se asume nada.
+   */
+  maquina?: ZReportMaquinaCapturada | null;
   /** Que dispositivo saco el papel: la maquina fiscal o la POS80. */
   via: "fiscal" | "pos80";
   /** ISO de cuando se imprimio (para mostrar/auditar el ultimo print). */

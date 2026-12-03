@@ -14,6 +14,7 @@ import { useCashierWorkflowStore } from "@/modules/cash-register/store/cashier-w
 import { useCurrencyStore } from "@/modules/core/store/currency.store";
 import {
   caracasCalendarDate,
+  maquinaDesdeReporte,
   readLastZPrint,
   recordBookRegistration,
   recordFallbackZ,
@@ -215,6 +216,9 @@ export default function ZReportDialog({ onClose, mode }: ZReportDialogProps) {
         pharmacyId,
         zNumber: res.z_number ?? null,
         fiscalSerial: res.fiscal_serial ?? null,
+        // La lectura de la máquina viaja con la identidad: es la única forma de
+        // que el backend pueda comparar máquina contra sistema en este cierre.
+        maquina: maquinaDesdeReporte(res.report),
         via: "fiscal",
         printedAt: new Date().toISOString(),
       });
@@ -258,6 +262,8 @@ export default function ZReportDialog({ onClose, mode }: ZReportDialogProps) {
       pharmacyId,
       zNumber: outcome.fallback.z_number,
       fiscalSerial: outcome.fallback.fiscal_serial,
+      // La POS80 no es la máquina fiscal: no hay lectura que comparar.
+      maquina: null,
       via: "pos80",
       printedAt: new Date().toISOString(),
     });

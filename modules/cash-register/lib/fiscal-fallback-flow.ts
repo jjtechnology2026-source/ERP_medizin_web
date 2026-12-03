@@ -601,6 +601,7 @@ export function buildZRegisterPayload(
     zNumber?: number | null;
     fiscalSerial?: string | null;
     via?: "fiscal" | "pos80" | null;
+    maquina?: CreateZReportDto["maquina"];
   } | null,
 ): CreateZReportDto {
   const payload: CreateZReportDto = {};
@@ -608,6 +609,9 @@ export function buildZRegisterPayload(
   if (Number.isInteger(zNumber) && zNumber > 0) payload.z_number = zNumber;
   const fiscalSerial = (captured?.fiscalSerial ?? "").trim();
   if (fiscalSerial) payload.fiscal_serial = fiscalSerial;
+  // La lectura de la máquina sólo viaja si se capturó al imprimir. El backend
+  // calcula la del sistema y materializa la diferencia (R3).
+  if (captured?.maquina) payload.maquina = { ...captured.maquina };
   payload.origen =
     captured?.via === "pos80"
       ? "pos80"

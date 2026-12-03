@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { buildZRegisterPayload } from "../modules/cash-register/lib/fiscal-fallback-flow.ts";
+import { maquinaDesdeReporte } from "../modules/cash-register/lib/fiscal-fallback.ts";
 import {
   readBookRegistration,
   recordBookRegistration,
@@ -192,4 +193,63 @@ test("el aviso de Z duplicado corre antes de abrir el dialogo del Z", () => {
     /onClick=\{\(\) => setShowZReport\(/,
     "ningun boton puede saltarse la verificacion abriendo el dialogo directo",
   );
+});
+
+// --- Lectura de la máquina (bloque `maquina` del Z) ---
+//
+// El Z guarda dos lecturas del mismo hecho: lo que imprimió la máquina y lo que
+// calcula el sistema. Sin la primera no hay comparación posible, así que la
+// identidad capturada al imprimir la lleva al backend.
+
+test("la lectura de la máquina suma los componentes que informó", () => {
+  const maquina = maquinaDesdeReporte({
+    numberOfLastInvoice: 844,
+    freeSalesTax: 1000,
+    generalRate1Sale: 1160,
+    generalRate1Tax: 200,
+    reducedRate2Sale: 50,
+    reducedRate2Tax: 10,
+    additionalRate3Sale: 0,
+    additionalRate3Tax: 0,
+  });
+
+  assert.deepEqual(maquina, {
+    total: 2420,
+    exento: 1000,
+    base: 1210,
+    iva: 210,
+    doc_to: "844",
+  });
+});
+
+test("sin montos en la trama no se inventa una lectura", () => {
+  // Firmware cuyo layout no está documentado: el servicio devuelve null en todos
+  // los montos. Un bloque en cero haría aparecer una diferencia falsa.
+  assert.equal(maquinaDesdeReporte({ numberOfLastInvoice: 844 }), null);
+  assert.equal(maquinaDesdeReporte({}), null);
+  assert.equal(maquinaDesdeReporte(null), null);
+  assert.equal(maquinaDesdeReporte(undefined), null);
+});
+
+test("registrar manda la lectura de la máquina cuando se capturó", () => {
+  const payload = buildZRegisterPayload({
+    zNumber: 113,
+    fiscalSerial: "Z7C0038268",
+    via: "fiscal",
+    maquina: { total: 2420, exento: 1000, base: 1210, iva: 210, doc_to: "844" },
+  });
+
+  assert.deepEqual(payload.maquina, {
+    total: 2420,
+    exento: 1000,
+    base: 1210,
+    iva: 210,
+    doc_to: "844",
+  });
+  assert.equal("invoices" in payload, false, "la lectura de la máquina no reenvía facturas");
+});
+
+test("sin lectura capturada el payload no lleva bloque de máquina", () => {
+  assert.equal("maquina" in buildZRegisterPayload({ zNumber: 42, fiscalSerial: "ABC" }), false);
+  assert.equal("maquina" in buildZRegisterPayload({ maquina: null }), false);
 });
