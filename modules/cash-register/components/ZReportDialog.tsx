@@ -295,7 +295,8 @@ export default function ZReportDialog({ onClose, mode }: ZReportDialogProps) {
     await printOnFiscalMachine();
   }, [resolveChannel, printOnPos80, printOnFiscalMachine]);
 
-  // --- Operacion 2: registrar el Z en el libro (no imprime nada) ---
+  // --- Registro del cierre: no imprime. Sirve para cargar un Z que ya salió en papel o
+  // para reparar un libro que quedó pendiente; el botón de imprimir registra solo. ---
 
   const register = useCallback(async () => {
     if (!pharmacyId) {
@@ -472,7 +473,7 @@ export default function ZReportDialog({ onClose, mode }: ZReportDialogProps) {
               </h2>
               <p className="text-xs font-bold text-slate-400">
                 {mode === "print"
-                  ? "Solo imprime el Z. No registra nada en el sistema."
+                  ? "Imprime el Z y lo registra: se guarda la lectura de la máquina y con eso se arma el libro de venta."
                   : "Solo registra el Z. No imprime nada."}
               </p>
             </div>
