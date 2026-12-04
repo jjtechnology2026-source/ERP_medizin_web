@@ -91,6 +91,9 @@ export default function ZReportDialog({ onClose, mode }: ZReportDialogProps) {
   const profile = useAuthStore((s) => s.profile);
   const pharmacyId = profile?.pharmacyId || profile?.id_group || "";
   const sessionInvoices = useCashierWorkflowStore((s) => s.sessionInvoices);
+  // La caja que emite el cierre: el backend la usa para reclamar sus facturas sin
+  // serie. La serie sigue mandando; esto cubre el resto.
+  const sesionCajaId = useCashierWorkflowStore((s) => s.activeSession?.id ?? null);
   const sessionTransactions = useCashierWorkflowStore((s) => s.sessionTransactions);
   const { getEffectiveRate } = useCurrencyStore();
   const rate = getEffectiveRate();
@@ -321,7 +324,7 @@ export default function ZReportDialog({ onClose, mode }: ZReportDialogProps) {
 
     const result = await fiscalZReportService.createZReport(
       pharmacyId,
-      buildZRegisterPayload(captured),
+      buildZRegisterPayload({ ...captured, sesionCajaId }),
     );
 
     if (!result.success || !result.report) {
