@@ -5,6 +5,7 @@
 // de cuadre. El ticket "No Fiscal" y el dialogo usan esto para que el Z NO se
 // imprima si no cuadra ("exacto lo que se vendio").
 
+import type { ModoFacturacion } from "../../auth/api/auth.services.ts";
 import { toBs2 } from "./money.ts";
 import { paymentLabel } from "./fiscal-fallback-flow.ts";
 
@@ -193,4 +194,24 @@ export function avisoDeDiferenciaMaquina(
     documentosMaquina,
     documentosSistema,
   };
+}
+
+/**
+ * Si el cierre que acaba de registrarse tiene que avisar que quedó sin la lectura
+ * de la máquina.
+ *
+ * El aviso sólo tiene sentido donde HAY máquina: en `digital`, `simple` y POS 80 el
+ * Z se agrega del sistema (S5), así que no hay lectura que pueda faltar. Avisar en
+ * cada cierre de esas farmacias enseña al operador a ignorar el aviso que sí importa.
+ *
+ * Vive acá, y no en dos lugares del diálogo, porque la decisión se tomaba por
+ * duplicado en el camino de la impresión y en el del alta: dos copias que podían
+ * separarse.
+ */
+export function avisoSinLecturaMaquina(
+  /** `null` cuando el backend no dijo nada del cierre: no se avisa lo que no se sabe. */
+  maquinaPresente: boolean | null | undefined,
+  modo: ModoFacturacion,
+): boolean {
+  return maquinaPresente === false && modo === "fiscal";
 }

@@ -28,7 +28,11 @@ import {
   printZReportFallback,
   zReportErrorMessage,
 } from "@/modules/cash-register/lib/fiscal-fallback-flow";
-import { avisoDeDiferenciaMaquina, buildZSummary } from "@/modules/cash-register/lib/z-report";
+import {
+  avisoDeDiferenciaMaquina,
+  avisoSinLecturaMaquina,
+  buildZSummary,
+} from "@/modules/cash-register/lib/z-report";
 import { resolveTerminalChannel, type ChannelDecision } from "@/modules/cash-register/lib/channel-detect";
 import { printNoFiscalTicket, prepairPrinter } from "@/modules/cash-register/lib/pos80-print";
 import type { CreatedZReport } from "@/modules/cash-register/types/fiscal-z-report.types";
@@ -162,12 +166,11 @@ export default function ZReportDialog({ onClose, mode }: ZReportDialogProps) {
   // El backend dice si el cierre quedó sin la lectura de la máquina: la caja tiene
   // que saberlo, porque ese Z no se puede comparar contra la máquina.
   const [sinLecturaMaquina, setSinLecturaMaquina] = useState(false);
-  // El aviso de «sin lectura de la maquina» solo tiene sentido donde HAY maquina.
-  // En simple / POS 80 / digital no existe por diseno, y avisar en cada cierre de esas
-  // farmacias ensena al operador a ignorar el aviso que si importa.
+  // El aviso de «sin lectura de la maquina» solo tiene sentido donde HAY maquina
+  // (ver `avisoSinLecturaMaquina`). En simple / POS 80 / digital no existe por
+  // diseno, y avisar en cada cierre de esas farmacias ensena al operador a ignorar
+  // el aviso que si importa.
   const modoFacturacion = resolveModoFacturacion(profile);
-  const emiteFiscal =
-    modoFacturacion === "fiscal" || modoFacturacion === "digital";
   const [errorDetails, setErrorDetails] = useState<string | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const [printError, setPrintError] = useState<string | null>(null);
@@ -376,9 +379,11 @@ export default function ZReportDialog({ onClose, mode }: ZReportDialogProps) {
 
     rememberBookRegistration(pharmacyId, result.report);
     setReport(result.report);
-    setSinLecturaMaquina(result.maquinaPresente === false && emiteFiscal);
+    setSinLecturaMaquina(
+      avisoSinLecturaMaquina(result.maquinaPresente, modoFacturacion),
+    );
     setStep("result");
-  }, [pharmacyId]);
+  }, [pharmacyId, modoFacturacion]);
 
   // S25: un solo botón. Si el papel salió, el cierre se registra solo —el operador no
   // tiene que apretar otro botón para que el libro exista— y el estado del libro decide
@@ -551,10 +556,22 @@ export default function ZReportDialog({ onClose, mode }: ZReportDialogProps) {
 
       rememberBookRegistration(pharmacyId, result.report);
       setReport(result.report);
-      setSinLecturaMaquina(result.maquinaPresente === false && emiteFiscal);
+      setSinLecturaMaquina(
+        avisoSinLecturaMaquina(result.maquinaPresente, modoFacturacion),
+      );
       setStep("result");
     },
-    [validate, zNumber, fiscalSerial, invoiceCount, docFrom, docTo, fiscalDate, pharmacyId]
+    [
+      validate,
+      zNumber,
+      fiscalSerial,
+      invoiceCount,
+      docFrom,
+      docTo,
+      fiscalDate,
+      pharmacyId,
+      modoFacturacion,
+    ]
   );
 
   const inputClass =

@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   avisoDeDiferenciaMaquina,
+  avisoSinLecturaMaquina,
   buildZSummary,
 } from "../modules/cash-register/lib/z-report.ts";
 import { buildReportTicket } from "../modules/cash-register/lib/pos80-ticket.ts";
@@ -202,4 +203,29 @@ test("el aviso nunca bloquea: sólo informa montos y documentos", () => {
   assert.equal(aviso.monto, -40.5, "una diferencia negativa se informa con su signo");
   assert.equal(aviso.documentosMaquina, null);
   assert.equal(aviso.documentosSistema, null);
+});
+
+// --- El aviso «sin lectura de la máquina» sólo donde HAY máquina --------------
+
+test("el aviso de sin lectura se muestra en modo fiscal", () => {
+  assert.equal(avisoSinLecturaMaquina(false, "fiscal"), true);
+});
+
+test("el aviso de sin lectura no se muestra en los modos sin máquina", () => {
+  // S5: en digital, simple y POS 80 el Z se agrega del sistema, así que no hay
+  // lectura de máquina que pueda faltar. Avisar en cada cierre de esas farmacias
+  // enseña al operador a ignorar el aviso que sí importa.
+  for (const modo of ["digital", "simple", "pos80"]) {
+    assert.equal(
+      avisoSinLecturaMaquina(false, modo),
+      false,
+      `en ${modo} no hay máquina: no hay aviso`,
+    );
+  }
+});
+
+test("sin cierre o con lectura presente no hay aviso", () => {
+  assert.equal(avisoSinLecturaMaquina(undefined, "fiscal"), false);
+  assert.equal(avisoSinLecturaMaquina(null, "fiscal"), false);
+  assert.equal(avisoSinLecturaMaquina(true, "fiscal"), false);
 });
