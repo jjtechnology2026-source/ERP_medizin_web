@@ -378,6 +378,17 @@ export default function ZReportDialog({ onClose, mode }: ZReportDialogProps) {
   }, [dataLoaded, mode, printByChannel, register]);
 
   const [zNumber, setZNumber] = useState("");
+  // Montos tal como los imprime el ticket: es la lectura de la máquina cuando el
+  // servicio fiscal no la devolvió. Con esto el libro se arma con el Z, no con los
+  // documentos (S20/S28).
+  const [totalVentas, setTotalVentas] = useState("");
+  const [ventasExentas, setVentasExentas] = useState("");
+  const [baseImponible, setBaseImponible] = useState("");
+  const [ivaMonto, setIvaMonto] = useState("");
+  const [ncCantidad, setNcCantidad] = useState("");
+  const [ncUltimo, setNcUltimo] = useState("");
+  const [ncTotal, setNcTotal] = useState("");
+  const [ndTotal, setNdTotal] = useState("");
   const [fiscalSerial, setFiscalSerial] = useState("");
   const [fiscalDate, setFiscalDate] = useState(todayUtcDate());
   const [invoiceCount, setInvoiceCount] = useState("");
@@ -406,6 +417,31 @@ export default function ZReportDialog({ onClose, mode }: ZReportDialogProps) {
     if (fiscalDate && !/^\d{4}-\d{2}-\d{2}$/.test(fiscalDate)) {
       return "La fecha fiscal debe tener formato YYYY-MM-DD.";
     }
+    // Los montos del ticket, si se cargan, tienen que cerrar entre sí: un Z que no
+    // cuadra consigo mismo no puede entrar al libro.
+    const monto = (valor: string) => {
+      if (valor.trim() === "") return null;
+      const numero = Number(valor.replace(",", "."));
+      return Number.isFinite(numero) ? numero : NaN;
+    };
+    const total = monto(totalVentas);
+    const exento = monto(ventasExentas) ?? 0;
+    const base = monto(baseImponible) ?? 0;
+    const iva = monto(ivaMonto) ?? 0;
+    for (const [nombre, valor] of [
+      ["total de ventas", total],
+      ["ventas exentas", monto(ventasExentas)],
+      ["base imponible", monto(baseImponible)],
+      ["IVA", monto(ivaMonto)],
+      ["total de notas de crédito", monto(ncTotal)],
+      ["total de notas de débito", monto(ndTotal)],
+    ] as const) {
+      if (valor !== null && Number.isNaN(valor)) return `El ${nombre} no es un número válido.`;
+      if (valor !== null && valor < 0) return `El ${nombre} no puede ser negativo.`;
+    }
+    if (total !== null && Math.abs(exento + base + iva - total) > 0.01) {
+      return `Los montos del ticket no cierran: exento ${exento.toFixed(2)} + base ${base.toFixed(2)} + IVA ${iva.toFixed(2)} no da el total ${total.toFixed(2)}.`;
+    }
     return null;
   }, [pharmacyId, zNumber, fiscalSerial, invoiceCount, docFrom, docTo, fiscalDate]);
 
@@ -426,6 +462,36 @@ export default function ZReportDialog({ onClose, mode }: ZReportDialogProps) {
       // manda el Nº de Z, la serie y la fecha. `invoices` sólo viaja si el operador lo
       // declaró, porque mandarlo siempre sobreescribe el rango real del período.
       const rangoDeclarado = docFrom.trim() !== "" && docTo.trim() !== "";
+      // El papel es la lectura de la máquina: se manda como tal para que el libro se
+      // arme con el Z y no con los documentos.
+      const numero = (valor: string) => {
+        const limpio = valor.trim();
+        if (limpio === "") return undefined;
+        const n = Number(limpio.replace(",", "."));
+        return Number.isFinite(n) ? Math.round(n * 100) / 100 : undefined;
+      };
+      const total = numero(totalVentas);
+      const ncTotalNum = numero(ncTotal);
+      const ncCantidadNum = numero(ncCantidad);
+      const ndTotalNum = numero(ndTotal);
+      const maquina =
+        total === undefined
+          ? undefined
+          : {
+              total,
+              exento: numero(ventasExentas) ?? 0,
+              base: numero(baseImponible) ?? 0,
+              iva: numero(ivaMonto) ?? 0,
+              ...(rangoDeclarado ? { doc_from: docFrom.trim(), doc_to: docTo.trim() } : {}),
+              detalle: {
+                ...(ncTotalNum !== undefined ? { nc_total: ncTotalNum } : {}),
+                ...(ncCantidadNum !== undefined ? { nc_documentos: ncCantidadNum } : {}),
+                ...(numero(ncUltimo) !== undefined
+                  ? { ultima_nota_credito: numero(ncUltimo) }
+                  : {}),
+                ...(ndTotalNum !== undefined ? { nd_total: ndTotalNum } : {}),
+              },
+            };
       const payload = {
         z_number: Number(zNumber),
         fiscal_serial: fiscalSerial.trim(),
@@ -439,6 +505,7 @@ export default function ZReportDialog({ onClose, mode }: ZReportDialogProps) {
             }
           : {}),
         ...(fiscalDate.trim() ? { fiscal_date: fiscalDate.trim() } : {}),
+        ...(maquina ? { maquina } : {}),
       };
 
       const result = await fiscalZReportService.createZReport(pharmacyId, payload);
@@ -605,8 +672,9 @@ export default function ZReportDialog({ onClose, mode }: ZReportDialogProps) {
             <div className="flex gap-3 px-4 py-3 bg-amber-50 rounded-2xl border border-amber-100">
               <HiOutlineExclamationCircle className="text-amber-500 shrink-0 mt-0.5" size={18} />
               <p className="text-amber-800/80 text-[11px] font-medium leading-relaxed">
-                Primero cierra / imprime el Z en la máquina fiscal. Luego registra aquí el Nº Z,
-                serial y rango de documentos. El backend completa ventas, notas y retenciones del día.
+                Primero cierra / imprime el Z en la máquina fiscal. Después cargá acá lo que
+                dice el ticket: Nº Z, serial y los montos. Con esos montos el libro se arma
+                con el Z; si los dejás vacíos, se arma con las facturas del período.
               </p>
             </div>
 
@@ -639,6 +707,112 @@ export default function ZReportDialog({ onClose, mode }: ZReportDialogProps) {
                   required
                 />
               </div>
+            </div>
+
+            <div className="rounded-2xl border border-slate-100 bg-slate-50/60 p-4 space-y-4">
+              <p className="text-[10px] font-black text-slate-500 uppercase tracking-widest">
+                Montos del ticket Z
+              </p>
+              <p className="text-[10px] font-bold text-slate-400 -mt-2">
+                Es la lectura de la máquina. Con esto el libro se arma con el Z; si se deja
+                vacío, se arma con las facturas del período.
+              </p>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div className="flex flex-col gap-2">
+                  <label className={labelClass}>Total de ventas</label>
+                  <input
+                    type="text"
+                    inputMode="decimal"
+                    value={totalVentas}
+                    onChange={(e) => setTotalVentas(e.target.value)}
+                    placeholder="1160.00"
+                    className={inputClass}
+                  />
+                </div>
+                <div className="flex flex-col gap-2">
+                  <label className={labelClass}>Ventas exentas</label>
+                  <input
+                    type="text"
+                    inputMode="decimal"
+                    value={ventasExentas}
+                    onChange={(e) => setVentasExentas(e.target.value)}
+                    placeholder="0.00"
+                    className={inputClass}
+                  />
+                </div>
+                <div className="flex flex-col gap-2">
+                  <label className={labelClass}>Base imponible</label>
+                  <input
+                    type="text"
+                    inputMode="decimal"
+                    value={baseImponible}
+                    onChange={(e) => setBaseImponible(e.target.value)}
+                    placeholder="1000.00"
+                    className={inputClass}
+                  />
+                </div>
+                <div className="flex flex-col gap-2">
+                  <label className={labelClass}>IVA</label>
+                  <input
+                    type="text"
+                    inputMode="decimal"
+                    value={ivaMonto}
+                    onChange={(e) => setIvaMonto(e.target.value)}
+                    placeholder="160.00"
+                    className={inputClass}
+                  />
+                </div>
+                <div className="flex flex-col gap-2">
+                  <label className={labelClass}>Notas de crédito (cantidad)</label>
+                  <input
+                    type="number"
+                    min={0}
+                    step={1}
+                    value={ncCantidad}
+                    onChange={(e) => setNcCantidad(e.target.value)}
+                    placeholder="0"
+                    className={inputClass}
+                  />
+                </div>
+                <div className="flex flex-col gap-2">
+                  <label className={labelClass}>Notas de crédito (Nº de la última)</label>
+                  <input
+                    type="number"
+                    min={0}
+                    step={1}
+                    value={ncUltimo}
+                    onChange={(e) => setNcUltimo(e.target.value)}
+                    placeholder="935"
+                    className={inputClass}
+                  />
+                </div>
+                <div className="flex flex-col gap-2">
+                  <label className={labelClass}>Notas de crédito (total)</label>
+                  <input
+                    type="text"
+                    inputMode="decimal"
+                    value={ncTotal}
+                    onChange={(e) => setNcTotal(e.target.value)}
+                    placeholder="0.00"
+                    className={inputClass}
+                  />
+                </div>
+                <div className="flex flex-col gap-2">
+                  <label className={labelClass}>Notas de débito (total)</label>
+                  <input
+                    type="text"
+                    inputMode="decimal"
+                    value={ndTotal}
+                    onChange={(e) => setNdTotal(e.target.value)}
+                    placeholder="0.00"
+                    className={inputClass}
+                  />
+                </div>
+              </div>
+              <p className="text-[10px] font-bold text-slate-400">
+                Exento + base + IVA tiene que dar el total. Si el Z trae notas de crédito, se
+                declaran en su propia fila del libro y la resta se ve aparte.
+              </p>
             </div>
 
             <div className="flex flex-col gap-2">
