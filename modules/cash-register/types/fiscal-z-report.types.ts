@@ -1,3 +1,5 @@
+import type { ZReportMaquinaDetalleCapturada } from "../lib/fiscal-fallback.ts";
+
 export interface ZReportCompany {
   razonSocial: string;
   rif: string;
@@ -159,6 +161,12 @@ export interface CreateZReportDto {
     iva: number;
     doc_from?: string;
     doc_to?: string;
+    /**
+     * Lectura completa del ticket (S26). Va tal cual la devolvió el servicio fiscal:
+     * alícuotas, notas de crédito y débito con sus contadores, y el Nº de Z y la fecha
+     * que imprimió la máquina. Es lo que después alimenta el libro de ventas.
+     */
+    detalle?: Partial<ZReportMaquinaDetalleCapturada>;
   } | null;
 }
 
@@ -173,6 +181,13 @@ export interface ZReportDocRange {
 export interface CreatedZReport {
   id: string;
   pharmacyId: string;
+  /**
+   * Estado del libro de venta del cierre: `Completo`, `Pendiente` o `NoAplica`.
+   *
+   * `Pendiente` significa que el Z quedó registrado y su libro no: el papel ya salió,
+   * así que el cierre no se pierde, pero la pantalla no puede decir «listo».
+   */
+  libroEstado: "Completo" | "Pendiente" | "NoAplica" | null;
   zNumber: number;
   fiscalSerial: string;
   fiscalDate: string;

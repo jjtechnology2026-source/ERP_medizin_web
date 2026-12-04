@@ -684,7 +684,7 @@ export default function FiscalConfigCard() {
               <button
                 onClick={() => void requestZReport("print")}
                 disabled={zGuardBusy !== null}
-                title="Solo imprime el reporte Z en la máquina fiscal. No lo registra en el libro de ventas."
+                title="Imprime el reporte Z en la máquina fiscal y lo registra: guarda la lectura de la máquina y arma el libro de venta en el mismo paso."
                 className="w-full whitespace-normal break-words px-4 py-4 text-center text-[15px] leading-snug bg-[#1f2937] text-white font-black rounded-xl hover:brightness-125 transition-all active:scale-95 disabled:opacity-50 md:w-auto md:px-10 md:py-5"
               >
                 {zGuardBusy === "print" ? "Verificando el día..." : "Generar reporte Z"}

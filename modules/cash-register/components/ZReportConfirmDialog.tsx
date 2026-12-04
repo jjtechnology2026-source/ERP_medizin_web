@@ -23,8 +23,8 @@ const COPY: Record<
   print: {
     title: "¿Sacar el reporte Z?",
     subtitle: "Está seguro de que quiere sacar el reporte Z.",
-    does: "El reporte Z se imprime y cierra el día en el papel. Si el servicio fiscal no está conectado, el cierre sale por la POS80.",
-    doesNot: "No carga nada en el libro de ventas: eso lo hace el botón «Registrar en libro de ventas».",
+    does: "El reporte Z se imprime y se registra en el mismo paso: se guarda toda la lectura de la máquina y con eso se arma el libro de venta. Si el servicio fiscal no está conectado, el cierre sale por la POS80.",
+    doesNot: "No cierra la sesión de caja: la caja sigue trabajando. Si el libro no se puede escribir, el cierre queda con el libro pendiente y se avisa, porque el papel ya salió.",
     warning:
       "La impresión no se puede deshacer. Si el Z del día ya salió en otra caja de la farmacia, no lo saques de nuevo.",
     confirm: "Sí, sacar el reporte Z",
@@ -32,10 +32,10 @@ const COPY: Record<
   register: {
     title: "¿Sacar el libro de venta?",
     subtitle: "Está seguro de que quiere sacar el libro de venta.",
-    does: "Carga las ventas del día en el libro de ventas del sistema. No imprime nada y no cierra el día en la máquina fiscal.",
-    doesNot: "El papel del Z sale sólo con el botón «Generar reporte Z».",
+    does: "Registra el cierre en el libro de venta sin imprimir nada. Sirve para dos casos: cargar un Z que ya salió en papel y no llegó a registrarse, y reparar un cierre cuyo libro quedó pendiente.",
+    doesNot: "El papel del Z sale sólo con el botón «Generar reporte Z», que además registra solo.",
     warning:
-      "El libro del día se carga una sola vez: un segundo registro del mismo día lo rechaza el sistema.",
+      "Un segundo registro del mismo cierre no crea otro: devuelve el que existe y reconstruye su libro si falta.",
     confirm: "Sí, sacar el libro de venta",
   },
 };
