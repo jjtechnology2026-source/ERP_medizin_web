@@ -239,6 +239,11 @@ export interface ZReportDiferencia {
 }
 
 export interface CreateZReportResult {
+  /**
+   * El cierre lleva la lectura de la máquina. `false` cuando no vino en el cuerpo ni
+   * había captura subida al imprimir: el Z quedó registrado sin la voz de la máquina.
+   */
+  maquinaPresente?: boolean | null;
   success: boolean;
   statusCode: number;
   message: string;

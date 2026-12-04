@@ -158,6 +158,9 @@ export default function ZReportDialog({ onClose, mode }: ZReportDialogProps) {
   // registrado: si no hay segunda lectura, no hay aviso.
   const avisoMaquina = useMemo(() => avisoDeDiferenciaMaquina(report), [report]);
   const [errorMessage, setErrorMessage] = useState("");
+  // El backend dice si el cierre quedó sin la lectura de la máquina: la caja tiene
+  // que saberlo, porque ese Z no se puede comparar contra la máquina.
+  const [sinLecturaMaquina, setSinLecturaMaquina] = useState(false);
   const [errorDetails, setErrorDetails] = useState<string | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const [printError, setPrintError] = useState<string | null>(null);
@@ -366,6 +369,7 @@ export default function ZReportDialog({ onClose, mode }: ZReportDialogProps) {
 
     rememberBookRegistration(pharmacyId, result.report);
     setReport(result.report);
+    setSinLecturaMaquina(result.maquinaPresente === false);
     setStep("result");
   }, [pharmacyId]);
 
@@ -540,6 +544,7 @@ export default function ZReportDialog({ onClose, mode }: ZReportDialogProps) {
 
       rememberBookRegistration(pharmacyId, result.report);
       setReport(result.report);
+      setSinLecturaMaquina(result.maquinaPresente === false);
       setStep("result");
     },
     [validate, zNumber, fiscalSerial, invoiceCount, docFrom, docTo, fiscalDate, pharmacyId]
@@ -986,6 +991,21 @@ export default function ZReportDialog({ onClose, mode }: ZReportDialogProps) {
 
         {step === "result" && report && (
           <div className="p-6 space-y-5 max-lg:px-4">
+            {sinLecturaMaquina && (
+              <div className="bg-amber-50 border border-amber-200 rounded-2xl p-4">
+                <p className="text-xs font-black text-amber-700 uppercase tracking-wider">
+                  El cierre quedó registrado sin la lectura de la máquina
+                </p>
+                <p className="text-sm font-bold text-amber-800 mt-1">
+                  Se cargó el libro con los datos del sistema: no hay lectura del Z de la
+                  máquina fiscal para comparar.
+                </p>
+                <p className="text-[11px] font-bold text-amber-700/80 mt-1">
+                  Si el papel salió por la máquina fiscal, volvé a registrarlo desde la caja
+                  que lo imprimió: la lectura se sube al imprimir.
+                </p>
+              </div>
+            )}
             {report.libroEstado === "Pendiente" && (
               <div className="bg-red-50 border border-red-200 rounded-2xl p-4">
                 <p className="text-xs font-black text-red-700 uppercase tracking-wider">

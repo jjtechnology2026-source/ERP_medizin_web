@@ -471,6 +471,12 @@ export const fiscalZReportService = {
 
       const report = parseCreatedZReport(response.data);
       return {
+        // El backend dice si el cierre quedó con la lectura de la máquina; el POS lo
+        // avisa en la pantalla del resultado.
+        maquinaPresente:
+          typeof response.data?.maquina_presente === "boolean"
+            ? response.data.maquina_presente
+            : null,
         success: response.status >= 200 && response.status < 300 && !!report,
         statusCode: response.status,
         message: report
