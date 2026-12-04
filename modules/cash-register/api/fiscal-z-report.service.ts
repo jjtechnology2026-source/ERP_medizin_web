@@ -243,6 +243,7 @@ function parseCreatedZReport(raw: unknown): CreatedZReport | null {
     creditNotes: parseDocRange(m["credit_notes"] ?? m["creditNotes"]),
     debitNotes: parseDocRange(m["debit_notes"] ?? m["debitNotes"]),
     taxWithholdingsCount: withholdingsCount,
+    libroEstado: parseLibroEstado(m["libro_estado"] ?? m["libroEstado"]),
     maquina: parseMaquina(m["maquina"]),
     sistema: parseSistema(m["sistema"]),
     diferencia: parseDiferencia(m["diferencia"]),
@@ -254,6 +255,19 @@ function parseCreatedZReport(raw: unknown): CreatedZReport | null {
  * `maquina`, `sistema` y `diferencia` viajan como bloques anidados. Se parsean a
  * campos con nombre para que la pantalla no dependa del snake_case del backend.
  */
+/**
+ * Estado del libro del cierre. Se acepta lo que manda el backend (`Completo`,
+ * `Pendiente`, `NoAplica`) y nada más: un valor raro no se interpreta como completo.
+ */
+function parseLibroEstado(raw: unknown): "Completo" | "Pendiente" | "NoAplica" | null {
+  if (typeof raw !== "string") return null;
+  const valor = raw.trim().toLowerCase();
+  if (valor === "completo") return "Completo";
+  if (valor === "pendiente") return "Pendiente";
+  if (valor === "noaplica") return "NoAplica";
+  return null;
+}
+
 function parseMaquina(raw: unknown): ZReportMaquina | null {
   const m = readMap(raw);
   if (!m) return null;
@@ -317,6 +331,7 @@ function parsePresentZReportFull(raw: unknown): CreatedZReport | null {
   return {
     id: readString(m["id"]),
     pharmacyId: readString(m["pharmacy_id"]),
+    libroEstado: parseLibroEstado(m["libro_estado"] ?? m["libroEstado"]),
     zNumber: readInt(m["z_number"]),
     fiscalSerial: readString(m["fiscal_serial"]),
     fiscalDate: readString(m["fiscal_date"]),

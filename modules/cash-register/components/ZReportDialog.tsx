@@ -344,6 +344,16 @@ export default function ZReportDialog({ onClose, mode }: ZReportDialogProps) {
     setStep("result");
   }, [pharmacyId]);
 
+  // S25: un solo botón. Si el papel salió, el cierre se registra solo —el operador no
+  // tiene que apretar otro botón para que el libro exista— y el estado del libro decide
+  // si la pantalla puede decir «listo».
+  const registroAutomatico = useRef(false);
+  useEffect(() => {
+    if (step !== "printed" || registroAutomatico.current) return;
+    registroAutomatico.current = true;
+    void register();
+  }, [step, register]);
+
   // Arranque unico: imprimir o registrar, nunca las dos cosas.
   useEffect(() => {
     if (!dataLoaded || startedRef.current) return;
@@ -375,10 +385,20 @@ export default function ZReportDialog({ onClose, mode }: ZReportDialogProps) {
     const z = Number(zNumber);
     if (!Number.isInteger(z) || z <= 0) return "El Nº Z debe ser un entero mayor a 0.";
     if (!fiscalSerial.trim()) return "El serial fiscal es obligatorio.";
-    const count = Number(invoiceCount);
-    if (!Number.isInteger(count) || count < 0) return "La cantidad de facturas debe ser un entero ≥ 0.";
-    if (!docFrom.trim()) return "El documento inicial es obligatorio.";
-    if (!docTo.trim()) return "El documento final es obligatorio.";
+    // El rango es opcional: el sistema lo deriva de las facturas del período. Se pide
+    // sólo cuando el papel lo dice y el operador quiere declararlo (S32/S33).
+    if (invoiceCount.trim() !== "") {
+      const count = Number(invoiceCount);
+      if (!Number.isInteger(count) || count < 0) {
+        return "La cantidad de facturas debe ser un entero ≥ 0.";
+      }
+    }
+    if (docFrom.trim() !== "" && docTo.trim() === "") {
+      return "Si declarás el documento inicial, falta el final.";
+    }
+    if (docTo.trim() !== "" && docFrom.trim() === "") {
+      return "Si declarás el documento final, falta el inicial.";
+    }
     if (fiscalDate && !/^\d{4}-\d{2}-\d{2}$/.test(fiscalDate)) {
       return "La fecha fiscal debe tener formato YYYY-MM-DD.";
     }
@@ -398,14 +418,22 @@ export default function ZReportDialog({ onClose, mode }: ZReportDialogProps) {
 
       setStep("registering");
 
+      // Registrar el papel más tarde es identidad, no una segunda contabilidad: se
+      // manda el Nº de Z, la serie y la fecha. `invoices` sólo viaja si el operador lo
+      // declaró, porque mandarlo siempre sobreescribe el rango real del período.
+      const rangoDeclarado = docFrom.trim() !== "" && docTo.trim() !== "";
       const payload = {
         z_number: Number(zNumber),
         fiscal_serial: fiscalSerial.trim(),
-        invoices: {
-          count: Number(invoiceCount),
-          doc_from: docFrom.trim(),
-          doc_to: docTo.trim(),
-        },
+        ...(rangoDeclarado
+          ? {
+              invoices: {
+                count: invoiceCount.trim() === "" ? 0 : Number(invoiceCount),
+                doc_from: docFrom.trim(),
+                doc_to: docTo.trim(),
+              },
+            }
+          : {}),
         ...(fiscalDate.trim() ? { fiscal_date: fiscalDate.trim() } : {}),
       };
 
@@ -756,6 +784,22 @@ export default function ZReportDialog({ onClose, mode }: ZReportDialogProps) {
 
         {step === "result" && report && (
           <div className="p-6 space-y-5 max-lg:px-4">
+            {report.libroEstado === "Pendiente" && (
+              <div className="bg-red-50 border border-red-200 rounded-2xl p-4">
+                <p className="text-xs font-black text-red-700 uppercase tracking-wider">
+                  El cierre quedó registrado, pero su libro de ventas no
+                </p>
+                <p className="text-sm font-bold text-red-800 mt-1">
+                  El papel ya salió: el reporte Z {report.zNumber} está guardado y no se
+                  pierde. Lo que falta son las filas del libro de venta.
+                </p>
+                <p className="text-[11px] font-bold text-red-700/80 mt-1">
+                  Volvé a registrar este mismo cierre: el sistema reconstruye el libro que
+                  falta. Si sigue pendiente, avisale a la contadora antes de emitir el
+                  período.
+                </p>
+              </div>
+            )}
             {avisoMaquina && (
               <div className="bg-amber-50 border border-amber-200 rounded-2xl p-4">
                 <p className="text-xs font-black text-amber-700 uppercase tracking-wider">

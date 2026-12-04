@@ -181,6 +181,13 @@ export interface ZReportDocRange {
 export interface CreatedZReport {
   id: string;
   pharmacyId: string;
+  /**
+   * Estado del libro de venta del cierre: `Completo`, `Pendiente` o `NoAplica`.
+   *
+   * `Pendiente` significa que el Z quedó registrado y su libro no: el papel ya salió,
+   * así que el cierre no se pierde, pero la pantalla no puede decir «listo».
+   */
+  libroEstado: "Completo" | "Pendiente" | "NoAplica" | null;
   zNumber: number;
   fiscalSerial: string;
   fiscalDate: string;
