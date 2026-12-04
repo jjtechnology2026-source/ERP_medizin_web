@@ -11,7 +11,7 @@
  * función sólo traduce ese modo a lo que se ve.
  */
 
-export type BillingMode = "digital" | "fiscal" | "simple";
+export type BillingMode = "digital" | "fiscal" | "simple" | "pos80";
 
 export type BillingBadgeTone = "emerald" | "amber" | "sky";
 
@@ -34,6 +34,12 @@ const BADGES: Record<BillingMode, BillingBadge> = {
     label: "Fiscal",
     title: "Facturación fiscal — máquina fiscal",
     tone: "amber",
+  },
+  pos80: {
+    mode: "pos80",
+    label: "POS 80",
+    title: "Comprobante no fiscal — impresora de 80 mm",
+    tone: "sky",
   },
   simple: {
     mode: "simple",

@@ -104,7 +104,10 @@ export default function PaymentDialog({
   // emite comprobante fiscal ni papel, asi que tampoco hay canal que resolver ni
   // cartel de canal que mostrar. El modo manda sobre la deteccion de la terminal.
   const modoFacturacion = resolveModoFacturacion(profile);
-  const emitsLocalReceipt = !usesDigitalBilling && modoFacturacion !== "simple";
+  // POS 80 tampoco emite comprobante local: su papel lo imprime la caja como
+  // ticket no fiscal, no la máquina.
+  const emitsLocalReceipt =
+    !usesDigitalBilling && modoFacturacion !== "simple" && modoFacturacion !== "pos80";
   const currentClient = useCurrentOrderStore((s) => s.orders[s.currentOrderIndex]?.client);
   const currentOrder = useCurrentOrderStore((s) => s.orders[s.currentOrderIndex]);
 

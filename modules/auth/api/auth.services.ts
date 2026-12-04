@@ -23,7 +23,7 @@ export const TOKEN_EXPIRY_FALLBACK_SECONDS = 3600;
  *  - `simple`: no hay comprobante fiscal ni papel; la cadena contable la
  *    escribe el backend con su propia numeración.
  */
-export type ModoFacturacion = "digital" | "fiscal" | "simple";
+export type ModoFacturacion = "digital" | "fiscal" | "simple" | "pos80";
 
 /**
  * Modo de facturación del perfil, con el default que no cambia a nadie.
@@ -42,7 +42,9 @@ export function resolveModoFacturacion(source?: unknown): ModoFacturacion {
     typeof shaped.modoFacturacion === "string"
       ? shaped.modoFacturacion.trim().toLowerCase()
       : "";
-  if (raw === "digital" || raw === "fiscal" || raw === "simple") return raw;
+  if (raw === "digital" || raw === "fiscal" || raw === "simple" || raw === "pos80") {
+    return raw;
+  }
   return shaped.usesDigitalBilling ? "digital" : "fiscal";
 }
 

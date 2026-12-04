@@ -69,6 +69,36 @@ test("servicio vivo + maquina ok: canal fiscal listo", async () => {
   assert.match(decision.reason, /servicio fiscal está activo/i);
 });
 
+// --- Modo declarado: la farmacia eligio con que emite ------------------------
+
+test("POS 80 declarado: el canal no se detecta, aunque el servicio fiscal viva", async () => {
+  const [health, healthCalls] = counted({ status: "ok" });
+  const [pos80Paired, pos80] = counted(true);
+  const decision = await resolveSaleChannel(
+    seams({ health, pos80Paired }),
+    { ...FAST, declaredChannel: "pos80" },
+  );
+  assert.equal(decision.channel, "pos80", "el modo manda: la farmacia eligio asi");
+  assert.equal(decision.ready, true);
+  assert.equal(
+    healthCalls.calls,
+    0,
+    "no se consulta el servicio fiscal: su presencia no cambia el documento",
+  );
+  assert.equal(pos80.calls, 1, "solo se verifica que la POS80 pueda imprimir");
+  assert.match(decision.reason, /POS 80/i);
+});
+
+test("POS 80 declarado sin emparejar: no esta listo y el motivo lo dice", async () => {
+  const decision = await resolveSaleChannel(
+    seams({ pos80Paired: async () => false }),
+    { ...FAST, declaredChannel: "pos80" },
+  );
+  assert.equal(decision.channel, "pos80");
+  assert.equal(decision.ready, false);
+  assert.match(decision.reason, /no está emparejada/i);
+});
+
 test("servicio vivo + maquina que no responde: canal fiscal, nunca POS80 (S3)", async () => {
   const [pos80Paired, pos80] = counted(true);
   const decision = await resolveSaleChannel(

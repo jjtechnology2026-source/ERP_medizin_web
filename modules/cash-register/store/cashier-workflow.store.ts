@@ -450,6 +450,16 @@ export const useCashierWorkflowStore = create<CashierWorkflowStore>((set, get) =
 
       if (modoFacturacion === "simple") return await runSimpleSale();
 
+      // Modo POS 80 declarado: el documento lo genera el sistema y lo imprime la caja
+      // en la impresora no fiscal. No se consulta el servicio fiscal —su presencia no
+      // cambia qué documento emite la farmacia— y la venta no cae al camino
+      // fiscal/local, que es lo que haría sin esta rama.
+      if (modoFacturacion === "pos80" && saleType === "local") {
+        return await runPos80Sale(
+          await resolveTerminalChannel({ declaredChannel: "pos80" }),
+        );
+      }
+
       if (saleType === "local") {
         // Si esta misma venta ya emitio su comprobante (el registro fallo y el
         // cajero vuelve a cobrar), NO se le pide otro a la fiscal: se reusa el

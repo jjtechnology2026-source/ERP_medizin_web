@@ -74,6 +74,13 @@ export interface ResolveChannelOptions {
    * ausente. 2 = un hipo aislado no cambia el canal, pero una terminal sin
    * servicio instalado tampoco espera de mas.
    */
+  /**
+   * Canal DECLARADO por el modo de facturación de la farmacia. Cuando viene, la
+   * terminal no elige: no se consulta el servicio fiscal, porque su presencia no
+   * cambia qué documento emite la farmacia. Solo se verifica que el canal pueda
+   * imprimir, que es lo que responde `ready`.
+   */
+  declaredChannel?: SaleChannel;
   absenceAttempts?: number;
   /** Espera entre lecturas de confirmacion, en ms. */
   confirmDelayMs?: number;
@@ -97,6 +104,15 @@ export interface ResolveChannelOptions {
 
 export const REASON_SERVICE_PRESENT = "El servicio fiscal está activo en esta terminal.";
 export const REASON_SERVICE_ABSENT = "El servicio fiscal no está instalado o no responde.";
+
+/**
+ * Motivo cuando el canal lo declara el modo de facturación de la farmacia.
+ *
+ * No es una detección: la farmacia eligió emitir así, y el servicio fiscal no
+ * participa de esta venta.
+ */
+export const REASON_DECLARED_POS80 =
+  "La farmacia factura en modo POS 80: el comprobante lo genera el sistema.";
 export const REASON_SERVICE_UNRESPONSIVE =
   "El servicio fiscal está presente pero no está operativo";
 
@@ -309,6 +325,33 @@ export async function resolveSaleChannel(
   const attempts = Math.max(1, options.absenceAttempts ?? 2);
   const delayMs = Math.max(0, options.confirmDelayMs ?? 150);
   const timeoutMs = Math.max(1, options.timeoutMs ?? DEFAULT_TIMEOUT_MS);
+
+  // Modo declarado: la farmacia ya eligió con qué emite, así que el canal no se
+  // detecta. Preguntar por el servicio fiscal acá solo podría contradecir a la
+  // farmacia —un servicio instalado por error la mandaría a la máquina— cuando el
+  // documento que corresponde es el suyo. `service` viaja como `ausente` porque no
+  // hay servicio fiscal involucrado en esta venta, no porque se haya comprobado su
+  // ausencia.
+  if (options.declaredChannel === "pos80") {
+    let paired = false;
+    let pairError: string | null = null;
+    try {
+      paired = await withTimeout(seams.pos80Paired(), timeoutMs, "pos80");
+    } catch (error) {
+      pairError = messageOf(error, "no se pudo verificar la POS80");
+    }
+    return {
+      channel: "pos80",
+      ready: paired,
+      service: "ausente",
+      machine: "ok",
+      reason: paired
+        ? REASON_DECLARED_POS80
+        : `${REASON_DECLARED_POS80} La POS80 no está emparejada${
+            pairError ? `: ${pairError}` : ""
+          }.`,
+    };
+  }
 
   const service = await probeService(seams, attempts, delayMs, timeoutMs);
 
