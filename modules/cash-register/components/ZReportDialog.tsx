@@ -218,7 +218,7 @@ export default function ZReportDialog({ onClose, mode }: ZReportDialogProps) {
       }
       // La maquina puede no devolver Nº Z ni serial: quedan en null y el
       // registro los deriva despues desde las facturas del dia.
-      rememberPrint({
+      const identity: ZPrintedIdentity = {
         pharmacyId,
         zNumber: res.z_number ?? null,
         fiscalSerial: res.fiscal_serial ?? null,
@@ -227,7 +227,28 @@ export default function ZReportDialog({ onClose, mode }: ZReportDialogProps) {
         maquina: maquinaDesdeReporte(res.report),
         via: "fiscal",
         printedAt: new Date().toISOString(),
-      });
+      };
+      rememberPrint(identity);
+
+      // La lectura sube al backend AHORA, no al cerrar: así el cierre la reusa
+      // aunque se registre desde otra terminal o al día siguiente, sin depender
+      // del localStorage de este navegador. Si falla, el papel ya salió: se avisa
+      // y el cierre se registra con lo que haya (el backend responde
+      // `maquina_presente: false` en ese caso).
+      if (identity.maquina) {
+        const captura = await fiscalZReportService.guardarCapturaZMaquina(pharmacyId, {
+          fiscal_date: caracasCalendarDate(),
+          z_number_maquina: identity.zNumber ?? undefined,
+          fiscal_serial: identity.fiscalSerial ?? undefined,
+          sesion_caja_id: sesionCajaId ?? undefined,
+          maquina: identity.maquina,
+        });
+        if (!captura.success) {
+          console.warn(
+            `No se pudo subir la lectura del Z de la máquina: ${captura.message}`,
+          );
+        }
+      }
       setStep("printed");
     } catch (e) {
       setPrintError(
@@ -237,7 +258,7 @@ export default function ZReportDialog({ onClose, mode }: ZReportDialogProps) {
       );
       setStep("print_error");
     }
-  }, [pharmacyId, rememberPrint]);
+  }, [pharmacyId, rememberPrint, sesionCajaId]);
 
   // POS80: solo el canal POS80 (servicio fiscal ausente) imprime el cierre aca.
   // Es una DECISION, no una caida: el helper recibe el canal detectado y se

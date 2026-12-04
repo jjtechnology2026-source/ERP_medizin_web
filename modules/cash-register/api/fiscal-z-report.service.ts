@@ -374,6 +374,22 @@ function parsePresentZReportFull(raw: unknown): CreatedZReport | null {
   };
 }
 
+/**
+ * Cuerpo de la captura del Z que la máquina acaba de imprimir.
+ *
+ * No es un cierre: es la lectura de la máquina. El `service_fiscal` corre en el
+ * localhost del POS, así que el backend no puede pedírsela; la caja la sube al
+ * imprimir y el cierre posterior la reusa por farmacia y fecha.
+ */
+export interface CapturaZMaquinaDto {
+  /** Fecha fiscal del cierre al que pertenece la lectura (`YYYY-MM-DD`). */
+  fiscal_date: string;
+  z_number_maquina?: number;
+  fiscal_serial?: string;
+  sesion_caja_id?: string;
+  maquina: NonNullable<CreateZReportDto["maquina"]>;
+}
+
 export const fiscalZReportService = {
   async getZReport(
     pharmacyId: string,
@@ -411,6 +427,38 @@ export const fiscalZReportService = {
    * Alta de reporte Z: POST /admin/farmacias/{id}/z-reports
    * El body solo envía datos de la impresora fiscal; el backend agrega ventas/notas/etc.
    */
+  /**
+   * Sube al backend la lectura del Z que la máquina acaba de imprimir.
+   *
+   * Se llama al imprimir, no al cerrar: así el cierre reusa la lectura aunque se
+   * registre desde otra terminal o al día siguiente, en vez de depender del
+   * `localStorage` de este navegador.
+   *
+   * No bloquea nada: si falla, el papel ya salió y el cierre se registra con lo
+   * que tenga — y el backend responde `maquina_presente: false` para que se sepa.
+   */
+  async guardarCapturaZMaquina(
+    pharmacyId: string,
+    payload: CapturaZMaquinaDto
+  ): Promise<{ success: boolean; message: string }> {
+    try {
+      const response = await api.post(
+        `/admin/farmacias/${encodeURIComponent(pharmacyId.trim())}/z-reports/captura-maquina`,
+        payload
+      );
+      return {
+        success: response.status >= 200 && response.status < 300,
+        message: "Lectura del Z guardada",
+      };
+    } catch (e: any) {
+      const { message } = extractErrorMessage(
+        e.response?.data,
+        e.message || "No se pudo guardar la lectura del Z"
+      );
+      return { success: false, message };
+    }
+  },
+
   async createZReport(
     pharmacyId: string,
     payload: CreateZReportDto
