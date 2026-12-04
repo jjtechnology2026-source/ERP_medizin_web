@@ -296,6 +296,37 @@ export function isFallbackZ(
  * el papel salio por la POS80, los campos quedan en null y el backend deriva la
  * identidad desde las facturas del dia.
  */
+/**
+ * Detalle completo de lo que imprimió la máquina en el Z (S26).
+ *
+ * Viaja tal cual lo devuelve el servicio fiscal y se guarda sin recalcular: es la
+ * única evidencia de lo que la máquina dijo, y la fuente con la que se arma el libro
+ * cuando el cierre es de máquina fiscal. Los nombres siguen los del backend
+ * (`ZReportMaquinaDetalle`), no los del parser.
+ */
+export interface ZReportMaquinaDetalleCapturada {
+  z_number_maquina?: number;
+  fecha_maquina?: string;
+  hora_maquina?: string;
+  ultima_factura?: number;
+  ultima_nota_credito?: number;
+  ultima_nota_debito?: number;
+  ultimo_no_fiscal?: number;
+  gravado_general?: number;
+  iva_general?: number;
+  gravado_reducida?: number;
+  iva_reducida?: number;
+  gravado_adicional?: number;
+  iva_adicional?: number;
+  nc_exento?: number;
+  nc_base?: number;
+  nc_iva?: number;
+  nc_total?: number;
+  nd_base?: number;
+  nd_iva?: number;
+  nd_total?: number;
+}
+
 export interface ZReportMaquinaCapturada {
   total: number;
   exento: number;
@@ -303,6 +334,8 @@ export interface ZReportMaquinaCapturada {
   iva: number;
   /** Última factura que declaró la máquina. El `desde` lo deriva el backend (R2). */
   doc_to?: string;
+  /** Lectura completa del ticket. Ausente si la trama no trae ni un monto. */
+  detalle?: ZReportMaquinaDetalleCapturada;
 }
 
 /**
@@ -335,12 +368,83 @@ export function maquinaDesdeReporte(report: unknown): ZReportMaquinaCapturada | 
       ? String(ultima)
       : undefined;
 
+  // Contadores que declara la máquina: su propio Nº de Z, la fecha y hora del ticket
+  // y el último comprobante de cada tipo. Son evidencia, no cálculos.
+  const entero = (valor: unknown) =>
+    typeof valor === "number" && Number.isInteger(valor) ? valor : undefined;
+  const texto = (valor: unknown) =>
+    typeof valor === "string" && valor.trim() !== "" ? valor.trim() : undefined;
+  // Un campo que la máquina no informó queda `undefined` y no viaja: el backend lo
+  // guarda como «no capturado», que es distinto de un cero inventado.
+  const cuenta = (valor: unknown) =>
+    typeof valor === "number" && Number.isFinite(valor) ? dos(valor) : undefined;
+  const suma = (...valores: (number | undefined)[]) => {
+    const presentes = valores.filter((valor): valor is number => valor !== undefined);
+    return presentes.length === 0
+      ? undefined
+      : dos(presentes.reduce((total, valor) => total + valor, 0));
+  };
+  // Devoluciones = notas de crédito que la máquina ya separó del total vendido.
+  const ncExento = cuenta(fila.freeTaxDevolution);
+  const ncBase = suma(
+    cuenta(fila.generalRateDevolution),
+    cuenta(fila.reducedRateDevolution),
+    cuenta(fila.additionalRateDevolution),
+  );
+  const ncIva = suma(
+    cuenta(fila.generalRateTaxDevolution),
+    cuenta(fila.reducedRateTaxDevolution),
+    cuenta(fila.additionalRateTaxDevolution),
+  );
+
+  // Notas de débito: el sistema no las emite, así que el contador debe venir en cero.
+  // Si la máquina informa otra cosa, se guarda igual: es la señal para revisar.
+  const ndExento = cuenta(fila.freeTaxDebit);
+  const ndBase = suma(
+    cuenta(fila.generalRateDebit),
+    cuenta(fila.reducedRateDebit),
+    cuenta(fila.additionalRateDebit),
+  );
+  const ndIva = suma(
+    cuenta(fila.generalRateTaxDebit),
+    cuenta(fila.reducedRateTaxDebit),
+    cuenta(fila.additionalRateTaxDebit),
+  );
+
+  const crudo: ZReportMaquinaDetalleCapturada = {
+    z_number_maquina: entero(fila.numberOfLastZReport),
+    fecha_maquina: texto(fila.zReportDate),
+    hora_maquina: texto(fila.zReportTime),
+    ultima_factura: entero(fila.numberOfLastInvoice),
+    ultima_nota_credito: entero(fila.numberOfLastCreditNote),
+    ultima_nota_debito: entero(fila.numberOfLastDebitNote),
+    ultimo_no_fiscal: entero(fila.numberOfLastNonFiscal),
+    gravado_general: cuenta(fila.generalRate1Sale),
+    iva_general: cuenta(fila.generalRate1Tax),
+    gravado_reducida: cuenta(fila.reducedRate2Sale),
+    iva_reducida: cuenta(fila.reducedRate2Tax),
+    gravado_adicional: cuenta(fila.additionalRate3Sale),
+    iva_adicional: cuenta(fila.additionalRate3Tax),
+    nc_exento: ncExento,
+    nc_base: ncBase,
+    nc_iva: ncIva,
+    nc_total: suma(ncExento, ncBase, ncIva),
+    nd_base: ndBase,
+    nd_iva: ndIva,
+    nd_total: suma(ndExento, ndBase, ndIva),
+  };
+  // Lo que la máquina no informó no viaja: el backend lo lee como «no capturado».
+  const detalle = Object.fromEntries(
+    Object.entries(crudo).filter(([, valor]) => valor !== undefined),
+  ) as ZReportMaquinaDetalleCapturada;
+
   return {
     total: dos(total),
     exento: dos(exento),
     base: dos(base),
     iva: dos(iva),
     ...(doc_to ? { doc_to } : {}),
+    detalle,
   };
 }
 

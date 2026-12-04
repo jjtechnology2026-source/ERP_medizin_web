@@ -1,3 +1,5 @@
+import type { ZReportMaquinaDetalleCapturada } from "../lib/fiscal-fallback.ts";
+
 export interface ZReportCompany {
   razonSocial: string;
   rif: string;
@@ -159,6 +161,12 @@ export interface CreateZReportDto {
     iva: number;
     doc_from?: string;
     doc_to?: string;
+    /**
+     * Lectura completa del ticket (S26). Va tal cual la devolvió el servicio fiscal:
+     * alícuotas, notas de crédito y débito con sus contadores, y el Nº de Z y la fecha
+     * que imprimió la máquina. Es lo que después alimenta el libro de ventas.
+     */
+    detalle?: Partial<ZReportMaquinaDetalleCapturada>;
   } | null;
 }
 
