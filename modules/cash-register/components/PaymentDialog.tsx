@@ -394,8 +394,15 @@ export default function PaymentDialog({
 
       console.log("📤 [PaymentDialog] Enviando orden...");
 
+      // El modo manda sobre el modulo heredado: una farmacia en POS 80 factura en el
+      // mostrador con su impresora no fiscal, aunque siga teniendo el modulo digital
+      // activo. Con `usesDigitalBilling` solo, la venta se iba por el camino digital:
+      // el backend numeraba `POS80-<n>` pero nunca salia papel, y la caja reportaba
+      // exito. El cliente se iba sin comprobante.
       const result = await registerSale(
-        (profile as any)?.usesDigitalBilling ? "digital" : "local"
+        (profile as any)?.usesDigitalBilling && modoFacturacion !== "pos80"
+          ? "digital"
+          : "local"
       );
 
       if (!result) {
