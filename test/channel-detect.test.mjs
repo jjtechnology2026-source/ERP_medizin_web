@@ -23,6 +23,7 @@ import test, { beforeEach } from "node:test";
 import assert from "node:assert/strict";
 
 import {
+  motivoCanalDe,
   resolveSaleChannel,
   resolveTerminalChannel,
   __resetChannelMemory,
@@ -87,6 +88,19 @@ test("POS 80 declarado: el canal no se detecta, aunque el servicio fiscal viva",
   );
   assert.equal(pos80.calls, 1, "solo se verifica que la POS80 pueda imprimir");
   assert.match(decision.reason, /POS 80/i);
+  // F11: el estado del servicio fiscal no se conoce porque nadie lo consulto, y el de la
+  // maquina tampoco. Decir "ausente"/"ok" convertia una decision en un diagnostico: la
+  // orden quedaba sellada como caida del servicio fiscal que nunca se comprobo.
+  assert.equal(
+    decision.service,
+    "no_aplica",
+    "en modo declarado el servicio fiscal no se consulta, asi que su estado no es un hecho",
+  );
+  assert.equal(
+    decision.machine,
+    "desconocido",
+    "la maquina fiscal no interviene en una venta POS 80 y nadie la consulto",
+  );
 });
 
 test("POS 80 declarado sin emparejar: no esta listo y el motivo lo dice", async () => {
@@ -97,6 +111,7 @@ test("POS 80 declarado sin emparejar: no esta listo y el motivo lo dice", async 
   assert.equal(decision.channel, "pos80");
   assert.equal(decision.ready, false);
   assert.match(decision.reason, /no está emparejada/i);
+  assert.equal(decision.service, "no_aplica", "tampoco aca se consulto el servicio");
 });
 
 test("servicio vivo + maquina que no responde: canal fiscal, nunca POS80 (S3)", async () => {
@@ -309,4 +324,29 @@ test("negativa de conexion justo despues de una lectura buena: es reinicio, no a
 
 test("resolveTerminalChannel existe para el store y el dialogo de pago (sin red al importar)", () => {
   assert.equal(typeof resolveTerminalChannel, "function");
+});
+
+// --- F11: el motivo que se persiste no afirma lo que nadie comprobo -----------
+
+const MOTIVOS = [
+  ["vivo", "servicio_presente"],
+  ["sin_respuesta", "servicio_sin_respuesta"],
+  ["ausente", "servicio_ausente"],
+  ["no_aplica", "modo_declarado"],
+];
+
+test("el motivo del canal dice exactamente lo que se sabe del servicio", () => {
+  for (const [estado, motivo] of MOTIVOS) {
+    assert.equal(
+      motivoCanalDe(estado),
+      motivo,
+      `el estado ${estado} se persiste como ${motivo}`,
+    );
+  }
+});
+
+test("modo declarado no se sella como caida del servicio fiscal", () => {
+  // La auditoria lee `servicio_ausente` como «no habia servicio y la venta salio por
+  // POS80». En modo declarado esa caida no ocurrio: no se consulto nada.
+  assert.notEqual(motivoCanalDe("no_aplica"), "servicio_ausente");
 });

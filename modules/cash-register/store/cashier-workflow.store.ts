@@ -15,6 +15,7 @@ import { persistLocalSale, quoteBlockReasonForCart, issuedFiscalForCart, cartSig
 import { printNoFiscalTicket } from "@/modules/cash-register/lib/pos80-print";
 import { describeApiError } from "@/modules/core/lib/error-message";
 import {
+  motivoCanalDe,
   resolveTerminalChannel,
   type ChannelDecision,
 } from "@/modules/cash-register/lib/channel-detect";
@@ -331,15 +332,12 @@ export const useCashierWorkflowStore = create<CashierWorkflowStore>((set, get) =
       // Codigos cortos a proposito: el texto largo vive en `reason`, para la UI.
       const stampChannel = (chosen: ChannelDecision) => {
         order.canal = chosen.channel;
-        // Tres estados y no dos: un servicio que CONTESTA mal (timeout, 500) no
-        // es lo mismo que uno que no esta instalado, y confundirlos es lo que
-        // hacia que una venta sin comprobante saliera por POS80 en silencio.
-        order.motivoCanal =
-          chosen.service === "vivo"
-            ? "servicio_presente"
-            : chosen.service === "sin_respuesta"
-              ? "servicio_sin_respuesta"
-              : "servicio_ausente";
+        // Cuatro estados y no tres: un servicio que CONTESTA mal (timeout, 500) no es lo
+        // mismo que uno que no esta instalado —y confundirlos es lo que hacia que una venta
+        // sin comprobante saliera por POS80 en silencio— ni que uno que nadie consulto
+        // porque la farmacia declaro su modo. La traduccion vive en `motivoCanalDe`, con su
+        // prueba: `servicio_ausente` es una ausencia comprobada o no es nada (F11).
+        order.motivoCanal = motivoCanalDe(chosen.service);
       };
 
       /** Canal POS80: el ticket ES el documento. Sin papel no hay venta. */

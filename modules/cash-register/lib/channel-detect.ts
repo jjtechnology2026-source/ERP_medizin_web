@@ -32,12 +32,47 @@ export type SaleChannel = "fiscal" | "pos80";
  * `vivo` = contesta `/health` operativo. `sin_respuesta` = existe (contesto algo
  * distinto de `ok`, o fallo sin negar la conexion, o se esta reiniciando) pero
  * no puede emitir. `ausente` = nadie atiende el puerto: la unica evidencia de
- * que el servicio no esta instalado.
+ * que el servicio no esta instalado. `no_aplica` = no se consulto porque la
+ * farmacia declaro su modo de facturacion: su estado no es un hecho que alguien
+ * haya establecido, y reportarlo como `ausente` sellaba la venta con una caida
+ * del servicio fiscal que nunca se comprobo.
  */
-export type ServiceState = "vivo" | "sin_respuesta" | "ausente";
+export type ServiceState = "vivo" | "sin_respuesta" | "ausente" | "no_aplica";
 
-/** `desconocido` = no se consulto la maquina porque el servicio no respondia. */
+/**
+ * `desconocido` = no se consulto la maquina: porque el servicio no respondia, o
+ * porque el modo declarado de la farmacia no la involucra en esta venta.
+ */
 export type MachineState = "ok" | "no_responde" | "desconocido";
+
+/**
+ * Codigo corto del motivo del canal: es la evidencia que guarda la orden (R8) para
+ * poder responder despues por que salio cada venta sin cuadrar el papel a mano.
+ */
+export type MotivoCanal =
+  | "servicio_presente"
+  | "servicio_sin_respuesta"
+  | "servicio_ausente"
+  | "modo_declarado";
+
+/**
+ * Traduce el estado del servicio al motivo que se persiste. Vive aca, y no en el store,
+ * para que la regla se pruebe sin montar una venta entera: `servicio_ausente` tiene que
+ * significar una ausencia COMPROBADA, y `no_aplica` no puede caer en ese mismo cajon
+ * (F11).
+ */
+export function motivoCanalDe(service: ServiceState): MotivoCanal {
+  switch (service) {
+    case "vivo":
+      return "servicio_presente";
+    case "sin_respuesta":
+      return "servicio_sin_respuesta";
+    case "ausente":
+      return "servicio_ausente";
+    case "no_aplica":
+      return "modo_declarado";
+  }
+}
 
 export interface ChannelDecision {
   /** Canal con el que se emite el comprobante de esta venta. */
@@ -329,9 +364,10 @@ export async function resolveSaleChannel(
   // Modo declarado: la farmacia ya eligió con qué emite, así que el canal no se
   // detecta. Preguntar por el servicio fiscal acá solo podría contradecir a la
   // farmacia —un servicio instalado por error la mandaría a la máquina— cuando el
-  // documento que corresponde es el suyo. `service` viaja como `ausente` porque no
-  // hay servicio fiscal involucrado en esta venta, no porque se haya comprobado su
-  // ausencia.
+  // documento que corresponde es el suyo. `service` viaja como `no_aplica`, no como
+  // `ausente`: no se consultó, así que su estado no es un hecho, y la orden no puede
+  // quedar sellada con una caída que nadie comprobó (F11). `machine` es `desconocido`
+  // por lo mismo: la máquina fiscal no interviene en esta venta.
   if (options.declaredChannel === "pos80") {
     let paired = false;
     let pairError: string | null = null;
@@ -343,8 +379,8 @@ export async function resolveSaleChannel(
     return {
       channel: "pos80",
       ready: paired,
-      service: "ausente",
-      machine: "ok",
+      service: "no_aplica",
+      machine: "desconocido",
       reason: paired
         ? REASON_DECLARED_POS80
         : `${REASON_DECLARED_POS80} La POS80 no está emparejada${
