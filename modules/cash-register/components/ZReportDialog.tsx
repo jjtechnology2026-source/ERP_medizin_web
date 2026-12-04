@@ -10,6 +10,7 @@ import {
 import { fiscalZReportService } from "@/modules/cash-register/api/fiscal-z-report.service";
 import fiscalPrinterClient from "@/modules/cash-register/api/fiscal-printer-client";
 import { useAuthStore } from "@/modules/auth/store/useAuthStore";
+import { resolveModoFacturacion } from "@/modules/auth/api/auth.services";
 import { useCashierWorkflowStore } from "@/modules/cash-register/store/cashier-workflow.store";
 import { useCurrencyStore } from "@/modules/core/store/currency.store";
 import {
@@ -161,6 +162,12 @@ export default function ZReportDialog({ onClose, mode }: ZReportDialogProps) {
   // El backend dice si el cierre quedó sin la lectura de la máquina: la caja tiene
   // que saberlo, porque ese Z no se puede comparar contra la máquina.
   const [sinLecturaMaquina, setSinLecturaMaquina] = useState(false);
+  // El aviso de «sin lectura de la maquina» solo tiene sentido donde HAY maquina.
+  // En simple / POS 80 / digital no existe por diseno, y avisar en cada cierre de esas
+  // farmacias ensena al operador a ignorar el aviso que si importa.
+  const modoFacturacion = resolveModoFacturacion(profile);
+  const emiteFiscal =
+    modoFacturacion === "fiscal" || modoFacturacion === "digital";
   const [errorDetails, setErrorDetails] = useState<string | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const [printError, setPrintError] = useState<string | null>(null);
@@ -369,7 +376,7 @@ export default function ZReportDialog({ onClose, mode }: ZReportDialogProps) {
 
     rememberBookRegistration(pharmacyId, result.report);
     setReport(result.report);
-    setSinLecturaMaquina(result.maquinaPresente === false);
+    setSinLecturaMaquina(result.maquinaPresente === false && emiteFiscal);
     setStep("result");
   }, [pharmacyId]);
 
@@ -544,7 +551,7 @@ export default function ZReportDialog({ onClose, mode }: ZReportDialogProps) {
 
       rememberBookRegistration(pharmacyId, result.report);
       setReport(result.report);
-      setSinLecturaMaquina(result.maquinaPresente === false);
+      setSinLecturaMaquina(result.maquinaPresente === false && emiteFiscal);
       setStep("result");
     },
     [validate, zNumber, fiscalSerial, invoiceCount, docFrom, docTo, fiscalDate, pharmacyId]
