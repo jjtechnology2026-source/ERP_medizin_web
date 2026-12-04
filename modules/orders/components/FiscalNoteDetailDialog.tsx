@@ -9,6 +9,7 @@ import {
   HiOutlineClipboardCheck,
 } from "react-icons/hi";
 import { fiscalNotesService } from "@/modules/cash-register/api/fiscal-notes.service";
+import { estadoNotaFiscal } from "@/modules/orders/lib/estado-nota-fiscal";
 import type { FiscalNoteDetail } from "@/modules/cash-register/types/fiscal-notes.types";
 
 interface FiscalNoteDetailDialogProps {
@@ -51,6 +52,10 @@ export default function FiscalNoteDetailDialog({ noteId, noteType, onClose }: Fi
       return d;
     }
   };
+
+  // Una nota de los modos simple/POS 80 la numera el sistema: no hubo comprobante
+  // fiscal y no es un fallo (ver `estadoNotaFiscal`).
+  const estado = note ? estadoNotaFiscal(note) : null;
 
   return (
     <div className="fixed inset-0 z-[120] flex items-center justify-center bg-black/50 backdrop-blur-sm p-4">
@@ -95,12 +100,22 @@ export default function FiscalNoteDetailDialog({ noteId, noteType, onClose }: Fi
 
         {note && (
           <div className="p-6 space-y-5">
-            <div className={`flex items-center gap-2 px-4 py-3 rounded-2xl ${
-              note.fiscal_success ? "bg-emerald-50 text-emerald-700" : "bg-red-50 text-red-700"
-            }`}>
+            <div
+              className={`flex items-center gap-2 px-4 py-3 rounded-2xl ${
+                estado === "error"
+                  ? "bg-red-50 text-red-700"
+                  : estado === "sistema"
+                    ? "bg-slate-100 text-slate-600"
+                    : "bg-emerald-50 text-emerald-700"
+              }`}
+            >
               <HiOutlineClipboardCheck size={18} />
               <span className="text-xs font-black uppercase tracking-wider">
-                {note.fiscal_success ? "Emitida correctamente" : "Error en emisión"}
+                {estado === "error"
+                  ? "Error en emisión"
+                  : estado === "sistema"
+                    ? "Documento no fiscal, emitido por el sistema"
+                    : "Emitida correctamente"}
               </span>
             </div>
 

@@ -20,6 +20,7 @@
 import test, { beforeEach } from "node:test";
 import assert from "node:assert/strict";
 
+import { estadoNotaFiscal } from "../modules/orders/lib/estado-nota-fiscal.ts";
 import {
   describeNoteFallbackOutcome,
   documentChannelBlockReason,
@@ -450,5 +451,46 @@ test("mustNotReemit: canal fiscal bloqueado -> falsy (no se emitio nada, aunque 
   assert.ok(
     !display.mustNotReemit,
     "ni papel ni registro: el bloqueo es de canal, no de una nota existente",
+  );
+});
+
+// --- F12: una nota que emitio el SISTEMA no es un error de emision ------------
+
+/**
+ * El dialogo de la nota pintaba en rojo «Error en emision» toda nota con
+ * `fiscal_success !== true`. Con los modos simple y POS 80 la nota NO la emite la
+ * maquina: la numera el sistema (`NOFISCAL-…`), y `fiscal_success` es `false`
+ * porque de verdad no hubo comprobante fiscal. Ese documento esta bien emitido; el
+ * que fallo es el del `FALLO-` o el que trae `fiscal_error`.
+ */
+test("una nota del sistema no es un error de emision", () => {
+  assert.equal(
+    estadoNotaFiscal({ fiscal_success: false, numero_control: "NOFISCAL-NC-12" }),
+    "sistema",
+    "el sistema la numero a proposito: es un documento no fiscal, no un fallo",
+  );
+});
+
+test("una nota fiscal emitida sigue siendo fiscal", () => {
+  assert.equal(
+    estadoNotaFiscal({ fiscal_success: true, numero_control: "00012345" }),
+    "fiscal",
+  );
+});
+
+test("un fallo real de emision sigue siendo error", () => {
+  assert.equal(
+    estadoNotaFiscal({ fiscal_success: false, numero_control: "FALLO-3" }),
+    "error",
+    "un control de fallo no es un documento del sistema",
+  );
+  assert.equal(
+    estadoNotaFiscal({
+      fiscal_success: false,
+      numero_control: "NOFISCAL-NC-12",
+      fiscal_error: "la maquina no respondio",
+    }),
+    "error",
+    "si hay error declarado, gana el error aunque el control parezca del sistema",
   );
 });
