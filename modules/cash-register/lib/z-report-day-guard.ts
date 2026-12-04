@@ -296,3 +296,25 @@ export async function resolveZReportDayGuard(deps: {
     evidence: deps.evidence,
   });
 }
+
+/**
+ * Salidas que tiene que ofrecer la entrada al cierre fiscal.
+ *
+ * El cierre se dispara desde UN solo boton que imprime, y ese boton entra a dos
+ * modales distintos segun el dia: la confirmacion simple cuando no hay nada, y
+ * el aviso cuando ya hay un Z o no se pudo verificar. Cual de los dos se abre lo
+ * decide el estado del padre (la guardia ya lo resolvio en `status`), no esta
+ * funcion.
+ *
+ * La salida "registrar solo el libro de ventas" tiene que aparecer en LOS DOS
+ * modales, no solo en la confirmacion simple: cuando el dia
+ * ya tiene un Z, o cuando el listado no respondio, cargar solo el libro es
+ * justamente la operacion que evita un segundo papel. Ofrecerla unicamente con
+ * el dia limpio la dejaba inalcanzable en los casos para los que existe, y el
+ * aviso mandaba a imprimir un segundo Z.
+ */
+export function offersZRegisterRepair(mode: ZReportOperation): boolean {
+  // Solo cuando la persona entro por el boton que imprime: registrar no
+  // necesita ofrecer registrar.
+  return mode === "print";
+}

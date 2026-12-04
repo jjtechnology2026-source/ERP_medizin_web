@@ -4,7 +4,7 @@ import {
   HiOutlineShieldExclamation,
 } from "react-icons/hi";
 import type { ZReportMode } from "@/modules/cash-register/components/ZReportDialog";
-import type { ZReportDayGuardResult } from "@/modules/cash-register/lib/z-report-day-guard";
+import { offersZRegisterRepair, type ZReportDayGuardResult } from "@/modules/cash-register/lib/z-report-day-guard";
 
 /**
  * Aviso previo al reporte Z: "ya se emitio un Z hoy en esta maquina fiscal".
@@ -18,6 +18,12 @@ interface ZReportDayWarningDialogProps {
   mode: ZReportMode;
   onCancel: () => void;
   onConfirm: () => void;
+  /**
+   * Salida "registrar solo el libro de ventas". El aviso tiene que ofrecerla:
+   * cuando ya hay un Z hoy o el listado no respondio, cargar solo el libro es
+   * la operacion que evita un segundo papel.
+   */
+  onChooseRegister?: () => void;
 }
 
 function matchReason(result: ZReportDayGuardResult): string | null {
@@ -38,7 +44,12 @@ export default function ZReportDayWarningDialog({
   mode,
   onCancel,
   onConfirm,
+  onChooseRegister,
 }: ZReportDayWarningDialogProps) {
+  // La salida "solo registrar el libro" se ofrece desde los dos modales, no
+  // solo con el dia limpio: el aviso "ya hay un Z hoy" es justo el caso donde
+  // hace falta.
+  const offerRegister = offersZRegisterRepair(mode);
   const unverified = result.status === "unverified";
   // El dia esta en el libro pero esta caja no imprimio: acusar "ya se emitio un
   // Z" es falso, y el operador tiene que poder decidir con el dato real.
@@ -156,6 +167,19 @@ export default function ZReportDayWarningDialog({
                 </p>
               </div>
             </>
+          )}
+
+          {/* La salida que evita el segundo papel no puede faltar en el aviso:
+              "ya hay un Z hoy" es el caso donde registrar solo el libro hace
+              falta de verdad. */}
+          {offerRegister && onChooseRegister && (
+            <button
+              type="button"
+              onClick={onChooseRegister}
+              className="self-start text-left text-[11px] font-bold text-[#5b21b6] underline underline-offset-4 hover:text-[#4c1d95] transition-colors"
+            >
+              El papel del Z ya salió: registrar solo en el libro de ventas
+            </button>
           )}
 
           <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-3 pt-1">

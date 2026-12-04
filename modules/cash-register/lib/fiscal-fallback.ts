@@ -301,10 +301,10 @@ export function isFallbackZ(
  *
  * Imprimir el Z y registrarlo en el libro de ventas son dos operaciones
  * separadas: la impresion guarda aca lo que devolvio la maquina fiscal (Nº Z y
- * serial) y el boton "Registrar en libro de ventas" la reusa para que el Z
- * registrado coincida con el ticket fisico. Si la maquina no devolvio nada, o
- * el papel salio por la POS80, los campos quedan en null y el backend deriva la
- * identidad desde las facturas del dia.
+ * serial) y el camino "solo registrar" del boton "Reporte Z" la reusa para que
+ * el Z registrado coincida con el ticket fisico. Si la maquina no devolvio
+ * nada, o el papel salio por la POS80, los campos quedan en null y el backend
+ * deriva la identidad desde las facturas del dia.
  */
 /**
  * Detalle completo de lo que imprimió la máquina en el Z (S26).

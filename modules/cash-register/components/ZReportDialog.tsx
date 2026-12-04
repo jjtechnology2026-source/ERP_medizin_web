@@ -645,7 +645,8 @@ export default function ZReportDialog({ onClose, mode }: ZReportDialogProps) {
               <p className="text-[11px] font-medium text-amber-800/80 leading-relaxed mt-1">
                 El reporte Z se imprimió, así que el cierre existe aunque el registro haya
                 fallado. Volvé a registrarlo —el sistema devuelve el mismo cierre y reconstruye su
-                libro— o cargalo desde «Registrar en libro de ventas» con el Nº de Z del papel.
+                libro— o cargalo con «registrar solo en el libro de ventas», desde la confirmación del
+                botón «Reporte Z», con el Nº de Z del papel.
               </p>
               {!lastPrint?.zNumber && !lastPrint?.fiscalSerial && (
                 <p className="text-[11px] font-medium text-amber-800/80 leading-relaxed mt-2">

@@ -202,6 +202,18 @@ export default function FiscalConfigCard() {
     }
   }, []);
 
+  // Salida "registrar solo el libro de ventas", compartida por la confirmacion
+  // del dia limpio y por el aviso del dia. Las dos tienen que volver a entrar
+  // por requestZReport para que corra la guardia con `operation: "register"`:
+  // abrir el dialogo directo se saltearia la verificacion "un solo Z por dia".
+  // Cerrar los dos estados deja el modal de origen desmontado antes de que
+  // arranque la guardia, asi que no hay ventana para un doble click.
+  const chooseZRegister = useCallback(() => {
+    setZGuard(null);
+    setConfirmZ(null);
+    void requestZReport("register");
+  }, [requestZReport]);
+
   useEffect(() => {
     const checkService = () => {
       fiscalPrinterClient
@@ -681,21 +693,17 @@ export default function FiscalConfigCard() {
                       ? "Error en reporte X"
                       : "Generar reporte X"}
               </button>
+              {/* Un solo boton para el cierre fiscal: imprimir el Z ya registra
+                  el libro de ventas en el mismo paso. Cargar solo el libro es
+                  excepcional (el papel ya salio, o el libro quedo pendiente) y
+                  se elige dentro de la confirmacion, no como boton suelto. */}
               <button
                 onClick={() => void requestZReport("print")}
                 disabled={zGuardBusy !== null}
-                title="Imprime el reporte Z en la máquina fiscal y lo registra: guarda la lectura de la máquina y arma el libro de venta en el mismo paso."
+                title="Imprime el reporte Z en la máquina fiscal y lo registra: guarda la lectura de la máquina y arma el libro de venta en el mismo paso. Si el papel del Z ya salió, adentro podés registrar solo el libro."
                 className="w-full whitespace-normal break-words px-4 py-4 text-center text-[15px] leading-snug bg-[#1f2937] text-white font-black rounded-xl hover:brightness-125 transition-all active:scale-95 disabled:opacity-50 md:w-auto md:px-10 md:py-5"
               >
-                {zGuardBusy === "print" ? "Verificando el día..." : "Generar reporte Z"}
-              </button>
-              <button
-                onClick={() => void requestZReport("register")}
-                disabled={zGuardBusy !== null}
-                title="Carga las ventas del día en el libro de ventas. No imprime nada."
-                className="w-full whitespace-normal break-words px-4 py-4 text-center text-[15px] leading-snug bg-[#5b21b6] text-white font-black rounded-xl hover:brightness-125 transition-all active:scale-95 disabled:opacity-50 md:w-auto md:px-10 md:py-5"
-              >
-                {zGuardBusy === "register" ? "Verificando el día..." : "Registrar en libro de ventas"}
+                {zGuardBusy !== null ? "Verificando el día..." : "Reporte Z"}
               </button>
               <button
                 onClick={handlePairPos80}
@@ -784,6 +792,10 @@ export default function FiscalConfigCard() {
             setZGuard(null);
             setShowZReport(target);
           }}
+          // El aviso del dia tambien ofrece "solo registrar el libro": con un Z
+          // ya emitido o sin poder verificar, esa es la salida que evita el
+          // segundo papel.
+          onChooseRegister={chooseZRegister}
         />
       )}
       {confirmZ && (
@@ -795,6 +807,8 @@ export default function FiscalConfigCard() {
             setConfirmZ(null);
             setShowZReport(target);
           }}
+          // Misma salida que el aviso: reentra por la guardia del dia.
+          onChooseRegister={chooseZRegister}
         />
       )}
       {showZReport && <ZReportDialog mode={showZReport} onClose={() => setShowZReport(null)} />}

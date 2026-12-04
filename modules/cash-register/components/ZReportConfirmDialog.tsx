@@ -1,19 +1,31 @@
 "use client";
 import { HiOutlineDocumentReport, HiOutlineBookOpen } from "react-icons/hi";
 import type { ZReportMode } from "@/modules/cash-register/components/ZReportDialog";
+import { offersZRegisterRepair } from "@/modules/cash-register/lib/z-report-day-guard";
 
 /**
  * Confirmacion previa a cada operacion del cierre.
  *
- * Imprimir el Z y cargar el libro de ventas son dos acciones distintas y las
- * dos se disparan solas al abrir su dialogo: no hay donde arrepentirse despues.
- * Este modal es el unico freno, asi que dice exactamente que va a pasar y que
- * NO va a pasar.
+ * El cierre fiscal se dispara desde UN solo boton de la tarjeta. Imprimir el Z
+ * ya registra el libro en el mismo paso, asi que cargar solo el libro es el
+ * caso excepcional: un Z que ya salio en papel, o un cierre cuyo libro quedo
+ * pendiente. Ese camino no desaparece, se elige aca adentro.
+ *
+ * Las dos operaciones se disparan solas al abrir su dialogo: no hay donde
+ * arrepentirse despues. Este modal es el unico freno, asi que dice exactamente
+ * que va a pasar y que NO va a pasar.
  */
 interface ZReportConfirmDialogProps {
   mode: ZReportMode;
   onCancel: () => void;
   onConfirm: () => void;
+  /**
+   * Camino de reparacion: registrar el libro sin imprimir. Cuando llega, la
+   * confirmacion del Z lo ofrece como salida secundaria. El llamador tiene que
+   * rehacer la guardia del dia con `operation: "register"`; aca no se abre el
+   * dialogo directo.
+   */
+  onChooseRegister?: () => void;
 }
 
 const COPY: Record<
@@ -33,7 +45,8 @@ const COPY: Record<
     title: "¿Sacar el libro de venta?",
     subtitle: "Está seguro de que quiere sacar el libro de venta.",
     does: "Registra el cierre en el libro de venta sin imprimir nada. Sirve para dos casos: cargar un Z que ya salió en papel y no llegó a registrarse, y reparar un cierre cuyo libro quedó pendiente.",
-    doesNot: "El papel del Z sale sólo con el botón «Generar reporte Z», que además registra solo.",
+    doesNot:
+      "El papel del Z sale sólo con el botón «Reporte Z», que además registra solo. Esta pantalla no imprime nada.",
     warning:
       "Un segundo registro del mismo cierre no crea otro: devuelve el que existe y reconstruye su libro si falta.",
     confirm: "Sí, sacar el libro de venta",
@@ -44,8 +57,12 @@ export default function ZReportConfirmDialog({
   mode,
   onCancel,
   onConfirm,
+  onChooseRegister,
 }: ZReportConfirmDialogProps) {
   const copy = COPY[mode];
+  // El cierre llega aca desde el boton que imprime: la salida de reparacion se
+  // ofrece siempre que exista el enganche, en este modal y en el aviso del dia.
+  const offerRegister = offersZRegisterRepair(mode);
   const Icon = mode === "print" ? HiOutlineDocumentReport : HiOutlineBookOpen;
 
   return (
@@ -72,6 +89,19 @@ export default function ZReportConfirmDialog({
               {copy.warning}
             </p>
           </div>
+
+          {/* Salida secundaria al camino de reparacion. Va separada de los dos
+              botones de decision para que no compita con "sacar el reporte Z":
+              el operador la busca solo cuando el papel ya salio. */}
+          {offerRegister && onChooseRegister && (
+            <button
+              type="button"
+              onClick={onChooseRegister}
+              className="self-start text-left text-[11px] font-bold text-[#5b21b6] underline underline-offset-4 hover:text-[#4c1d95] transition-colors"
+            >
+              El papel del Z ya salió: registrar solo en el libro de ventas
+            </button>
+          )}
 
           <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-3 pt-1">
             <button

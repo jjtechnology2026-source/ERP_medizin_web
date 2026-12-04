@@ -477,8 +477,9 @@ export async function printZReportFallback(inputs: ZPrintInputs): Promise<ZPrint
 
 /**
  * Camino historico "imprimir + registrar de una": lo conserva solo la suite de
- * tests. La UI ya no lo usa porque el cierre son dos operaciones separadas
- * (imprimir el Z y cargar el libro de ventas, cada una en su boton).
+ * tests. La UI ya no lo usa porque el cierre son dos operaciones separadas: la
+ * tarjeta dispara el Z (que imprime y registra) y "registrar solo el libro" es
+ * la salida de reparacion dentro de esa misma confirmacion.
  */
 export async function runZReportFallback<
   TReport extends { fiscalDate?: string | null; zNumber?: number | null },
