@@ -145,6 +145,11 @@ export interface CreateZReportDto {
    * eso lo sabe el canal que imprimió.
    */
   origen?: "libro" | "maquina_fiscal" | "pos80";
+  /**
+   * Caja que emite el cierre. Opcional: el backend usa la serie como fuente y esta
+   * caja sólo para reclamar sus facturas sin serie.
+   */
+  sesion_caja_id?: string | null;
   invoices?: {
     count: number;
     doc_from: string;

@@ -602,6 +602,11 @@ export function buildZRegisterPayload(
     fiscalSerial?: string | null;
     via?: "fiscal" | "pos80" | null;
     maquina?: CreateZReportDto["maquina"];
+    /**
+     * Caja que emite el cierre. Es lo que permite que una venta de esta caja sin
+     * serie grabada entre igual a su libro: la serie manda, la caja cubre el resto.
+     */
+    sesionCajaId?: string | null;
   } | null,
 ): CreateZReportDto {
   const payload: CreateZReportDto = {};
@@ -612,6 +617,8 @@ export function buildZRegisterPayload(
   // La lectura de la máquina sólo viaja si se capturó al imprimir. El backend
   // calcula la del sistema y materializa la diferencia (R3).
   if (captured?.maquina) payload.maquina = { ...captured.maquina };
+  const sesion = (captured?.sesionCajaId ?? "").trim();
+  if (sesion) payload.sesion_caja_id = sesion;
   payload.origen =
     captured?.via === "pos80"
       ? "pos80"
