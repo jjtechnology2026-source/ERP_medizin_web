@@ -496,7 +496,8 @@ export default function ZReportDialog({ onClose, mode }: ZReportDialogProps) {
                 : "Imprimiendo reporte Z en la máquina fiscal..."}
             </p>
             <p className="text-[11px] font-bold text-slate-400 max-w-sm">
-              No se registra nada: el libro de ventas se carga con el botón «Registrar en libro de ventas».
+              Al terminar, el cierre se registra solo: se guarda la lectura de la máquina y con
+              eso se arma el libro de venta. La sesión de caja sigue abierta.
             </p>
           </div>
         )}
@@ -568,12 +569,12 @@ export default function ZReportDialog({ onClose, mode }: ZReportDialogProps) {
 
             <div className="bg-amber-50 border border-amber-100 rounded-2xl p-4">
               <p className="text-xs font-black text-amber-600 uppercase tracking-wider">
-                Todavía no está en el libro de ventas
+                El registro quedó incompleto
               </p>
               <p className="text-[11px] font-medium text-amber-800/80 leading-relaxed mt-1">
-                El reporte Z se imprimió pero NO quedó registrado en el sistema. La venta del día
-                no aparecerá en el libro hasta que uses «Registrar en libro de ventas» en
-                Configuración fiscal.
+                El reporte Z se imprimió, así que el cierre existe aunque el registro haya
+                fallado. Volvé a registrarlo —el sistema devuelve el mismo cierre y reconstruye su
+                libro— o cargalo desde «Registrar en libro de ventas» con el Nº de Z del papel.
               </p>
               {!lastPrint?.zNumber && !lastPrint?.fiscalSerial && (
                 <p className="text-[11px] font-medium text-amber-800/80 leading-relaxed mt-2">
