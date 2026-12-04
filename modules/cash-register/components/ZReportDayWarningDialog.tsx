@@ -4,7 +4,8 @@ import {
   HiOutlineShieldExclamation,
 } from "react-icons/hi";
 import type { ZReportMode } from "@/modules/cash-register/components/ZReportDialog";
-import { offersZRegisterRepair, type ZReportDayGuardResult } from "@/modules/cash-register/lib/z-report-day-guard";
+import type { ZReportDayGuardResult } from "@/modules/cash-register/lib/z-report-day-guard";
+import { zRepairExit } from "@/modules/cash-register/lib/z-report-repair-exit";
 
 /**
  * Aviso previo al reporte Z: "ya se emitio un Z hoy en esta maquina fiscal".
@@ -46,10 +47,9 @@ export default function ZReportDayWarningDialog({
   onConfirm,
   onChooseRegister,
 }: ZReportDayWarningDialogProps) {
-  // La salida "solo registrar el libro" se ofrece desde los dos modales, no
-  // solo con el dia limpio: el aviso "ya hay un Z hoy" es justo el caso donde
-  // hace falta.
-  const offerRegister = offersZRegisterRepair(mode);
+  // La salida "solo registrar el libro" viene decidida y se ofrece tambien
+  // aca: el aviso "ya hay un Z hoy" es justo el caso donde hace falta.
+  const exit = zRepairExit(mode, onChooseRegister);
   const unverified = result.status === "unverified";
   // El dia esta en el libro pero esta caja no imprimio: acusar "ya se emitio un
   // Z" es falso, y el operador tiene que poder decidir con el dato real.
@@ -172,13 +172,13 @@ export default function ZReportDayWarningDialog({
           {/* La salida que evita el segundo papel no puede faltar en el aviso:
               "ya hay un Z hoy" es el caso donde registrar solo el libro hace
               falta de verdad. */}
-          {offerRegister && onChooseRegister && (
+          {exit && (
             <button
               type="button"
-              onClick={onChooseRegister}
+              onClick={exit.onChooseRegister}
               className="self-start text-left text-[11px] font-bold text-[#5b21b6] underline underline-offset-4 hover:text-[#4c1d95] transition-colors"
             >
-              El papel del Z ya salió: registrar solo en el libro de ventas
+              {exit.label}
             </button>
           )}
 

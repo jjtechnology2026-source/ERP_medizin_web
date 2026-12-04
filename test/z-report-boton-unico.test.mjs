@@ -3,8 +3,11 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
   evaluateZReportDayGuard,
-  offersZRegisterRepair,
 } from "../modules/cash-register/lib/z-report-day-guard.ts";
+import {
+  Z_REPAIR_EXIT_LABEL,
+  zRepairExit,
+} from "../modules/cash-register/lib/z-report-repair-exit.ts";
 
 // S1: el cierre fiscal se dispara desde UN solo boton de la tarjeta.
 //
@@ -44,7 +47,7 @@ function etiqueta(fuente, tag) {
 
 /** Rama de render de la salida "registrar solo el libro", hasta su </button>. */
 function salidaRegistro(fuente) {
-  const marca = "{offerRegister && onChooseRegister && (";
+  const marca = "{exit && (";
   const inicio = fuente.indexOf(marca);
   assert.notEqual(inicio, -1, "falta la salida de reparacion condicionada por offerRegister");
   const fin = fuente.indexOf("</button>", inicio);
@@ -136,15 +139,21 @@ test("S1: los dos modales pintan la salida desde la regla compartida", () => {
   ]) {
     assert.match(
       fuente,
-      /const offerRegister = offersZRegisterRepair\(mode\)/,
-      `${nombre} tiene que decidir con la regla compartida`,
+      /const exit = zRepairExit\(mode, onChooseRegister\)/,
+      `${nombre} tiene que recibir la salida ya decidida`,
     );
     const boton = salidaRegistro(fuente);
-    assert.match(boton, /onClick=\{onChooseRegister\}/, `${nombre} tiene que conectar la salida`);
     assert.match(
       boton,
-      /registrar solo en el libro de ventas/i,
-      `${nombre} tiene que nombrar la salida`,
+      /onClick=\{exit\.onChooseRegister\}/,
+      `${nombre} tiene que conectar el enganche que le dieron`,
+    );
+    // El texto sale de la regla, no de un literal copiado en cada modal.
+    assert.match(boton, /\{exit\.label\}/, `${nombre} tiene que pintar el label de la salida`);
+    assert.doesNotMatch(
+      boton,
+      /El papel del Z ya salió/,
+      `${nombre} no puede volver a escribir el texto a mano`,
     );
   }
 });
@@ -208,18 +217,61 @@ for (const { caso, fixture, avisa } of ESCENARIOS) {
 
     // La tarjeta abre el aviso cuando la guardia no vuelve limpia.
     assert.equal(result.status !== "none", avisa, "el modal no es el esperado");
-    assert.equal(
-      offersZRegisterRepair("print"),
-      true,
+    assert.notEqual(
+      zRepairExit("print", () => {}),
+      null,
       "sin la salida de reparacion la unica continuacion es imprimir un segundo Z",
     );
   });
 }
 
+test("S2: la salida de reparacion es una decision probable sin renderer", () => {
+  const enganche = () => {};
+  const salida = zRepairExit("print", enganche);
+
+  assert.deepEqual(salida, {
+    label: "El papel del Z ya salió: registrar solo en el libro de ventas",
+    onChooseRegister: enganche,
+  });
+  assert.equal(salida.label, Z_REPAIR_EXIT_LABEL);
+  // Quien elige la salida es el enganche que ya existe: no se fabrica uno.
+  assert.equal(salida.onChooseRegister, enganche);
+});
+
 test("S2: registrar no se ofrece a si mismo", () => {
   // El camino de reparacion ya viene de elegir "solo registrar": volver a
   // ofrecerlo no aporta y deja un boton que no hace nada nuevo.
-  assert.equal(offersZRegisterRepair("register"), false);
+  assert.equal(zRepairExit("register", () => {}), null);
+});
+
+test("S2: sin enganche no hay salida", () => {
+  // Un boton sin accion es peor que ninguno: el modal no puede pintar la salida
+  // si el padre no le dio el camino de reingreso.
+  assert.equal(zRepairExit("print", undefined), null);
+});
+
+test("S2: la regla de la salida vive en un solo lugar", () => {
+  // Duplicarla (una copia por modal) es como se desincronizo la primera vez.
+  assert.doesNotMatch(
+    card(),
+    /offersZRegisterRepair/,
+    "la tarjeta no decide la salida: la reciben los modales",
+  );
+  for (const [nombre, fuente] of [
+    ["la confirmacion", confirmacion()],
+    ["el aviso", aviso()],
+  ]) {
+    assert.match(
+      fuente,
+      /const exit = zRepairExit\(mode, onChooseRegister\)/,
+      `${nombre} tiene que recibir la salida ya decidida`,
+    );
+    assert.doesNotMatch(
+      fuente,
+      /offersZRegisterRepair/,
+      `${nombre} no puede tener su propia copia de la regla`,
+    );
+  }
 });
 
 // Cada modal tiene que recibir el modo que la guardia resolvio. Un modo fijo

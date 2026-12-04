@@ -1,7 +1,7 @@
 "use client";
 import { HiOutlineDocumentReport, HiOutlineBookOpen } from "react-icons/hi";
 import type { ZReportMode } from "@/modules/cash-register/components/ZReportDialog";
-import { offersZRegisterRepair } from "@/modules/cash-register/lib/z-report-day-guard";
+import { zRepairExit } from "@/modules/cash-register/lib/z-report-repair-exit";
 
 /**
  * Confirmacion previa a cada operacion del cierre.
@@ -60,9 +60,9 @@ export default function ZReportConfirmDialog({
   onChooseRegister,
 }: ZReportConfirmDialogProps) {
   const copy = COPY[mode];
-  // El cierre llega aca desde el boton que imprime: la salida de reparacion se
-  // ofrece siempre que exista el enganche, en este modal y en el aviso del dia.
-  const offerRegister = offersZRegisterRepair(mode);
+  // La salida de reparacion viene decidida: se ofrece en este modal y en el
+  // aviso del dia con la misma regla, para que no se desincronicen.
+  const exit = zRepairExit(mode, onChooseRegister);
   const Icon = mode === "print" ? HiOutlineDocumentReport : HiOutlineBookOpen;
 
   return (
@@ -93,13 +93,13 @@ export default function ZReportConfirmDialog({
           {/* Salida secundaria al camino de reparacion. Va separada de los dos
               botones de decision para que no compita con "sacar el reporte Z":
               el operador la busca solo cuando el papel ya salio. */}
-          {offerRegister && onChooseRegister && (
+          {exit && (
             <button
               type="button"
-              onClick={onChooseRegister}
+              onClick={exit.onChooseRegister}
               className="self-start text-left text-[11px] font-bold text-[#5b21b6] underline underline-offset-4 hover:text-[#4c1d95] transition-colors"
             >
-              El papel del Z ya salió: registrar solo en el libro de ventas
+              {exit.label}
             </button>
           )}
 
