@@ -810,8 +810,9 @@ export default function ZReportDialog({ onClose, mode }: ZReportDialogProps) {
                 </div>
               </div>
               <p className="text-[10px] font-bold text-slate-400">
-                Exento + base + IVA tiene que dar el total. Si el Z trae notas de crédito, se
-                declaran en su propia fila del libro y la resta se ve aparte.
+                Exento + base + IVA tiene que dar el total. El total de ventas del ticket{" "}
+                <span className="font-black">ya incluye las notas de crédito</span>: cargalas en su
+                campo y el sistema las resta en su propia fila del libro. No las restes a mano.
               </p>
             </div>
 
