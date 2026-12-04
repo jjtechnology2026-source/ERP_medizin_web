@@ -213,12 +213,24 @@ test("la lectura de la máquina suma los componentes que informó", () => {
     additionalRate3Tax: 0,
   });
 
+  // `detalle` es la lectura cruda de la maquina: los componentes que informo,
+  // sin derivar. Viaja al backend como evidencia para poder comparar contra lo
+  // que calcula el sistema. Los campos de arriba se derivan de el.
   assert.deepEqual(maquina, {
     total: 2420,
     exento: 1000,
     base: 1210,
     iva: 210,
     doc_to: "844",
+    detalle: {
+      ultima_factura: 844,
+      gravado_general: 1160,
+      iva_general: 200,
+      gravado_reducida: 50,
+      iva_reducida: 10,
+      gravado_adicional: 0,
+      iva_adicional: 0,
+    },
   });
 });
 
