@@ -78,21 +78,21 @@ const FISCAL_DIGITAL_ORDER = {
 const POS80_ORDER = {
   id: "ord-pos80",
   date: "2026-11-18T15:30:45.000Z",
-  numeroControlInterno: "NF000000000123",
+  numeroControlInterno: "POS80-000000000123",
   facturacion: {
     success: true,
-    numero_control: "NF000000000123",
-    numeroControl: "NF000000000123",
+    numero_control: "POS80-000000000123",
+    numeroControl: "POS80-000000000123",
     fallback: true,
-    resp: { numerointerno: "", numerocontrol: "NF000000000123", serie: "NF" },
+    resp: { numerointerno: "", numerocontrol: "POS80-000000000123", serie: "POS80" },
     error: null,
   },
 };
 
-/** Venta NO fiscal reconocible por el prefijo `NF`, sin el flag del fallback. */
+/** Venta NO fiscal reconocible por el prefijo `POS80-`, sin el flag del fallback. */
 const POS80_ORDER_SIN_FLAG = {
   id: "ord-pos80-sin-flag",
-  numeroControlInterno: "NF000000000777",
+  numeroControlInterno: "POS80-000000000777",
   facturacion: { success: true, numero_control: null, resp: null, error: null },
 };
 
@@ -118,7 +118,7 @@ test("saleDocumentKind: el COO que sólo está en `facturacion.resp` también es
   assert.equal(reprintControlNumber(FISCAL_DIGITAL_ORDER), "00009999");
 });
 
-test("saleDocumentKind: fallback de la POS80, prefijo NF y sin número no son fiscales", () => {
+test("saleDocumentKind: fallback de la POS80, prefijo POS80- y sin número no son fiscales", () => {
   assert.equal(saleDocumentKind(POS80_ORDER), "no_fiscal");
   assert.equal(saleDocumentKind(POS80_ORDER_SIN_FLAG), "no_fiscal");
   assert.equal(saleDocumentKind(SIN_NUMERO_ORDER), "no_fiscal");

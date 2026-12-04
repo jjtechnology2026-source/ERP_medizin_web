@@ -60,6 +60,7 @@ test("isFiscalFailure: exito completo no es fallo (canal local intacto)", () => 
 });
 
 test("synthesize: fiscal number respeta prefijo y tracking id no vacio", () => {
+  assert.ok(synthesizeFiscalNumber().startsWith("POS80-"));
   assert.ok(synthesizeFiscalNumber("NF").startsWith("NF"));
   assert.ok(synthesizeFiscalNumber().length > 0);
   assert.ok(synthesizeTrackingId().length > 0);
@@ -228,7 +229,7 @@ test("pos80: la factura renderiza cabecera (farmacia+RIF) y no imprime marcas fi
     kind: "sale",
     header: { name: "FARMACIA DEMO", rif: "J-12345678-9", address: "AV RAUL LEONI CC BOYACA LOCAL 7", phone: "+584161688296" },
     title: "",
-    controlNumber: "NF000000000001",
+    controlNumber: "POS80-000000000001",
     date: "10/09/2026 10:00",
     customerName: "Cliente General",
     customerDoc: "V-00000000",
@@ -350,14 +351,14 @@ test("buildSaleReprintTicket: reusa numero de control, fecha y total del comprob
     ],
     payments: [{ method: "cash", amount: 100, currency: "VES" }],
     facturacion: {
-      numero_control: "NF000000000123",
+      numero_control: "POS80-000000000123",
       resp: { numerocontrol: "00009876", fecha: "2026-09-10T15:30:45.000Z" },
     },
   };
   const ticket = buildSaleReprintTicket({ name: "FARMACIA", rif: "J-1" }, order);
   assert.equal(ticket.kind, "sale");
   assert.equal(ticket.title, "");
-  assert.equal(ticket.controlNumber, "NF000000000123");
+  assert.equal(ticket.controlNumber, "POS80-000000000123");
   // Mismo formato de fecha local que la impresion original (DD/MM/YYYY HH:mm).
   const d = new Date("2026-09-10T15:30:45.000Z");
   const p = (n) => String(n).padStart(2, "0");
@@ -385,9 +386,9 @@ test("buildSaleReprintTicket: cae a resp.numerocontrol y al id si falta numero_c
   // Comprobante "No Fiscal" del fallback: numeroControl camelCase.
   const fromFallback = buildSaleReprintTicket({ name: "F", rif: "J-1" }, {
     ...base,
-    facturacion: { numeroControl: "NF000000000777", fecha: "2026-09-10T15:30:45.000Z" },
+    facturacion: { numeroControl: "POS80-000000000777", fecha: "2026-09-10T15:30:45.000Z" },
   });
-  assert.equal(fromFallback.controlNumber, "NF000000000777");
+  assert.equal(fromFallback.controlNumber, "POS80-000000000777");
   const fromId = buildSaleReprintTicket({ name: "F", rif: "J-1" }, {
     ...base,
     facturacion: null,

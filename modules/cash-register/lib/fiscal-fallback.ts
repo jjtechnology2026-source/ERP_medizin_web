@@ -43,7 +43,17 @@ export function facturacionRejected(
   return typeof fac.error === "string" && fac.error.trim() !== "";
 }
 
-export function synthesizeFiscalNumber(prefix = "NF"): string {
+/**
+ * Numero de control del comprobante NO fiscal que se imprime por la POS 80.
+ *
+ * La familia es `POS80-` y no `NF`: `NF` es una familia real de maquinas
+ * fiscales (`NF788415342846`, Z 147 del 2026-10-09) y un numero inventado con
+ * ese prefijo era indistinguible de un control fiscal legitimo, asi que el
+ * ticket entraba al libro y al Z fiscal. El backend excluye `POS80-` por
+ * familia (`shape::models::model_accountant::FAMILIAS_CONTROL_INVENTADO`) y
+ * guarda la factura como `no_fiscal`.
+ */
+export function synthesizeFiscalNumber(prefix = "POS80-"): string {
   const n = Math.floor(Math.random() * 1e12)
     .toString()
     .padStart(12, "0");
@@ -79,7 +89,7 @@ export function buildFallbackInvoice(
   return {
     numeroControl: synthesizeFiscalNumber(),
     trackingid: synthesizeTrackingId(),
-    serie: "NF",
+    serie: "POS80",
     fecha: now.toISOString(),
     urlpdf: null,
     total: fiscalItemsTotal(items),

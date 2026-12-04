@@ -25,7 +25,9 @@ export type SaleDocumentKind = "fiscal" | "no_fiscal";
 /**
  * Lo unico que hay que saber de la orden para decidir. Campo por campo:
  *  - `numeroControlInterno`: lo completa la venta local fiscal con el COO de la
- *    maquina y el fallback de la POS80 con su numero sintetico `NF...`.
+ *    maquina y el fallback de la POS80 con su numero sintetico `POS80-...`
+ *    (las filas viejas traen `NF...` inventado: esas las cubre el flag
+ *    `facturacion.fallback`, porque `NF` tambien es una familia fiscal real).
  *  - `facturacion.numero_control` / `numeroControl`: mismo par de fuentes que
  *    usa `buildSaleReprintTicket` (la venta digital deja aca el COO).
  *  - `facturacion.resp.numerocontrol`: el COO real que devuelve el backend
@@ -44,8 +46,16 @@ export interface ReprintOrderShape {
   } | null;
 }
 
-/** Prefijo de los numeros de control que sintetiza la POS80 (`synthesizeFiscalNumber`). */
-const NON_FISCAL_PREFIX = "NF";
+/**
+ * Prefijo de los numeros de control que sintetiza la POS80
+ * (`synthesizeFiscalNumber`).
+ *
+ * Era `NF` y colisionaba con una familia fiscal real (`NF788415342846`): un
+ * ticket no fiscal se leia como comprobante fiscal. Las filas viejas con `NF`
+ * quedan cubiertas por el flag `facturacion.fallback === true`, que se escribio
+ * junto al numero inventado.
+ */
+const NON_FISCAL_PREFIX = "POS80-";
 
 /**
  * Numero de control del comprobante original, con el mismo orden de fuentes que
@@ -75,7 +85,7 @@ export function saleDocumentKind(order: ReprintOrderShape): SaleDocumentKind {
   if (order.facturacion?.fallback === true) return "no_fiscal";
   const control = reprintControlNumber(order);
   if (!control) return "no_fiscal";
-  // Los COO fiscales son numericos ("00009876"): el prefijo NF no colisiona.
+  // Los COO fiscales son numericos ("00009876"): el prefijo POS80- no colisiona.
   return control.toUpperCase().startsWith(NON_FISCAL_PREFIX) ? "no_fiscal" : "fiscal";
 }
 
