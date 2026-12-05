@@ -300,3 +300,44 @@ export interface CloseSessionPayload {
   abrir_nuevo_turno: boolean;
   nuevo_cajero_id?: string;
 }
+
+/** Un método de pago dentro del desglose de un turno (GET /admin/sesiones/:id/desglose). */
+export interface TurnoMetodoDesglose {
+  metodo: string;
+  esperado_ves: number;
+  contado_ves: number;
+  diferencia_ves: number;
+  esperado_usd: number;
+  contado_usd: number;
+  diferencia_usd: number;
+}
+
+/**
+ * Un turno de la sesión: el tramo que trabajó un cajero. La sesión es el período
+ * de un Z y puede tener varios turnos adentro; el traspaso es la frontera.
+ */
+export interface TurnoDesglose {
+  usuario_id: string;
+  desde: string | null;
+  hasta: string | null;
+  monto_inicial_ves: number;
+  monto_inicial_usd: number;
+  ventas_ves: number;
+  ventas_usd: number;
+  metodos: TurnoMetodoDesglose[];
+}
+
+/** Desglose de la sesión con la suma de los turnos contra el total que sella el Z. */
+export interface SesionDesglose {
+  sesion_id: string;
+  caja: string;
+  turnos: TurnoDesglose[];
+  total_sesion_ves: number;
+  total_sesion_usd: number;
+  suma_turnos_ves: number;
+  suma_turnos_usd: number;
+  diferencia_ves: number;
+  diferencia_usd: number;
+  cuadra: boolean;
+  z_number: number | null;
+}

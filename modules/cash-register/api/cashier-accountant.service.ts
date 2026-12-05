@@ -12,6 +12,7 @@ import type {
   MovimientoCajaPayload,
   CashierBankAccount,
   PendingQuote,
+  SesionDesglose,
 } from "@/modules/cash-register/types/cashier.types";
 
 function normalizeApprovalStatus(status: string): string {
@@ -404,6 +405,25 @@ async fetchCurrentRate(): Promise<number> {
     const payload = response.data?.data ?? response.data;
     const items = Array.isArray(payload) ? payload : payload?.transacciones ?? [];
     return items.map(parseTransaction);
+  },
+
+  /**
+   * Desglose de la sesión por cajero y por método de pago (T30).
+   *
+   * Es lo que responde "cuánto hizo cada cajero" y si la suma de los turnos da
+   * igual a lo que sella el Z. Si falla, la pantalla de cierre sigue sirviendo:
+   * el desglose es información, no un requisito para cerrar.
+   */
+  async fetchSessionBreakdown(sesionId: string): Promise<SesionDesglose | null> {
+    try {
+      const response = await api.get(
+        `/admin/sesiones/${encodeURIComponent(sesionId.trim())}/desglose`
+      );
+      const payload = response.data?.data ?? response.data;
+      return payload ?? null;
+    } catch {
+      return null;
+    }
   },
 
   async fetchNextCashiers(pharmacyId: string): Promise<{ id: string; name: string }[]> {

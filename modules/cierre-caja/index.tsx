@@ -22,6 +22,7 @@ import {
 import { cashierAccountantService } from "@/modules/cash-register/api/cashier-accountant.service";
 import { fiscalZReportService } from "@/modules/cash-register/api/fiscal-z-report.service";
 import { caracasCalendarDate } from "@/modules/cash-register/lib/fiscal-fallback";
+import type { SesionDesglose } from "@/modules/cash-register/types/cashier.types";
 import TraspasoDialog, { type CajeroTraspaso } from "./components/TraspasoDialog";
 import ActionBar from "@/components/ui/action-bar";
 import MobileMethodBreakdown from "./components/MobileMethodBreakdown";
@@ -93,6 +94,29 @@ export default function CashClosurePage() {
   const [selectedCashier, setSelectedCashier] = useState("");
   const [loadingCashiers, setLoadingCashiers] = useState(false);
   const [zBusy, setZBusy] = useState(false);
+  // Desglose por cajero de la sesión (T30). Informativo: si falla, la pantalla
+  // de cierre sigue funcionando.
+  const [desglose, setDesglose] = useState<SesionDesglose | null>(null);
+
+  useEffect(() => {
+    const sesionId = activeSession?.id;
+    if (!sesionId) {
+      setDesglose(null);
+      return;
+    }
+    let vigente = true;
+    cashierAccountantService
+      .fetchSessionBreakdown(String(sesionId))
+      .then((resultado) => {
+        if (vigente) setDesglose(resultado);
+      })
+      .catch(() => {
+        if (vigente) setDesglose(null);
+      });
+    return () => {
+      vigente = false;
+    };
+  }, [activeSession?.id]);
 
   /** El conteo físico que viaja al backend, igual para el cierre y el traspaso. */
   const conteoFisico = () => ({
@@ -309,6 +333,41 @@ export default function CashClosurePage() {
           </button>
         </div>
       </header>
+
+      {desglose && desglose.turnos.length > 1 && (
+        <section className="max-w-6xl mx-auto mb-6 bg-white rounded-3xl border border-slate-200 shadow-sm p-6">
+          <h2 className="text-lg font-black text-slate-800 mb-1">Por cajero</h2>
+          <p className="text-sm text-slate-500 mb-4">
+            {desglose.cuadra
+              ? "La suma de los turnos da igual a lo que sella el Z."
+              : `La suma de los turnos no da igual al Z: diferencia de Bs ${desglose.diferencia_ves.toFixed(
+                  2
+                )} / USD ${desglose.diferencia_usd.toFixed(2)}.`}
+          </p>
+          <ul className="divide-y divide-slate-100">
+            {desglose.turnos.map((turno, indice) => (
+              <li
+                key={`${turno.usuario_id}-${turno.desde ?? indice}`}
+                className="py-3 flex items-center justify-between gap-4"
+              >
+                <div className="min-w-0">
+                  <p className="font-bold text-slate-700">{turno.usuario_id}</p>
+                  <p className="text-xs text-slate-400 truncate">
+                    fondo Bs {turno.monto_inicial_ves.toFixed(2)} ·{" "}
+                    {turno.metodos
+                      .filter((m) => m.esperado_ves > 0 || m.esperado_usd > 0)
+                      .map((m) => `${m.metodo} Bs ${m.esperado_ves.toFixed(2)}`)
+                      .join(" · ") || "sin movimientos"}
+                  </p>
+                </div>
+                <p className="font-black text-slate-800 whitespace-nowrap">
+                  Bs {turno.ventas_ves.toFixed(2)}
+                </p>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
 
       <TraspasoDialog
         open={traspasoOpen}
