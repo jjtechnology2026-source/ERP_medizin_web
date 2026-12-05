@@ -16,7 +16,10 @@ import {
   HiOutlineCheckCircle,
   HiOutlineXCircle,
   HiOutlineChevronRight,
+  HiOutlineUserGroup,
 } from "react-icons/hi";
+import { cashierAccountantService } from "@/modules/cash-register/api/cashier-accountant.service";
+import TraspasoDialog, { type CajeroTraspaso } from "./components/TraspasoDialog";
 import ActionBar from "@/components/ui/action-bar";
 import MobileMethodBreakdown from "./components/MobileMethodBreakdown";
 import PhysicalCountSheet from "./components/PhysicalCountSheet";
@@ -70,12 +73,57 @@ export default function CashClosurePage() {
     infoMessage,
     clearMessages,
     load,
+    pharmacyId,
   } = useCashierWorkflowStore();
 
   const [physicalCount, setPhysicalCount] = useState<PhysicalCount>(emptyPhysicalCount);
   // El conteo fisico es un sheet en el telefono (T6): siete inputs en la
   // superficie dejaban la pantalla con nueve controles visibles (S6).
   const [showCountSheet, setShowCountSheet] = useState(false);
+
+  // Traspaso de la caja a otro cajero (S38). No cierra la sesión: corta el
+  // turno, deja el activo en el que recibe y arranca en cero (S35, S37).
+  const [traspasoOpen, setTraspasoOpen] = useState(false);
+  const [cashiers, setCashiers] = useState<CajeroTraspaso[]>([]);
+  const [selectedCashier, setSelectedCashier] = useState("");
+  const [loadingCashiers, setLoadingCashiers] = useState(false);
+
+  /** El conteo físico que viaja al backend, igual para el cierre y el traspaso. */
+  const conteoFisico = () => ({
+    efectivo_ves: physicalCount.efectivo_ves,
+    tarjeta_ves: physicalCount.tarjeta_ves,
+    otros_ves: 0,
+    pago_movil_ves: physicalCount.pagomovil_ves,
+    biopago_ves: physicalCount.biopago_ves,
+    cashea_ves: physicalCount.cashea_ves,
+    efectivo_usd: physicalCount.efectivo_usd,
+    tarjeta_usd: 0,
+    otros_usd: 0,
+    divisa_electronica_usd: physicalCount.divisa_electronica_usd,
+  });
+
+  async function openTraspaso() {
+    setSelectedCashier("");
+    setTraspasoOpen(true);
+    setLoadingCashiers(true);
+    try {
+      setCashiers(await cashierAccountantService.fetchNextCashiers(pharmacyId ?? ""));
+    } catch {
+      setCashiers([]);
+    } finally {
+      setLoadingCashiers(false);
+    }
+  }
+
+  async function handleTraspaso() {
+    if (!selectedCashier || !activeSession) return;
+    await requestCloseSession(conteoFisico(), {
+      observations: "Traspaso de turno",
+      openNewTurn: true,
+      nextCashierId: selectedCashier,
+    });
+    setTraspasoOpen(false);
+  }
 
   // La clasificacion por metodo vive en el componente; la matematica del
   // cierre (neto, saldo teorico y diferencia) vive en el modulo puro.
@@ -144,24 +192,10 @@ export default function CashClosurePage() {
   const handleCloseSession = async () => {
     if (!activeSession) return;
 
-    await requestCloseSession(
-      {
-        efectivo_ves: physicalCount.efectivo_ves,
-        tarjeta_ves: physicalCount.tarjeta_ves,
-        otros_ves: 0,
-        pago_movil_ves: physicalCount.pagomovil_ves,
-        biopago_ves: physicalCount.biopago_ves,
-        cashea_ves: physicalCount.cashea_ves,
-        efectivo_usd: physicalCount.efectivo_usd,
-        tarjeta_usd: 0,
-        otros_usd: 0,
-        divisa_electronica_usd: physicalCount.divisa_electronica_usd,
-      },
-      {
-        observations: "Cierre de turno",
-        openNewTurn: false,
-      }
-    );
+    await requestCloseSession(conteoFisico(), {
+      observations: "Cierre de turno",
+      openNewTurn: false,
+    });
   };
 
   const salesData = PAYMENT_METHOD_KEYS.map((method) => ({
@@ -206,6 +240,14 @@ export default function CashClosurePage() {
             Reporte
           </button>
           <button
+            onClick={openTraspaso}
+            disabled={!activeSession || isSubmitting}
+            className="flex-1 sm:flex-none flex items-center justify-center gap-2 bg-white border border-slate-200 text-slate-700 px-6 py-3 rounded-2xl font-bold hover:bg-slate-50 transition-all active:scale-95 shadow-sm disabled:opacity-50 disabled:cursor-not-allowed"
+          >
+            <HiOutlineUserGroup className="text-xl text-[#0057FF]" />
+            Traspaso
+          </button>
+          <button
             onClick={handleCloseSession}
             disabled={!activeSession || isSubmitting}
             className="flex-1 sm:flex-none flex items-center justify-center gap-2 bg-[#0057FF] hover:bg-[#004cd4] text-white px-6 py-3 rounded-2xl font-bold transition-all shadow-lg shadow-blue-200 active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed"
@@ -215,6 +257,16 @@ export default function CashClosurePage() {
           </button>
         </div>
       </header>
+
+      <TraspasoDialog
+        open={traspasoOpen}
+        cashiers={cashiers}
+        selected={selectedCashier}
+        loading={loadingCashiers}
+        onSelect={setSelectedCashier}
+        onCancel={() => setTraspasoOpen(false)}
+        onConfirm={handleTraspaso}
+      />
 
       {errorMessage && (
         <div className="max-w-6xl mx-auto mb-6 px-4 py-3 bg-red-50 border border-red-100 rounded-2xl flex items-center justify-between">
