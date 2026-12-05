@@ -97,6 +97,37 @@ export default function CashClosurePage() {
   // Desglose por cajero de la sesión (T30). Informativo: si falla, la pantalla
   // de cierre sigue funcionando.
   const [desglose, setDesglose] = useState<SesionDesglose | null>(null);
+  // Cuántos Z se emitieron hoy en esta farmacia (S13). El cajero tiene que poder
+  // ver si el día ya cerró sin salir de la pantalla de cierre.
+  const [zHoy, setZHoy] = useState<number | null>(null);
+
+  useEffect(() => {
+    if (!pharmacyId) {
+      setZHoy(null);
+      return;
+    }
+    let vigente = true;
+    fiscalZReportService
+      .listZReportsByDate(pharmacyId, caracasCalendarDate())
+      .then((resultado) => {
+        if (vigente) setZHoy(resultado.ok ? resultado.reports.length : null);
+      })
+      .catch(() => {
+        if (vigente) setZHoy(null);
+      });
+    return () => {
+      vigente = false;
+    };
+    // `zBusy` vuelve a consultar después de emitir el Z: el número tiene que
+    // reflejar lo que acaba de pasar, no lo que había al abrir la pantalla.
+  }, [pharmacyId, zBusy]);
+
+  const textoZHoy =
+    zHoy === null
+      ? null
+      : zHoy === 0
+        ? "Z de hoy: no emitido"
+        : `Z de hoy: ${zHoy} emitido${zHoy > 1 ? "s" : ""}`;
 
   useEffect(() => {
     const sesionId = activeSession?.id;
@@ -295,6 +326,9 @@ export default function CashClosurePage() {
           <p className="text-slate-500 mt-1">
             {activeSession ? `Sesión: ${activeSession.id}` : "Resumen detallado de transacciones del día."}
           </p>
+          {textoZHoy && (
+            <p className="text-xs font-semibold text-slate-400 mt-1">{textoZHoy}</p>
+          )}
         </div>
 
         {/* Desktop keeps its two header actions untouched (S4). On a phone both
