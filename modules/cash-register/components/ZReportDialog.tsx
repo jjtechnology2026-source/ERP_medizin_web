@@ -362,6 +362,15 @@ export default function ZReportDialog({ onClose, mode }: ZReportDialogProps) {
     );
 
     if (!result.success || !result.report) {
+      // 409 al registrar el papel: ese Z ya está en el sistema. No es un error del
+      // cajero ni hay que emitir otro — reemitir está prohibido. Lo que puede
+      // faltar es el libro, y eso se repara reintentando el mismo cierre.
+      if (result.statusCode === 409) {
+        setErrorMessage("Ese Z ya está registrado. No hace falta emitirlo de nuevo.");
+        setErrorDetails(result.message);
+        setStep("error");
+        return;
+      }
       setErrorMessage(zReportErrorMessage(result));
       setErrorDetails(result.details);
       setStep("error");
