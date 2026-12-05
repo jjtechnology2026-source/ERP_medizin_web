@@ -354,17 +354,9 @@ export default function CashClosurePage() {
           <button
             onClick={openTraspaso}
             disabled={!activeSession || isSubmitting}
-            className="flex-1 sm:flex-none flex items-center justify-center gap-2 bg-white border border-slate-200 text-slate-700 px-6 py-3 rounded-2xl font-bold hover:bg-slate-50 transition-all active:scale-95 shadow-sm disabled:opacity-50 disabled:cursor-not-allowed"
-          >
-            <HiOutlineUserGroup className="text-xl text-[#0057FF]" />
-            Traspaso
-          </button>
-          <button
-            onClick={() => setTraspasoOpen(true)}
-            disabled={!activeSession || isSubmitting}
             className="flex-1 sm:flex-none flex items-center justify-center gap-2 bg-[#0057FF] hover:bg-[#004cd4] text-white px-6 py-3 rounded-2xl font-bold transition-all shadow-lg shadow-blue-200 active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed"
           >
-            <HiOutlineLockClosed className="text-xl" />
+            <HiOutlineUserGroup className="text-xl" />
             Traspaso
           </button>
         </div>
@@ -782,12 +774,12 @@ export default function CashClosurePage() {
         primary={
           <button
             type="button"
-            onClick={() => setTraspasoOpen(true)}
+            onClick={openTraspaso}
             disabled={!activeSession || isSubmitting}
             className="flex flex-col items-center justify-center rounded-2xl bg-[#0057FF] px-4 text-white transition-colors active:bg-[#0046CC] disabled:bg-slate-300 disabled:text-slate-500"
           >
             <span className="text-sm font-black leading-tight">
-              {isSubmitting ? "Cerrando..." : "Cerrar turno"}
+              {isSubmitting ? "Traspasando..." : "Traspaso"}
             </span>
             <span className="text-[11px] font-bold leading-tight">
               {isSubmitting ? "Un momento" : differenceSummary}
