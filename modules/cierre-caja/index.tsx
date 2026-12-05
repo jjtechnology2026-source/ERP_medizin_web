@@ -22,7 +22,6 @@ import {
 import { cashierAccountantService } from "@/modules/cash-register/api/cashier-accountant.service";
 import { fiscalZReportService } from "@/modules/cash-register/api/fiscal-z-report.service";
 import { caracasCalendarDate } from "@/modules/cash-register/lib/fiscal-fallback";
-import { resolveTerminalChannel } from "@/modules/cash-register/lib/channel-detect";
 import TraspasoDialog, { type CajeroTraspaso } from "./components/TraspasoDialog";
 import ActionBar from "@/components/ui/action-bar";
 import MobileMethodBreakdown from "./components/MobileMethodBreakdown";
@@ -144,10 +143,10 @@ export default function CashClosurePage() {
     setZBusy(true);
     clearMessages();
     try {
-      // El canal de la terminal decide el origen del cierre: no se adivina.
-      const decision = await resolveTerminalChannel();
+      // El origen NO se manda: lo decide el backend con el modo de facturación de
+      // la farmacia. Sólo `maquina_fiscal` se alimenta de la máquina; POS 80,
+      // digital y simple cierran con los datos del sistema.
       const resultado = await fiscalZReportService.createZReport(pharmacyId, {
-        origen: decision.channel === "fiscal" ? "maquina_fiscal" : "pos80",
         sesion_caja_id: activeSession.id,
         fiscal_date: caracasCalendarDate(),
         conteo_fisico: conteoFisico(),
