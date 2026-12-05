@@ -309,7 +309,14 @@ export default function CashClosurePage() {
           </button>
           <button
             onClick={handleReporteZ}
-            disabled={!activeSession || isSubmitting || zBusy}
+            // Sin conteo no hay cierre: el backend rechaza un arqueo en cero y acá
+            // se evita el viaje. Contar es parte de cerrar el día, no un extra.
+            disabled={!activeSession || isSubmitting || zBusy || countFilled === 0}
+            title={
+              countFilled === 0
+                ? "Cargá el conteo de la caja antes de emitir el Z"
+                : "Cierra la sesión con el conteo que cargaste"
+            }
             className="flex-1 sm:flex-none flex items-center justify-center gap-2 bg-white border border-slate-200 text-slate-700 px-6 py-3 rounded-2xl font-bold hover:bg-slate-50 transition-all active:scale-95 shadow-sm disabled:opacity-50 disabled:cursor-not-allowed"
           >
             <HiOutlineDocumentReport className="text-xl text-amber-500" />
