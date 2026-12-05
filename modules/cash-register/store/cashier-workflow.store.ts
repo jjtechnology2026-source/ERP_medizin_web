@@ -51,7 +51,17 @@ interface CashierWorkflowStore extends CashierWorkflowState {
   checkFiscalHealth: () => Promise<void>;
   requestCloseSession: (
     physicalCount: CashierClosePhysicalCount,
-    options?: { observations?: string; openNewTurn?: boolean; nextCashierId?: string }
+    options?: {
+      observations?: string;
+      /**
+       * @deprecated ignorado (S42). El cierre manual de sesión ya no existe, así
+       * que `abrir_nuevo_turno` viaja siempre `true`. Se conserva el campo para
+       * no romper los llamadores que todavía lo pasan; no lo leas.
+       */
+      openNewTurn?: boolean;
+      /** Cajero que recibe la caja. Obligatorio: sin receptor no hay traspaso. */
+      nextCashierId?: string;
+    }
   ) => Promise<void>;
   issueCreditNote: (invoiceId: string, reason: string) => Promise<void>;
   clearMessages: () => void;
@@ -754,10 +764,30 @@ export const useCashierWorkflowStore = create<CashierWorkflowStore>((set, get) =
     }
   },
 
+  /**
+   * Termina el turno **traspasando** la caja a otro cajero (S42).
+   *
+   * El cajero no puede cerrar la caja: la sesión la cierra sólo su reporte Z.
+   * Por eso `abrir_nuevo_turno` viaja siempre `true` y el receptor es
+   * obligatorio; si falta, no se llama al backend y se explica qué hacer.
+   *
+   * El nombre se conserva porque es el contrato que ya usan los llamadores; lo
+   * que cambió es el significado: esto es un traspaso de turno, no un cierre.
+   */
   requestCloseSession: async (physicalCount, options = {}) => {
     const { activeSession } = get();
     if (!activeSession) {
       set({ errorMessage: "No hay sesión activa" });
+      return;
+    }
+    const nextCashierId = options.nextCashierId?.trim();
+    if (!nextCashierId) {
+      // S42: sin receptor no hay traspaso. Antes este mismo camino cerraba la
+      // sesión sin Z y dejaba un "traspaso de depósito" sin cajero.
+      set({
+        errorMessage:
+          "Para terminar el turno, traspasá la caja a otro cajero: elegí quién la recibe. La sesión de caja se cierra sólo con su reporte Z.",
+      });
       return;
     }
     set({ isSubmitting: true, errorMessage: null });
@@ -766,16 +796,20 @@ export const useCashierWorkflowStore = create<CashierWorkflowStore>((set, get) =
         caja_id: activeSession.cashBoxId,
         conteo_fisico: physicalCount,
         observaciones: options.observations,
-        abrir_nuevo_turno: options.openNewTurn ?? false,
-        nuevo_cajero_id: options.nextCashierId,
+        // S42: siempre `true`. La caja no se cierra: pasa a otro turno.
+        abrir_nuevo_turno: true,
+        nuevo_cajero_id: nextCashierId,
       });
       set({
         isSubmitting: false,
-        infoMessage: "Cierre solicitado exitosamente",
-        activeSession: null,
+        infoMessage: "Turno traspasado. La sesión sigue abierta hasta el reporte Z.",
       });
-    } catch (error: any) {
-      const mensaje = error.response?.data?.message || "Error al solicitar cierre";
+      // La sesión NO se cierra: sigue viva con otro turno activo. Recargar
+      // refleja la sesión real en vez de dejar el POS sin sesión.
+      const { pharmacyId } = get();
+      if (pharmacyId) await get().load(pharmacyId);
+    } catch (error: unknown) {
+      const mensaje = describeApiError(error, "No se pudo traspasar la caja");
       console.error("❌ [requestCloseSession] Error:", mensaje);
       set({ isSubmitting: false, errorMessage: mensaje });
     }

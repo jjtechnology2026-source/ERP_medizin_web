@@ -2,13 +2,14 @@
 import { useEffect, useState } from "react";
 import { useSession } from "next-auth/react";
 import { usePermissions } from "@/modules/core/hooks/usePermissions";
-import { HiDocumentText, HiDotsVertical, HiOutlineCamera, HiSearch } from "react-icons/hi";
+import { HiDocumentText, HiDotsVertical, HiOutlineCamera, HiOutlineSwitchHorizontal, HiSearch } from "react-icons/hi";
 import ActionBar from "@/components/ui/action-bar";
 import Sheet from "@/components/ui/sheet";
 import { useCashierWorkflowStore } from "@/modules/cash-register/store/cashier-workflow.store";
 import { useCurrentOrderStore } from "@/modules/cash-register/store/current-order.store";
 import { useCurrencyStore } from "@/modules/core/store/currency.store";
 import CashierSessionCard from "@/modules/cash-register/components/CashierSessionCard";
+import TraspasoDialog from "@/modules/cash-register/components/TraspasoDialog";
 import ProductSearchBar from "@/modules/cash-register/components/ProductSearchBar";
 import ActionButtons from "@/modules/cash-register/components/ActionButtons";
 import OrderTabs from "@/modules/cash-register/components/OrderTabs";
@@ -41,6 +42,7 @@ export default function CashRegisterFeature() {
   const [showPendingQuotes, setShowPendingQuotes] = useState(false);
   const [showPendingDeliveryNotes, setShowPendingDeliveryNotes] = useState(false);
   const [showGroupAvailability, setShowGroupAvailability] = useState(false);
+  const [showTraspaso, setShowTraspaso] = useState(false);
   const [showSearchSheet, setShowSearchSheet] = useState(false);
   const [showScanSheet, setShowScanSheet] = useState(false);
   const [showActionsSheet, setShowActionsSheet] = useState(false);
@@ -124,6 +126,17 @@ export default function CashRegisterFeature() {
             >
               <HiSearch size={16} />
               Consultar en mi grupo
+            </button>
+          )}
+          {/* S42: la caja no se cierra a mano. El turno se termina traspasando la
+              caja a otro cajero; la sesión la cierra sólo su reporte Z. */}
+          {activeSession && (
+            <button
+              onClick={() => setShowTraspaso(true)}
+              className="flex items-center gap-1.5 px-4 py-2.5 bg-white text-[#0055ff] border border-blue-100 rounded-xl font-black text-xs shadow-sm hover:scale-105 active:scale-95 transition-all"
+            >
+              <HiOutlineSwitchHorizontal size={16} />
+              Traspaso
             </button>
           )}
         </div>
@@ -279,6 +292,8 @@ export default function CashRegisterFeature() {
       {showGroupAvailability && (
         <GroupAvailabilityDialog onClose={() => setShowGroupAvailability(false)} />
       )}
+
+      <TraspasoDialog open={showTraspaso} onClose={() => setShowTraspaso(false)} />
     </div>
   );
 }

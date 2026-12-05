@@ -288,14 +288,9 @@ export default function CashClosurePage() {
     setPhysicalCount((prev) => ({ ...prev, [field]: num }));
   };
 
-  const handleCloseSession = async () => {
-    if (!activeSession) return;
-
-    await requestCloseSession(conteoFisico(), {
-      observations: "Cierre de turno",
-      openNewTurn: false,
-    });
-  };
+  // S42: el cajero no cierra la caja. Termina su turno traspasándola (o con el
+  // Reporte Z, que es lo único que cierra la sesión). El botón de cierre sin
+  // receptor se retiró: la acción es Traspaso.
 
   const salesData = PAYMENT_METHOD_KEYS.map((method) => ({
     label: METHOD_LABELS[method],
@@ -365,12 +360,12 @@ export default function CashClosurePage() {
             Traspaso
           </button>
           <button
-            onClick={handleCloseSession}
+            onClick={() => setTraspasoOpen(true)}
             disabled={!activeSession || isSubmitting}
             className="flex-1 sm:flex-none flex items-center justify-center gap-2 bg-[#0057FF] hover:bg-[#004cd4] text-white px-6 py-3 rounded-2xl font-bold transition-all shadow-lg shadow-blue-200 active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed"
           >
             <HiOutlineLockClosed className="text-xl" />
-            {isSubmitting ? "Cerrando..." : "Cerrar Turno"}
+            Traspaso
           </button>
         </div>
       </header>
@@ -787,7 +782,7 @@ export default function CashClosurePage() {
         primary={
           <button
             type="button"
-            onClick={handleCloseSession}
+            onClick={() => setTraspasoOpen(true)}
             disabled={!activeSession || isSubmitting}
             className="flex flex-col items-center justify-center rounded-2xl bg-[#0057FF] px-4 text-white transition-colors active:bg-[#0046CC] disabled:bg-slate-300 disabled:text-slate-500"
           >

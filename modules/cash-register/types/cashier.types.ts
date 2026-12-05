@@ -1,3 +1,9 @@
+/** Un cajero al que se le puede traspasar la caja (S42). */
+export interface CashierTraspasoReceiver {
+  id: string;
+  name: string;
+}
+
 export type CashierApprovalStatus = "pending" | "approved" | "rejected" | "unknown";
 export type CashierTransactionType = "sale" | "expense" | "refund" | "unknown";
 export type PaymentMethod = "efectivo" | "dolares" | "tarjeta" | "pagomovil" | "biopago" | "cashea" | "credito" | "divisa_electronica";
@@ -297,8 +303,14 @@ export interface CloseSessionPayload {
   caja_id: string;
   conteo_fisico: CashierClosePhysicalCount;
   observaciones?: string;
-  abrir_nuevo_turno: boolean;
-  nuevo_cajero_id?: string;
+  /**
+   * S42: siempre `true`. El cierre manual de sesión no existe —la sesión la
+   * cierra sólo su reporte Z— así que este endpoint sólo puede traspasar la
+   * caja; el tipo lo impide en tiempo de compilación.
+   */
+  abrir_nuevo_turno: true;
+  /** Cajero que recibe la caja. Obligatorio: sin receptor no hay traspaso. */
+  nuevo_cajero_id: string;
 }
 
 /** Un método de pago dentro del desglose de un turno (GET /admin/sesiones/:id/desglose). */
