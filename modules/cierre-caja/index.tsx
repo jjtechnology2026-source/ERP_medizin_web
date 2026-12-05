@@ -17,8 +17,12 @@ import {
   HiOutlineXCircle,
   HiOutlineChevronRight,
   HiOutlineUserGroup,
+  HiOutlineDocumentReport,
 } from "react-icons/hi";
 import { cashierAccountantService } from "@/modules/cash-register/api/cashier-accountant.service";
+import { fiscalZReportService } from "@/modules/cash-register/api/fiscal-z-report.service";
+import { caracasCalendarDate } from "@/modules/cash-register/lib/fiscal-fallback";
+import { resolveTerminalChannel } from "@/modules/cash-register/lib/channel-detect";
 import TraspasoDialog, { type CajeroTraspaso } from "./components/TraspasoDialog";
 import ActionBar from "@/components/ui/action-bar";
 import MobileMethodBreakdown from "./components/MobileMethodBreakdown";
@@ -74,6 +78,8 @@ export default function CashClosurePage() {
     clearMessages,
     load,
     pharmacyId,
+    setError,
+    setInfo,
   } = useCashierWorkflowStore();
 
   const [physicalCount, setPhysicalCount] = useState<PhysicalCount>(emptyPhysicalCount);
@@ -87,6 +93,7 @@ export default function CashClosurePage() {
   const [cashiers, setCashiers] = useState<CajeroTraspaso[]>([]);
   const [selectedCashier, setSelectedCashier] = useState("");
   const [loadingCashiers, setLoadingCashiers] = useState(false);
+  const [zBusy, setZBusy] = useState(false);
 
   /** El conteo físico que viaja al backend, igual para el cierre y el traspaso. */
   const conteoFisico = () => ({
@@ -123,6 +130,44 @@ export default function CashClosurePage() {
       nextCashierId: selectedCashier,
     });
     setTraspasoOpen(false);
+  }
+
+  /**
+   * Reporte Z desde la propia pantalla de cierre (S34).
+   *
+   * El conteo que el cajero ya cargó viaja con el Z: el backend cierra la sesión,
+   * escribe el arqueo final con la diferencia del turno y deja la caja libre para
+   * abrirse otra vez en cero. Sin este botón el día se cerraba sin arqueo.
+   */
+  async function handleReporteZ() {
+    if (!activeSession || !pharmacyId || zBusy) return;
+    setZBusy(true);
+    clearMessages();
+    try {
+      // El canal de la terminal decide el origen del cierre: no se adivina.
+      const decision = await resolveTerminalChannel();
+      const resultado = await fiscalZReportService.createZReport(pharmacyId, {
+        origen: decision.channel === "fiscal" ? "maquina_fiscal" : "pos80",
+        sesion_caja_id: activeSession.id,
+        fiscal_date: caracasCalendarDate(),
+        conteo_fisico: conteoFisico(),
+      });
+      if (!resultado.success) {
+        setError(resultado.message || "No se pudo emitir el reporte Z");
+        return;
+      }
+      setInfo(
+        resultado.maquinaPresente === false
+          ? "Z emitido. La máquina no entregó su lectura: el cierre quedó sin su voz."
+          : "Z emitido y sesión cerrada. Abrí la caja de nuevo para seguir vendiendo."
+      );
+      // La sesión ya está cerrada: recargar deja la pantalla en el estado real.
+      await load(pharmacyId);
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : "No se pudo emitir el reporte Z");
+    } finally {
+      setZBusy(false);
+    }
   }
 
   // La clasificacion por metodo vive en el componente; la matematica del
@@ -238,6 +283,14 @@ export default function CashClosurePage() {
           >
             <HiOutlineDownload className="text-xl text-emerald-500" />
             Reporte
+          </button>
+          <button
+            onClick={handleReporteZ}
+            disabled={!activeSession || isSubmitting || zBusy}
+            className="flex-1 sm:flex-none flex items-center justify-center gap-2 bg-white border border-slate-200 text-slate-700 px-6 py-3 rounded-2xl font-bold hover:bg-slate-50 transition-all active:scale-95 shadow-sm disabled:opacity-50 disabled:cursor-not-allowed"
+          >
+            <HiOutlineDocumentReport className="text-xl text-amber-500" />
+            {zBusy ? "Emitiendo..." : "Reporte Z"}
           </button>
           <button
             onClick={openTraspaso}

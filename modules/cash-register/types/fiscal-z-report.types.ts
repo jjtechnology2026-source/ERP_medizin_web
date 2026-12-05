@@ -156,6 +156,23 @@ export interface CreateZReportDto {
     doc_to: string;
   } | null;
   /**
+   * Conteo físico del cajero al emitir el Z. Si viaja, el cierre deja su arqueo
+   * final con la diferencia del turno (S34) y la sesión queda sellada con lo
+   * contado, no con ceros.
+   */
+  conteo_fisico?: {
+    efectivo_ves: number;
+    tarjeta_ves: number;
+    otros_ves?: number;
+    pago_movil_ves?: number;
+    biopago_ves?: number;
+    cashea_ves?: number;
+    efectivo_usd: number;
+    tarjeta_usd: number;
+    otros_usd?: number;
+    divisa_electronica_usd?: number;
+  } | null;
+  /**
    * Lo que imprimió la máquina. Sin IGTF: en Medizin el IGTF es el que calcula el
    * sistema, así que `maquina.igtf` y `diferencia.igtf` no existen (B25.3).
    */
