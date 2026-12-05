@@ -102,6 +102,35 @@ export function buildMethodTotals(
   return totals;
 }
 
+/**
+ * Plata que sale del cajón sin ser venta: gastos y retiros (S43, el depósito al
+ * banco). Se descuenta del respaldo local del saldo teórico: si no, el cierre
+ * mostraba un faltante igual a lo que el cajero mandó al banco.
+ */
+export function buildCashOutflows(transactions: CierreTransaction[]): number {
+  let total = 0;
+  for (const tx of transactions) {
+    if (tx.voided) continue;
+    if (tx.type === "expense" || tx.type === "withdrawal") {
+      total += Number(tx.amountVes) || 0;
+    }
+  }
+  return toBs2(total);
+}
+
+/** Igual que `buildCashOutflows` pero sobre el monto original en divisas. */
+export function buildCashOutflowsUsd(transactions: CierreTransaction[]): number {
+  let total = 0;
+  for (const tx of transactions) {
+    if (tx.voided) continue;
+    if ((tx.currency || "").toUpperCase() !== "USD") continue;
+    if (tx.type === "expense" || tx.type === "withdrawal") {
+      total += Number(tx.originalAmount) || 0;
+    }
+  }
+  return toBs2(total);
+}
+
 export function sumMethodTotals(totals: Record<CierreMethodKey, number>): number {
   return toBs2(Object.values(totals).reduce((sum, amount) => sum + (Number(amount) || 0), 0));
 }
@@ -140,9 +169,13 @@ export function resolveTheoreticalBalance(
   fallback: number,
   hasTransactions: boolean,
 ): number {
-  const auth = toBs2(authoritative ?? 0);
-  if (hasTransactions && auth === 0) return toBs2(fallback);
-  return auth;
+  // Sólo la AUSENCIA del dato cae al respaldo. Un `0` es un cero de verdad: un
+  // turno que vendió 50 y depositó 50 al banco tiene esperado 0, y tratarlo como
+  // «no vino» hacía que el cierre mostrara un faltante igual al depósito.
+  if (authoritative === null || authoritative === undefined) {
+    return hasTransactions ? toBs2(fallback) : 0;
+  }
+  return toBs2(authoritative);
 }
 
 /**
@@ -168,12 +201,12 @@ export function buildCierreBalances(input: {
     localNetUsd,
     theoreticalBalanceVes: resolveTheoreticalBalance(
       input.authoritativeVes,
-      (input.openingAmountVes ?? 0) + localNetVes,
+      (input.openingAmountVes ?? 0) + localNetVes - buildCashOutflows(transactions),
       hasTransactions,
     ),
     theoreticalBalanceUsd: resolveTheoreticalBalance(
       input.authoritativeUsd,
-      (input.openingAmountUsd ?? 0) + localNetUsd,
+      (input.openingAmountUsd ?? 0) + localNetUsd - buildCashOutflowsUsd(transactions),
       hasTransactions,
     ),
   };

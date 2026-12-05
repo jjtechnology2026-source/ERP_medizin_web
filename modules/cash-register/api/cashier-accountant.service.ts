@@ -1,3 +1,4 @@
+import { parseTransactionType } from "../lib/transaction-type.ts";
 import api from "@/modules/core/api/client";
 import { getSession } from "next-auth/react";
 import axios from "axios";
@@ -171,15 +172,10 @@ function parseInvoiceDetail(raw: any): CashierInvoiceDetail {
   };
 }
 
-function parseTransaction(raw: any): CashierTransaction {
-  const tipoStr = typeof raw.tipo === "object" && raw.tipo !== null
-    ? Object.keys(raw.tipo)[0] || ""
-    : raw.tipo ?? raw.type ?? "";
-  const typeVal = tipoStr.toLowerCase();
-  let type: CashierTransaction["type"] = "unknown";
-  if (typeVal === "venta" || typeVal === "sale") type = "sale";
-  else if (typeVal === "gasto" || typeVal === "expense") type = "expense";
-  else if (typeVal === "devolucion" || typeVal === "refund") type = "refund";
+export function parseTransaction(raw: any): CashierTransaction {
+  // El tipo lo decide un solo dueño (`lib/transaction-type.ts`): ahí vive que un
+  // `Retiro` es salida de efectivo y no un desconocido.
+  const type: CashierTransaction["type"] = parseTransactionType(raw.tipo ?? raw.type);
 
   return {
     id: raw.id ?? raw._id ?? "",

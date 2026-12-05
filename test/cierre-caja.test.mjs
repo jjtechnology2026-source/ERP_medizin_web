@@ -93,12 +93,17 @@ test("fallback: sin saldo autoritativo usa el neto local, nunca la suma aditiva"
   assert.notEqual(balances.theoreticalBalanceVes, 134701.18);
 });
 
-test("resolveTheoreticalBalance: ausente/cero con transacciones cae al respaldo", () => {
-  assert.equal(resolveTheoreticalBalance(0, 81525.36, true), 81525.36);
-  assert.equal(resolveTheoreticalBalance(null, 81525.36, true), 81525.36);
-  assert.equal(resolveTheoreticalBalance(81525.36, 999, true), 81525.36);
-  // Sin transacciones se respeta el valor autoritativo (aunque sea cero).
+// Antes esta prueba decía «ausente/cero con transacciones cae al respaldo», o
+// sea que un teórico autoritativo en 0 se trataba como dato faltante. Eso tapaba
+// un faltante falso en cuanto el cajero depositaba en el banco: el turno vendía
+// 50, depositaba 50 y el cierre le mostraba 50 de esperado (S43). Un cero es un
+// cero; sólo la AUSENCIA del dato justifica el respaldo.
+test("resolveTheoreticalBalance: un cero autoritativo se respeta, la ausencia cae al respaldo", () => {
+  assert.equal(resolveTheoreticalBalance(0, 81525.36, true), 0);
   assert.equal(resolveTheoreticalBalance(0, 999, false), 0);
+  assert.equal(resolveTheoreticalBalance(null, 81525.36, true), 81525.36);
+  assert.equal(resolveTheoreticalBalance(undefined, 81525.36, true), 81525.36);
+  assert.equal(resolveTheoreticalBalance(81525.36, 999, true), 81525.36);
 });
 
 // --- Bug 2: resumen fiscal desde los totales persistidos por factura ---
