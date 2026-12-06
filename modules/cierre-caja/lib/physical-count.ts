@@ -8,10 +8,12 @@ export interface PhysicalCount {
   efectivo_ves: number;
   efectivo_usd: number;
   tarjeta_ves: number;
+  tarjeta_usd: number;
   pagomovil_ves: number;
   biopago_ves: number;
   cashea_ves: number;
   otros_ves: number;
+  otros_usd: number;
   divisa_electronica_usd: number;
 }
 
@@ -21,15 +23,23 @@ export interface CountField {
   label: string;
 }
 
-/** Solo los montos que se cuentan: `otros_ves` se persiste pero no se pide. */
+/**
+ * Los montos que se cuentan.
+ *
+ * Tienen que estar todos los métodos que el esperado puede tener, o el método que
+ * falte aparece como faltante en el cierre. `otros_ves` se persiste (lo manda el
+ * payload) pero no se pide: no hay forma de contarlo por separado.
+ */
 export const COUNT_FIELDS: CountField[] = [
   { field: "efectivo_ves", label: "Efectivo Bs" },
   { field: "efectivo_usd", label: "Efectivo USD" },
   { field: "tarjeta_ves", label: "Tarjeta Bs" },
+  { field: "tarjeta_usd", label: "Tarjeta USD" },
   { field: "pagomovil_ves", label: "Pago Móvil Bs" },
   { field: "biopago_ves", label: "Biopago Bs" },
   { field: "cashea_ves", label: "Cashea Bs" },
   { field: "divisa_electronica_usd", label: "Divisa Electrónica USD" },
+  { field: "otros_usd", label: "Otros USD" },
 ];
 
 export function emptyPhysicalCount(): PhysicalCount {
@@ -40,7 +50,9 @@ export function emptyPhysicalCount(): PhysicalCount {
     pagomovil_ves: 0,
     biopago_ves: 0,
     cashea_ves: 0,
+    tarjeta_usd: 0,
     otros_ves: 0,
+    otros_usd: 0,
     divisa_electronica_usd: 0,
   };
 }
@@ -51,6 +63,33 @@ export function parseCountInput(value: string): number {
 }
 
 /** Cuantos de los montos pedidos ya tienen un valor distinto de cero. */
+/**
+ * Totales del conteo por moneda, con todos los métodos contados.
+ *
+ * Vive acá y no en la pantalla para que el número que se muestra y el que se manda
+ * al backend salgan de la misma definición: si diverge, el cajero ve un descuadre
+ * distinto del que se persiste.
+ */
+export function physicalTotals(counts: PhysicalCount): { ves: number; usd: number } {
+  const round2 = (valor: number) => Math.round(valor * 100) / 100;
+  return {
+    ves: round2(
+      counts.efectivo_ves +
+        counts.tarjeta_ves +
+        counts.pagomovil_ves +
+        counts.biopago_ves +
+        counts.cashea_ves +
+        counts.otros_ves,
+    ),
+    usd: round2(
+      counts.efectivo_usd +
+        counts.tarjeta_usd +
+        counts.divisa_electronica_usd +
+        counts.otros_usd,
+    ),
+  };
+}
+
 export function countFilledFields(counts: PhysicalCount): number {
   return COUNT_FIELDS.filter(({ field }) => counts[field] > 0).length;
 }

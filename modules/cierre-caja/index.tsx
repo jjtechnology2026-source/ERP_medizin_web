@@ -41,6 +41,7 @@ import {
   countFilledFields,
   emptyPhysicalCount,
   parseCountInput,
+  physicalTotals,
   type PhysicalCount,
 } from "./lib/physical-count";
 
@@ -158,8 +159,8 @@ export default function CashClosurePage() {
     biopago_ves: physicalCount.biopago_ves,
     cashea_ves: physicalCount.cashea_ves,
     efectivo_usd: physicalCount.efectivo_usd,
-    tarjeta_usd: 0,
-    otros_usd: 0,
+    tarjeta_usd: physicalCount.tarjeta_usd,
+    otros_usd: physicalCount.otros_usd,
     divisa_electronica_usd: physicalCount.divisa_electronica_usd,
   });
 
@@ -250,8 +251,7 @@ export default function CashClosurePage() {
   const theoreticalBalanceVes = balances.theoreticalBalanceVes;
   const theoreticalBalanceUsd = balances.theoreticalBalanceUsd;
 
-  const physicalTotalVes = physicalCount.efectivo_ves + physicalCount.tarjeta_ves + physicalCount.pagomovil_ves + physicalCount.biopago_ves + physicalCount.cashea_ves + physicalCount.otros_ves;
-  const physicalTotalUsd = physicalCount.efectivo_usd + physicalCount.divisa_electronica_usd;
+  const { ves: physicalTotalVes, usd: physicalTotalUsd } = physicalTotals(physicalCount);
 
   const differenceVes = computeDifference(physicalTotalVes, theoreticalBalanceVes);
   const differenceUsd = computeDifference(physicalTotalUsd, theoreticalBalanceUsd);
