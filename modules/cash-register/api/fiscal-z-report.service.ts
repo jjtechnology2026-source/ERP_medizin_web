@@ -206,6 +206,14 @@ function parseDocRange(val: unknown): ZReportDocRange | null {
     total: m["total"] != null ? readDouble(m["total"]) : null,
     docFrom: readString(m["doc_from"] ?? m["docFrom"]),
     docTo: readString(m["doc_to"] ?? m["docTo"]),
+    anuladasCount:
+      m["anuladas_count"] != null || m["anuladasCount"] != null
+        ? readInt(m["anuladas_count"] ?? m["anuladasCount"])
+        : null,
+    anuladasTotal:
+      m["anuladas_total"] != null || m["anuladasTotal"] != null
+        ? readDouble(m["anuladas_total"] ?? m["anuladasTotal"])
+        : null,
   };
 }
 
@@ -242,6 +250,7 @@ function parseCreatedZReport(raw: unknown): CreatedZReport | null {
     invoices: parseDocRange(m["invoices"]),
     creditNotes: parseDocRange(m["credit_notes"] ?? m["creditNotes"]),
     debitNotes: parseDocRange(m["debit_notes"] ?? m["debitNotes"]),
+    nonFiscalSales: parseDocRange(m["non_fiscal_sales"] ?? m["nonFiscalSales"]),
     taxWithholdingsCount: withholdingsCount,
     libroEstado: parseLibroEstado(m["libro_estado"] ?? m["libroEstado"]),
     maquina: parseMaquina(m["maquina"]),
@@ -370,6 +379,20 @@ function parsePresentZReportFull(raw: unknown): CreatedZReport | null {
     maquina: null,
     sistema: null,
     diferencia: null,
+    // El listado puede traer el bloque anidado o la forma plana. Se aceptan las dos:
+    // el bloque gana porque es el mismo que publica el alta y trae el rango. La forma
+    // plana solo se acepta COMPLETA: un conteo sin total armaria un bloque que subestima
+    // el dia en silencio (el total caeria en cero), y es peor no informarlo.
+    nonFiscalSales:
+      parseDocRange(m["non_fiscal_sales"]) ??
+      (m["non_fiscal_sales_count"] != null && m["non_fiscal_sales_total"] != null
+        ? {
+            count: readInt(m["non_fiscal_sales_count"]),
+            total: readDouble(m["non_fiscal_sales_total"]),
+            docFrom: "",
+            docTo: "",
+          }
+        : null),
     raw: m,
   };
 }

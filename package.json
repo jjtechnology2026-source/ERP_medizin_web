@@ -9,7 +9,7 @@
     "build": "node scripts/sync-fiscal-installer.mjs && node scripts/sync-zxing-wasm.mjs && next build",
     "start": "next start",
     "lint": "eslint",
-    "test:fiscal": "node --experimental-strip-types --test test/fiscal-concordance.test.mjs test/fiscal-fallback.test.mjs test/z-report.test.mjs test/z-report-split.test.mjs test/z-report-day-guard.test.mjs test/z-report-boton-unico.test.mjs",
+    "test:fiscal": "node --experimental-strip-types --test test/fiscal-concordance.test.mjs test/fiscal-fallback.test.mjs test/z-report.test.mjs test/z-report-split.test.mjs test/z-report-day-guard.test.mjs test/z-report-boton-unico.test.mjs test/z-report-modo.test.mjs test/z-report-modo-dialogo.test.mjs",
     "test:z-guard": "node --experimental-strip-types --test test/z-report-day-guard.test.mjs",
     "test:z-boton-unico": "node --experimental-strip-types --test test/z-report-boton-unico.test.mjs",
     "test:fiscal-fallback": "node --experimental-strip-types --test test/fiscal-fallback.test.mjs",

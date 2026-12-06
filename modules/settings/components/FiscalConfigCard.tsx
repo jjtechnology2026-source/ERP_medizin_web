@@ -25,6 +25,8 @@ import { useAuthStore } from "@/modules/auth/store/useAuthStore";
 import { useCashierWorkflowStore } from "@/modules/cash-register/store/cashier-workflow.store";
 import { useCurrencyStore } from "@/modules/core/store/currency.store";
 import { buildSessionSummary } from "@/modules/cash-register/lib/z-report";
+import { cierrePorModo } from "@/modules/cash-register/lib/z-report-mode";
+import { resolveModoFacturacion } from "@/modules/auth/api/auth.services";
 import { runXReportFallback } from "@/modules/cash-register/lib/fiscal-fallback-flow";
 import { resolveTerminalChannel } from "@/modules/cash-register/lib/channel-detect";
 
@@ -97,6 +99,13 @@ function withShortTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
 
 export default function FiscalConfigCard() {
   const chatToast = useChatToast();
+  // Cómo cierra el día ESTA farmacia: si hay papel y de dónde salen los montos del
+  // libro. Es la misma pareja que usa el diálogo del Z (`resolveModoFacturacion` →
+  // `cierrePorModo`), no una copia: la confirmación previa se abre en cada cierre,
+  // también en `simple` y `digital`, y no puede prometer un papel que el modo no
+  // saca (S1, S9).
+  const perfil = useAuthStore((s) => s.profile);
+  const cierreZ = cierrePorModo(resolveModoFacturacion(perfil));
   const [implementation, setImplementation] = useState<string>(() => {
     if (typeof window === "undefined") return "hka80";
     return window.localStorage.getItem("fiscal-implementation") ?? "hka80";
@@ -786,6 +795,9 @@ export default function FiscalConfigCard() {
         <ZReportDayWarningDialog
           result={zGuard.result}
           mode={zGuard.mode}
+          // El aviso dice si este cierre saca papel; con la bandera en `false` no
+          // puede afirmar que el Z ya salió impreso.
+          imprime={cierreZ.imprime}
           onCancel={() => setZGuard(null)}
           onConfirm={() => {
             const target = zGuard.mode;
@@ -801,6 +813,7 @@ export default function FiscalConfigCard() {
       {confirmZ && (
         <ZReportConfirmDialog
           mode={confirmZ}
+          imprime={cierreZ.imprime}
           onCancel={() => setConfirmZ(null)}
           onConfirm={() => {
             const target = confirmZ;
