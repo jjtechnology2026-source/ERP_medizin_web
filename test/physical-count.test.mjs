@@ -11,6 +11,11 @@ import {
 // faltante. Pasaba con Tarjeta USD y Otros USD: se vendía con tarjeta en divisas,
 // el esperado lo incluía y el cajero no tenía dónde declararlo.
 
+test("el conteo del cierre no pide Cashea: es cuenta por cobrar", () => {
+  const campos = COUNT_FIELDS.map((campo) => campo.field);
+  assert.ok(!campos.includes("cashea_ves"), `campos = ${campos.join(", ")}`);
+});
+
 test("el conteo del cierre pide tarjeta y otros en dólares", () => {
   const campos = COUNT_FIELDS.map((campo) => campo.field);
   assert.ok(campos.includes("tarjeta_usd"), `campos = ${campos.join(", ")}`);
@@ -38,7 +43,8 @@ test("el total en bolívares suma todos los métodos contados", () => {
     cashea_ves: 3,
     otros_ves: 2,
   };
-  assert.equal(physicalTotals(conteo).ves, 180);
+  // Cashea no suma: es cuenta por cobrar, no efectivo en el cajón.
+  assert.equal(physicalTotals(conteo).ves, 177);
 });
 
 test("un conteo vacío da cero en las dos monedas", () => {

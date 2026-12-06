@@ -27,8 +27,10 @@ export interface CountField {
  * Los montos que se cuentan.
  *
  * Tienen que estar todos los métodos que el esperado puede tener, o el método que
- * falte aparece como faltante en el cierre. `otros_ves` se persiste (lo manda el
- * payload) pero no se pide: no hay forma de contarlo por separado.
+ * falte aparece como faltante en el cierre. `otros_ves` y `cashea_ves` se
+ * persisten (los manda el payload) pero no se piden: `otros` no tiene forma de
+ * contarse por separado, y Cashea es una cuenta por cobrar —no hay efectivo de
+ * Cashea en el cajón—, así que pedirlo generaba un sobrante por ese monto.
  */
 export const COUNT_FIELDS: CountField[] = [
   { field: "efectivo_ves", label: "Efectivo Bs" },
@@ -37,7 +39,6 @@ export const COUNT_FIELDS: CountField[] = [
   { field: "tarjeta_usd", label: "Tarjeta USD" },
   { field: "pagomovil_ves", label: "Pago Móvil Bs" },
   { field: "biopago_ves", label: "Biopago Bs" },
-  { field: "cashea_ves", label: "Cashea Bs" },
   { field: "divisa_electronica_usd", label: "Divisa Electrónica USD" },
   { field: "otros_usd", label: "Otros USD" },
 ];
@@ -78,7 +79,6 @@ export function physicalTotals(counts: PhysicalCount): { ves: number; usd: numbe
         counts.tarjeta_ves +
         counts.pagomovil_ves +
         counts.biopago_ves +
-        counts.cashea_ves +
         counts.otros_ves,
     ),
     usd: round2(
