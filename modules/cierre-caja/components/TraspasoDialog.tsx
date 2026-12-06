@@ -21,6 +21,8 @@ export default function TraspasoDialog({
   onSelect,
   onCancel,
   onConfirm,
+  observaciones,
+  onObservaciones,
 }: {
   open: boolean;
   cashiers: CajeroTraspaso[];
@@ -29,6 +31,15 @@ export default function TraspasoDialog({
   onSelect: (id: string) => void;
   onCancel: () => void;
   onConfirm: () => void;
+  /**
+   * Explicación del arqueo, cuando el conteo no alcanza.
+   *
+   * El backend rechaza un arqueo en cero con efectivo esperado si no hay una
+   * explicación de verdad (T8): sin este campo, un cajero que entrega el cajón
+   * vacío por una razón legítima se quedaba sin forma de traspasar.
+   */
+  observaciones: string;
+  onObservaciones: (valor: string) => void;
 }) {
   if (!open) return null;
 
@@ -86,6 +97,19 @@ export default function TraspasoDialog({
             ))}
           </ul>
         )}
+
+        <label className="block mb-3">
+          <span className="text-xs font-bold text-slate-600">
+            Explicación del arqueo (si el conteo no alcanza)
+          </span>
+          <input
+            type="text"
+            value={observaciones}
+            onChange={(e) => onObservaciones(e.target.value)}
+            placeholder="Ej.: se depositó el efectivo en el banco a las 4"
+            className="mt-1 w-full px-4 py-3 border border-slate-300 rounded-xl text-sm font-bold text-slate-900 outline-none focus:ring-2 focus:ring-blue-500/20"
+          />
+        </label>
 
         <div className="flex gap-3">
           <button

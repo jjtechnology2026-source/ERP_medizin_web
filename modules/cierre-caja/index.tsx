@@ -93,6 +93,7 @@ export default function CashClosurePage() {
   const [traspasoOpen, setTraspasoOpen] = useState(false);
   const [cashiers, setCashiers] = useState<CajeroTraspaso[]>([]);
   const [selectedCashier, setSelectedCashier] = useState("");
+  const [traspasoObservaciones, setTraspasoObservaciones] = useState("");
   const [loadingCashiers, setLoadingCashiers] = useState(false);
   const [zBusy, setZBusy] = useState(false);
   // Desglose por cajero de la sesión (T30). Informativo: si falla, la pantalla
@@ -166,6 +167,7 @@ export default function CashClosurePage() {
 
   async function openTraspaso() {
     setSelectedCashier("");
+    setTraspasoObservaciones("");
     setTraspasoOpen(true);
     setLoadingCashiers(true);
     try {
@@ -180,7 +182,11 @@ export default function CashClosurePage() {
   async function handleTraspaso() {
     if (!selectedCashier || !activeSession) return;
     await requestCloseSession(conteoFisico(), {
-      observations: "Traspaso de turno",
+      // Sin observación fija: el backend rechaza un arqueo en cero con dinero
+      // esperado si no hay una explicación real (T8). Mandar «Traspaso de turno»
+      // como texto convertía el guard en decoración y sellaba el faltante; la
+      // explicación, cuando hace falta, la escribe el cajero.
+      observations: traspasoObservaciones.trim() || undefined,
       openNewTurn: true,
       nextCashierId: selectedCashier,
     });
@@ -405,6 +411,8 @@ export default function CashClosurePage() {
         onSelect={setSelectedCashier}
         onCancel={() => setTraspasoOpen(false)}
         onConfirm={handleTraspaso}
+        observaciones={traspasoObservaciones}
+        onObservaciones={setTraspasoObservaciones}
       />
 
       {errorMessage && (
