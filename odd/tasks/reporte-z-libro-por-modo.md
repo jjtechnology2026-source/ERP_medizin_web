@@ -39,6 +39,36 @@ S10. Las reglas de S1–S9 no cambian lo que ya funciona: el modo `fiscal` conse
 aviso de «sin lectura de la máquina», y el libro sigue escribiéndose con la misma
 forma de fila (base, IVA, IGTF, retención, exento, notas de crédito).
 
+S11. El libro de un cierre que falló se rearma **solo, en el servidor, sin que el cajero
+lo pida** y sin mostrarle un error mientras queden intentos. Agotados los intentos
+(tres), el cierre queda `Pendiente`.
+
+S11b. **El control vive en el administrador de farmacias**, no en la caja: la contadora
+ve ahí los cierres con libro pendiente y tiene un botón para forzar el recálculo.
+Mientras el reintento automático tenga intentos, el cajero no ve ningún error: registra
+el cierre y sigue.
+
+S11c. El reintento automático aplica cuando la configuración **no es máquina fiscal**.
+En `maquina_fiscal` el libro sale de la lectura de la máquina, y rearmarlo con los
+documentos del día produciría otro libro: ese camino conserva su reparación actual, que
+ya funciona.
+
+S12. Un cierre **sin comprobante fiscal** (`simple`, `pos80`, `digital`) también se puede
+rearmar, y su libro es **el intervalo entre cierres**: desde el cierre anterior hasta él
+mismo. Los mojones son los instantes de los cierres, **incluidos los que fallaron** —la
+fila del Z se guarda con su `created_at` antes de escribir el libro, así que el instante
+se conoce igual—. Nunca «el día», nunca «ahora», nunca el cierre siguiente, y nunca la
+comparación por número de documento (que ordena `SIMPLE-2` después de `SIMPLE-10`).
+El conjunto se **corrobora**: si los documentos del intervalo no coinciden con la
+cantidad que declara el cierre, se niega con el motivo y no escribe nada.
+
+S14. Las **notas de crédito** son filas del libro con el monto en negativo, y se escriben
+igual en el alta y en el rearme. El monto de las anuladas del día queda informado en el
+cierre para poder netearlo contra el totalizado.
+
+S13. El historial del Z muestra lo que se vendió en el día —fiscal más lo que quedó sin
+comprobante fiscal—, no sólo el bloque fiscal.
+
 ## Tasks
 
 | ID | Specs | Repo | Qué | Ruta | Commit |
@@ -49,6 +79,11 @@ forma de fila (base, IVA, IGTF, retención, exento, notas de crédito).
 | T4 | S3,S5,S7 | Backend | `exige_libro_del_cierre` exige libro también cuando hubo ventas sin comprobante fiscal | inline | `fix/z-libro-por-modo-facturacion` |
 | T5 | S3,S5,S7 | Backend | Test de base: un Z `origen = libro` con facturas `SIMPLE-` deja `libro_estado = Completo` | inline | `fix/z-libro-por-modo-facturacion` |
 | T6 | todas | — | Suites de ambos repos + verifier independiente | — | — |
+| T7 | S12 | Backend | La reconstrucción del libro arma un cierre sin comprobante fiscal (sin rango fiscal) | inline | (unidad 3) |
+| T8 | S11 | Backend | Reintento automático y silencioso con tope de 3 intentos sobre los cierres `Pendiente` | inline | (unidad 4) |
+| T9 | S13 | Backend | El listado publica `non_fiscal_sales` con sus anulaciones | inline | (unidad 4) |
+| T12 | S11b | Panel | Los cierres con libro pendiente, con botón para forzar el recálculo | inline | (unidad 5) |
+| T11 | S13 | ERP | El historial del Z usa el total del día | inline | (unidad 5) |
 
 ## Log
 
@@ -181,6 +216,16 @@ afirma identidad del cierre y estado `Pendiente`.
 pase de `Pendiente` a `Completo`. Se cubre de forma transitiva: el camino de alta usa
 el mismo `filas` que devuelve `guardar_libro_z` y su test de base observa `Completo`
 con dos filas.
+
+L10 (la regla del dueño sobre los intervalos, 2026-12-06): «nosotros sabemos cuándo se
+generó el Z, es decir aunque fue el error... utilizamos esos intervalos: desde el último Z
+hasta ese Z que falló, y después del Z que falló hasta el siguiente que falló». Esa es la
+regla final de S12, y es la que hace innecesario comparar números de documento.
+
+L11 (notas de crédito, 2026-12-06): el alta ya escribía la nota como fila negativa del
+libro; la reconstrucción pasaba lista vacía y el guard rechazaba el cierre. Corregido: los
+dos caminos escriben el mismo conjunto. El rechazo por notas queda sólo en el camino de
+rango fiscal.
 
 L4 (diagnóstico, 2026-12-06): el flujo del Z nunca consulta `modoFacturacion`
 (`ZReportDialog.tsx` resuelve sólo canal detectado) y el registro está atado a
