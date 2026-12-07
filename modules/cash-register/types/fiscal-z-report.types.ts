@@ -180,6 +180,12 @@ export interface ZReportDocRange {
   total?: number | null;
   docFrom: string;
   docTo: string;
+  /**
+   * Documentos del rango que quedaron anulados. Sólo el bloque `invoices` lo trae:
+   * el backend lo deriva del rango fiscal, y viaja `null` cuando no pudo derivarlo.
+   */
+  anuladasCount?: number | null;
+  anuladasTotal?: number | null;
 }
 
 /** Respuesta ZReportPresent del backend (campos tolerantes) */
@@ -204,6 +210,14 @@ export interface CreatedZReport {
   invoices: ZReportDocRange | null;
   creditNotes: ZReportDocRange | null;
   debitNotes: ZReportDocRange | null;
+  /**
+   * Ventas del día que no llevan comprobante fiscal (`SIMPLE-`/`POS80-`/`NOFISCAL-`).
+   *
+   * `totalSales` es sólo el bloque fiscal, así que en una farmacia `simple` o `pos80`
+   * vale cero aunque el día haya tenido ventas. El total del día se arma sumando los
+   * dos bloques (`totalDelDiaZ`).
+   */
+  nonFiscalSales: ZReportDocRange | null;
   taxWithholdingsCount: number | null;
   /** Lectura de la máquina fiscal. `null` si el cierre no la trajo. */
   maquina: ZReportMaquina | null;

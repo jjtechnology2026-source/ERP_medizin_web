@@ -215,3 +215,34 @@ export function avisoSinLecturaMaquina(
 ): boolean {
   return maquinaPresente === false && modo === "fiscal";
 }
+
+/** Total del día de un cierre, separado por origen del comprobante. */
+export interface TotalDelDiaZ {
+  /** Lo que el bloque fiscal declaró (`total_sales` del backend): es la máquina. */
+  fiscal: number;
+  /** Ventas del día que no llevan comprobante fiscal (`SIMPLE-`/`POS80-`/`NOFISCAL-`). */
+  sinComprobante: number;
+  /** Lo que vendió la farmacia ese día, sin importar el papel. */
+  total: number;
+}
+
+/**
+ * Cuánto se vendió en el día, según el cierre que acaba de registrarse.
+ *
+ * `total_sales` del backend es **solo el bloque fiscal**: en una farmacia `simple`
+ * o `pos80` vale cero, porque sus ventas son `no_fiscal`. Mostrar ese campo como
+ * «Ventas totales» le decía al operador que no se vendió nada en un día que sí
+ * vendió, así que el total del día se arma con los dos bloques.
+ *
+ * No se toca el campo del backend a propósito: `total_sales` es fiscal por
+ * definición y lo consumen los workers del Z, la alerta `ventas_sin_comprobante`
+ * y el archivo que se le entrega al ente.
+ */
+export function totalDelDiaZ(reporte: {
+  totalSales?: number | null;
+  nonFiscalSales?: { total?: number | null } | null;
+}): TotalDelDiaZ {
+  const fiscal = toBs2(Number(reporte.totalSales) || 0);
+  const sinComprobante = toBs2(Number(reporte.nonFiscalSales?.total) || 0);
+  return { fiscal, sinComprobante, total: toBs2(fiscal + sinComprobante) };
+}

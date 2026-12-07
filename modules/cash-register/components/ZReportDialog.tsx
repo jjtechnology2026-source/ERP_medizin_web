@@ -32,8 +32,10 @@ import {
   avisoDeDiferenciaMaquina,
   avisoSinLecturaMaquina,
   buildZSummary,
+  totalDelDiaZ,
 } from "@/modules/cash-register/lib/z-report";
 import { resolveTerminalChannel, type ChannelDecision } from "@/modules/cash-register/lib/channel-detect";
+import { cierrePorModo } from "@/modules/cash-register/lib/z-report-mode";
 import { printNoFiscalTicket, prepairPrinter } from "@/modules/cash-register/lib/pos80-print";
 import type { CreatedZReport } from "@/modules/cash-register/types/fiscal-z-report.types";
 
@@ -95,6 +97,14 @@ function rememberBookRegistration(
 export default function ZReportDialog({ onClose, mode }: ZReportDialogProps) {
   const profile = useAuthStore((s) => s.profile);
   const pharmacyId = profile?.pharmacyId || profile?.id_group || "";
+  // El aviso de «sin lectura de la maquina» solo tiene sentido donde HAY maquina
+  // (ver `avisoSinLecturaMaquina`). En simple / POS 80 / digital no existe por
+  // diseno, y avisar en cada cierre de esas farmacias ensena al operador a ignorar
+  // el aviso que si importa.
+  const modoFacturacion = resolveModoFacturacion(profile);
+  // Cómo cierra el día este modo: es lo que decide si hay papel y de dónde salen los
+  // montos del libro. El modo lo declara la farmacia; no se detecta (S1-S9).
+  const cierre = useMemo(() => cierrePorModo(modoFacturacion), [modoFacturacion]);
   const sessionInvoices = useCashierWorkflowStore((s) => s.sessionInvoices);
   // La caja que emite el cierre: el backend la usa para reclamar sus facturas sin
   // serie. La serie sigue mandando; esto cubre el resto.
@@ -152,7 +162,11 @@ export default function ZReportDialog({ onClose, mode }: ZReportDialogProps) {
     return buildZSummary({ invoicedTotalVes, salesByMethod: paymentBreakdown, deviationsByMethod });
   }, [sessionInvoices, paymentBreakdown, deviationsByMethod]);
 
-  const [step, setStep] = useState<ZStep>(mode === "print" ? "printing" : "registering");
+  const [step, setStep] = useState<ZStep>(
+    // Un modo que no imprime arranca registrando: no hay papel que esperar, y el
+    // cierre no puede quedar detenido en una impresora que este modo no usa.
+    mode === "print" && cierre.imprime ? "printing" : "registering",
+  );
   const [printedVia, setPrintedVia] = useState<ZPrintedIdentity["via"] | null>(null);
   // Identidad del ultimo Z impreso: lo que la maquina devolvio (o lo que salio
   // en la POS80). Es lo que despues reusa el registro, para que el Z del libro
@@ -162,15 +176,14 @@ export default function ZReportDialog({ onClose, mode }: ZReportDialogProps) {
   // Diferencia entre las órdenes y la máquina fiscal (regla E). Se calcula del Z ya
   // registrado: si no hay segunda lectura, no hay aviso.
   const avisoMaquina = useMemo(() => avisoDeDiferenciaMaquina(report), [report]);
+  // Cuánto se vendió en el día. `total_sales` del backend es sólo el bloque fiscal y
+  // en simple / POS 80 ese bloque vale cero, así que mostrarlo como «Ventas totales»
+  // le decía al operador que no se vendió nada en un día que sí vendió (S8).
+  const totalDelDia = useMemo(() => totalDelDiaZ(report ?? {}), [report]);
   const [errorMessage, setErrorMessage] = useState("");
   // El backend dice si el cierre quedó sin la lectura de la máquina: la caja tiene
   // que saberlo, porque ese Z no se puede comparar contra la máquina.
   const [sinLecturaMaquina, setSinLecturaMaquina] = useState(false);
-  // El aviso de «sin lectura de la maquina» solo tiene sentido donde HAY maquina
-  // (ver `avisoSinLecturaMaquina`). En simple / POS 80 / digital no existe por
-  // diseno, y avisar en cada cierre de esas farmacias ensena al operador a ignorar
-  // el aviso que si importa.
-  const modoFacturacion = resolveModoFacturacion(profile);
   const [errorDetails, setErrorDetails] = useState<string | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const [printError, setPrintError] = useState<string | null>(null);
@@ -210,11 +223,16 @@ export default function ZReportDialog({ onClose, mode }: ZReportDialogProps) {
   // El canal se resuelve con una lectura FRESCA antes de decidir (Regla R1):
   // el valor de un chequeo anterior no decide este cierre.
   const resolveChannel = useCallback(async () => {
-    const decision = await resolveTerminalChannel();
+    // Un modo que declara su papel no pregunta por el servicio fiscal: la farmacia ya
+    // eligió con qué emite (mismo criterio que la venta). `null` deja la detección de
+    // siempre, que es lo que `fiscal` necesita.
+    const decision = await resolveTerminalChannel(
+      cierre.canalDeclarado ? { declaredChannel: cierre.canalDeclarado } : {},
+    );
     setChannel(decision.channel);
     setChannelReason(decision.reason);
     return decision;
-  }, []);
+  }, [cierre.canalDeclarado]);
 
   const printOnFiscalMachine = useCallback(async () => {
     setPrintedVia("fiscal");
@@ -345,7 +363,11 @@ export default function ZReportDialog({ onClose, mode }: ZReportDialogProps) {
     // Identidad capturada por la ultima impresion de esta farmacia, SOLO si es de
     // hoy: reusar el serial de un cierre de ayer convertia una carga del libro en
     // un Z de maquina con el numero y el serial viejos.
-    const captureGuardada = readLastZPrint(pharmacyId);
+    //
+    // Un modo que no imprime no reusa identidad de impresion ninguna: un cierre
+    // simple que hoy no imprimio no puede viajar como Z de maquina por una captura
+    // guardada antes de cambiar de modo. Sin captura, el alta deduce `libro`.
+    const captureGuardada = cierre.imprime ? readLastZPrint(pharmacyId) : null;
     const captured =
       captureGuardada?.printedAt &&
       caracasCalendarDate(new Date(captureGuardada.printedAt)) === caracasCalendarDate()
@@ -383,7 +405,7 @@ export default function ZReportDialog({ onClose, mode }: ZReportDialogProps) {
       avisoSinLecturaMaquina(result.maquinaPresente, modoFacturacion),
     );
     setStep("result");
-  }, [pharmacyId, modoFacturacion]);
+  }, [pharmacyId, modoFacturacion, cierre.imprime]);
 
   // S25: un solo botón. Si el papel salió, el cierre se registra solo —el operador no
   // tiene que apretar otro botón para que el libro exista— y el estado del libro decide
@@ -402,7 +424,10 @@ export default function ZReportDialog({ onClose, mode }: ZReportDialogProps) {
     const start = async () => {
       // Ceder el turno: el arranque no puede ser un setState sincrono del efecto.
       await Promise.resolve();
-      if (mode === "print") {
+      // Un modo que no imprime registra directo: el libro se arma con los datos del
+      // sistema, asi que no hay papel que esperar y ningun error de impresora puede
+      // dejar el Z sin registrar (S1, S2, S9).
+      if (mode === "print" && cierre.imprime) {
         // El canal manda: sin servicio fiscal el Z sale por la POS80, y con el
         // servicio vivo sale por la maquina fiscal. Un fallo de la maquina es
         // error con motivo, nunca un Z de POS80 (Regla R7).
@@ -412,7 +437,7 @@ export default function ZReportDialog({ onClose, mode }: ZReportDialogProps) {
       await register();
     };
     void start();
-  }, [dataLoaded, mode, printByChannel, register]);
+  }, [dataLoaded, mode, cierre.imprime, printByChannel, register]);
 
   const [zNumber, setZNumber] = useState("");
   // Montos tal como los imprime el ticket: es la lectura de la máquina cuando el
@@ -589,12 +614,10 @@ export default function ZReportDialog({ onClose, mode }: ZReportDialogProps) {
             </div>
             <div className="min-w-0">
               <h2 className="text-xl font-black text-slate-800 tracking-tight">
-                {mode === "print" ? "Imprimir reporte Z" : "Registrar en libro de ventas"}
+                {!cierre.imprime ? "Reporte Z" : mode === "print" ? "Imprimir reporte Z" : "Registrar en libro de ventas"}
               </h2>
               <p className="text-xs font-bold text-slate-400">
-                {mode === "print"
-                  ? "Imprime el Z y lo registra: se guarda la lectura de la máquina y con eso se arma el libro de venta."
-                  : "Solo registra el Z. No imprime nada."}
+                {mode === "register" ? "Solo registra el Z. No imprime nada." : cierre.descripcion}
               </p>
             </div>
           </div>
@@ -645,18 +668,22 @@ export default function ZReportDialog({ onClose, mode }: ZReportDialogProps) {
             )}
             {channel === "pos80" && (
               <p className="text-[11px] font-bold text-slate-500 bg-slate-50 rounded-xl px-4 py-3 max-w-md">
-                El servicio fiscal no está en esta terminal: el cierre sale por la POS80.
+                {cierre.canalDeclarado === "pos80"
+                  ? "El cierre sale por la POS-58 porque es el modo de facturación de la farmacia."
+                  : "El servicio fiscal no está en esta terminal: el cierre sale por la POS80."}
               </p>
             )}
             <div className="flex flex-wrap justify-center gap-3">
               <button
                 type="button"
-                onClick={() => void printByChannel()}
+                onClick={() => void (cierre.imprime ? printByChannel() : register())}
                 className="px-6 py-3 bg-slate-900 hover:bg-slate-800 text-white rounded-xl font-bold text-sm transition-all"
               >
-                {channel === "pos80"
-                  ? "Reintentar en la POS80"
-                  : "Reintentar en la máquina fiscal"}
+                {!cierre.imprime
+                  ? "Registrar el cierre"
+                  : channel === "pos80"
+                    ? "Reintentar en la POS80"
+                    : "Reintentar en la máquina fiscal"}
               </button>
               <button
                 type="button"
@@ -667,8 +694,9 @@ export default function ZReportDialog({ onClose, mode }: ZReportDialogProps) {
               </button>
             </div>
             <p className="text-[11px] font-bold text-slate-400 max-w-md">
-              Al reintentar se vuelve a detectar el canal de esta terminal. Imprimir el Z tampoco lo
-              registra en el libro de ventas.
+              {cierre.imprime
+                ? "Al reintentar se vuelve a detectar el canal de esta terminal. Imprimir el Z tampoco lo registra en el libro de ventas."
+                : "Al reintentar se registra el cierre con los datos del sistema, sin imprimir nada."}
             </p>
           </div>
         )}
@@ -683,7 +711,9 @@ export default function ZReportDialog({ onClose, mode }: ZReportDialogProps) {
               </p>
               <p className="text-[11px] font-bold text-emerald-600/70 mt-1">
                 {printedVia === "pos80"
-                  ? "Salió por la POS80: el servicio fiscal no está en esta terminal."
+                  ? cierre.canalDeclarado === "pos80"
+                    ? "Salió por la POS-58, como manda el modo de facturación de la farmacia."
+                    : "Salió por la POS80: el servicio fiscal no está en esta terminal."
                   : "Salió por la máquina fiscal."}
               </p>
             </div>
@@ -1036,13 +1066,14 @@ export default function ZReportDialog({ onClose, mode }: ZReportDialogProps) {
                   El cierre quedó registrado, pero su libro de ventas no
                 </p>
                 <p className="text-sm font-bold text-red-800 mt-1">
-                  El papel ya salió: el reporte Z {report.zNumber} está guardado y no se
-                  pierde. Lo que falta son las filas del libro de venta.
+                  {cierre.imprime
+                    ? `El papel ya salió: el reporte Z ${report.zNumber} está guardado y no se pierde. Lo que falta son las filas del libro de venta.`
+                    : `No salió papel, pero el reporte Z ${report.zNumber} está guardado y no se pierde. Lo que falta son las filas del libro de venta.`}
                 </p>
                 <p className="text-[11px] font-bold text-red-700/80 mt-1">
-                  Volvé a registrar este mismo cierre: el sistema reconstruye el libro que
-                  falta. Si sigue pendiente, avisale a la contadora antes de emitir el
-                  período.
+                  {cierre.fuenteLibro === "maquina"
+                    ? "Volvé a registrar este mismo cierre: el sistema rearma el libro que falta. Si sigue pendiente, avisale a la contadora antes de emitir el período."
+                    : "Este cierre no tiene rango fiscal, así que el libro no se puede rearmar desde acá: avisale a la contadora antes de emitir el período."}
                 </p>
               </div>
             )}
@@ -1121,8 +1152,15 @@ export default function ZReportDialog({ onClose, mode }: ZReportDialogProps) {
                     Ventas totales
                   </span>
                   <span className="text-base font-black text-emerald-700">
-                    {formatMoney(report.totalSales)}
+                    {formatMoney(totalDelDia.total)}
                   </span>
+                  {/* `total_sales` es solo el bloque fiscal: en simple y POS 80 vale cero,
+                      asi que la sub-linea dice cuanto del dia fue sin comprobante (S8). */}
+                  {totalDelDia.sinComprobante > 0 && (
+                    <span className="text-[10px] font-bold text-emerald-600/70 block mt-1">
+                      incluye {formatMoney(totalDelDia.sinComprobante)} sin comprobante fiscal
+                    </span>
+                  )}
                 </div>
                 <div className="bg-blue-50 rounded-xl p-3">
                   <span className="text-[10px] font-bold text-blue-600 uppercase tracking-wider block">
@@ -1158,6 +1196,41 @@ export default function ZReportDialog({ onClose, mode }: ZReportDialogProps) {
                 </p>
                 <p className="font-bold text-slate-800">
                   {report.invoices.count} docs · {report.invoices.docFrom} → {report.invoices.docTo}
+                </p>
+                {/* Las anuladas no salen en el papel: si el cierre las calla, el operador
+                    lee un rango que no cuadra y no sabe por que (S8). */}
+                {(report.invoices.anuladasCount ?? 0) > 0 && (
+                  <p className="text-[11px] font-bold text-red-600 mt-1">
+                    Anuladas: {report.invoices.anuladasCount}
+                    {report.invoices.anuladasTotal != null
+                      ? ` · ${formatMoney(report.invoices.anuladasTotal)}`
+                      : ""}
+                  </p>
+                )}
+              </div>
+            )}
+
+            {report.nonFiscalSales && report.nonFiscalSales.count > 0 && (
+              <div className="rounded-2xl border border-slate-200 p-4 text-sm">
+                <p className="text-[10px] font-black text-slate-400 uppercase tracking-wider mb-2">
+                  Sin comprobante fiscal
+                </p>
+                <p className="font-bold text-slate-800">
+                  {report.nonFiscalSales.count} docs
+                  {report.nonFiscalSales.total != null
+                    ? ` · ${formatMoney(report.nonFiscalSales.total)}`
+                    : ""}
+                </p>
+                {(report.nonFiscalSales.anuladasCount ?? 0) > 0 && (
+                  <p className="text-[11px] font-bold text-red-600 mt-1">
+                    Anuladas: {report.nonFiscalSales.anuladasCount}
+                    {report.nonFiscalSales.anuladasTotal != null
+                      ? ` · ${formatMoney(report.nonFiscalSales.anuladasTotal)}`
+                      : ""}
+                  </p>
+                )}
+                <p className="text-[11px] font-bold text-slate-400 mt-1">
+                  {report.nonFiscalSales.docFrom} → {report.nonFiscalSales.docTo}
                 </p>
               </div>
             )}
@@ -1201,7 +1274,11 @@ export default function ZReportDialog({ onClose, mode }: ZReportDialogProps) {
             )}
 
             <p className="text-[11px] font-bold text-slate-400 text-center">
-              No se imprimió nada en esta operación.
+              {mode === "register"
+                ? "No se imprimió nada en esta operación."
+                : cierre.imprime
+                  ? cierre.descripcion
+                  : "No se imprimió nada: el libro se armó con los datos del sistema."}
             </p>
 
             <div className="flex justify-end pt-1">

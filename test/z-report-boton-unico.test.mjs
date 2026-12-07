@@ -6,8 +6,10 @@ import {
 } from "../modules/cash-register/lib/z-report-day-guard.ts";
 import {
   Z_REPAIR_EXIT_LABEL,
+  Z_REPAIR_EXIT_LABEL_SIN_PAPEL,
   zRepairExit,
 } from "../modules/cash-register/lib/z-report-repair-exit.ts";
+import { cierrePorModo } from "../modules/cash-register/lib/z-report-mode.ts";
 
 // S1: el cierre fiscal se dispara desde UN solo boton de la tarjeta.
 //
@@ -43,6 +45,15 @@ function etiqueta(fuente, tag) {
   const fin = fuente.indexOf("/>", inicio);
   assert.notEqual(fin, -1, `el elemento <${tag}> no cierra`);
   return fuente.slice(inicio, fin + 2);
+}
+
+/** Recorta `fuente` desde `desde` hasta `hasta`, ambos incluidos. */
+function recorte(fuente, desde, hasta) {
+  const inicio = fuente.indexOf(desde);
+  assert.notEqual(inicio, -1, `falta el ancla de inicio: ${desde}`);
+  const fin = fuente.indexOf(hasta, inicio + desde.length);
+  assert.notEqual(fin, -1, `falta el cierre: ${hasta}`);
+  return fuente.slice(inicio, fin + hasta.length);
 }
 
 /** Rama de render de la salida "registrar solo el libro", hasta su </button>. */
@@ -139,7 +150,7 @@ test("S1: los dos modales pintan la salida desde la regla compartida", () => {
   ]) {
     assert.match(
       fuente,
-      /const exit = zRepairExit\(mode, onChooseRegister\)/,
+      /const exit = zRepairExit\(mode, onChooseRegister, imprime\)/,
       `${nombre} tiene que recibir la salida ya decidida`,
     );
     const boton = salidaRegistro(fuente);
@@ -263,7 +274,7 @@ test("S2: la regla de la salida vive en un solo lugar", () => {
   ]) {
     assert.match(
       fuente,
-      /const exit = zRepairExit\(mode, onChooseRegister\)/,
+      /const exit = zRepairExit\(mode, onChooseRegister, imprime\)/,
       `${nombre} tiene que recibir la salida ya decidida`,
     );
     assert.doesNotMatch(
@@ -290,6 +301,138 @@ test("S2: cada modal recibe el modo que resolvio la guardia", () => {
     etiqueta(fuente, "ZReportConfirmDialog"),
     /mode=\{confirmZ\}/,
     "la confirmacion tiene que recibir el modo pendiente",
+  );
+});
+
+// --- La bandera "imprime" del cierre (S1, S4, S9) --------------------------
+//
+// La confirmacion del Z y el aviso del dia se abren en TODOS los cierres,
+// incluidos `simple` y `digital`, donde no hay papel, no hay lectura de la
+// maquina y no hay impresion que pueda fallar. Los dos textos afirmaban que el Z
+// ya salio impreso. La bandera sale de la tarjeta con la misma regla del cierre
+// (`cierrePorModo`) y SOLO cambia la copia: que botones se pintan, que operaciones
+// se disparan y cuando la salida de reparacion es `null` no se toca.
+
+const SIN_PAPEL = "Registrar solo en el libro de ventas (este modo no imprime)";
+
+test("S1: la salida de reparacion no dice que salio un papel donde nunca lo hay", () => {
+  const enganche = () => {};
+  const salida = zRepairExit("print", enganche, false);
+
+  assert.deepEqual(salida, { label: SIN_PAPEL, onChooseRegister: enganche });
+  assert.equal(salida.label, Z_REPAIR_EXIT_LABEL_SIN_PAPEL);
+  assert.doesNotMatch(
+    salida.label,
+    /papel del Z ya salió/,
+    "en un modo que no imprime no hay papel que haya salido",
+  );
+  // Si las dos etiquetas fueran la misma, la bandera no cambiaria nada.
+  assert.notEqual(Z_REPAIR_EXIT_LABEL_SIN_PAPEL, Z_REPAIR_EXIT_LABEL);
+});
+
+test("S1: el modo que no imprime no gana ni pierde salidas", () => {
+  // Las condiciones de `null` son las de siempre: la bandera solo elige el texto.
+  assert.equal(zRepairExit("register", () => {}, false), null);
+  assert.equal(zRepairExit("print", undefined, false), null);
+  // Y el default sigue siendo el papel: un llamador que no pasa la bandera no cambia.
+  assert.equal(zRepairExit("print", () => {}).label, Z_REPAIR_EXIT_LABEL);
+  assert.equal(zRepairExit("print", () => {}, true).label, Z_REPAIR_EXIT_LABEL);
+});
+
+test("S1/S4: la tarjeta deriva el papel de la misma regla que el dialogo del Z", () => {
+  const fuente = card();
+
+  assert.match(
+    fuente,
+    /import \{ cierrePorModo \} from "@\/modules\/cash-register\/lib\/z-report-mode"/,
+    "la tarjeta no puede tener su propia copia de la regla del cierre",
+  );
+  assert.match(
+    fuente,
+    /import \{ resolveModoFacturacion \} from "@\/modules\/auth\/api\/auth.services"/,
+    "el modo se resuelve con la funcion del perfil, igual que el dialogo del Z",
+  );
+  assert.match(
+    fuente,
+    /const cierreZ = cierrePorModo\(resolveModoFacturacion\(perfil\)\)/,
+    "la tarjeta tiene que calcular el cierre de la farmacia una sola vez",
+  );
+  assert.match(
+    etiqueta(fuente, "ZReportConfirmDialog"),
+    /imprime=\{cierreZ\.imprime\}/,
+    "la confirmacion tiene que saber si esta farmacia imprime",
+  );
+  assert.match(
+    etiqueta(fuente, "ZReportDayWarningDialog"),
+    /imprime=\{cierreZ\.imprime\}/,
+    "el aviso del dia tambien",
+  );
+  // La regla que se consume: papel solo donde el modo lo declara.
+  assert.equal(cierrePorModo("pos80").imprime, true, "en pos80 sin papel no hay cierre (S4)");
+  assert.equal(cierrePorModo("simple").imprime, false, "simple no imprime (S1)");
+  assert.equal(cierrePorModo("digital").imprime, false, "digital no imprime (S1)");
+});
+
+test("S1: los dos modales preguntan si su farmacia imprime", () => {
+  for (const [nombre, fuente] of [
+    ["la confirmacion", confirmacion()],
+    ["el aviso", aviso()],
+  ]) {
+    assert.match(fuente, /imprime\?: boolean/, `${nombre} no recibe la bandera del cierre`);
+    assert.match(fuente, /imprime = true/, `${nombre} tiene que imprimir por defecto`);
+    assert.match(
+      fuente,
+      /const exit = zRepairExit\(mode, onChooseRegister, imprime\)/,
+      `${nombre} tiene que pasarle la bandera a la salida de reparacion`,
+    );
+  }
+});
+
+test("S1: la confirmacion no promete papel en un modo que no imprime", () => {
+  const fuente = confirmacion();
+
+  // La copia sin papel dice lo que pasa de verdad: registra y no imprime nada.
+  const sinPapel = recorte(fuente, "const COPY_SIN_PAPEL", "};");
+  assert.match(sinPapel, /no se imprime nada/);
+  assert.match(sinPapel, /no hay papel que se pueda deshacer/);
+  assert.doesNotMatch(sinPapel, /se imprime y se registra/);
+  assert.doesNotMatch(sinPapel, /lectura de la máquina/);
+  assert.doesNotMatch(sinPapel, /La impresión no se puede deshacer/);
+
+  // Y solo pisa la copia del modo que imprime: `register` queda como esta.
+  assert.match(
+    fuente,
+    /const copy = mode === "print" && !imprime \? \{ \.\.\.COPY\[mode\], \.\.\.COPY_SIN_PAPEL \} : COPY\[mode\]/,
+    "la copia sin papel tiene que reemplazar solo la del modo que imprime",
+  );
+
+  // El texto del papel sigue intacto (S4, S6).
+  const conPapel = recorte(fuente, "print: {", 'confirm: "Sí, sacar el reporte Z"');
+  assert.match(conPapel, /se imprime y se registra en el mismo paso/);
+  assert.match(conPapel, /La impresión no se puede deshacer/);
+});
+
+test("S1: el aviso del dia no dice que salio papel en un modo que no imprime", () => {
+  const fuente = aviso();
+
+  assert.match(
+    fuente,
+    /function matchReason\(\s*result: ZReportDayGuardResult,\s*imprime: boolean,?\s*\)/,
+    "la razon del aviso tiene que saber si esta farmacia imprime",
+  );
+  assert.match(fuente, /const reason = matchReason\(result, imprime\);/);
+
+  // La rama con papel sigue diciendo lo de siempre (S6)...
+  assert.match(
+    fuente,
+    /imprime\s*\?\s*"El Z que ya existe hoy salió por esta misma máquina fiscal\."\s*:\s*"El Z que ya existe hoy se registró desde esta misma caja\."/,
+    "la razon de la maquina fiscal no puede perder su texto ni quedarse sin rama sin papel",
+  );
+  // ...y la del cierre que no imprime no puede afirmar que salio un papel.
+  assert.match(
+    fuente,
+    /imprime\s*\?\s*"El Z del día salió por la POS80[^"]*"\s*:\s*"El Z del día se registró sin papel[^"]*"/,
+    "en un modo que no imprime no puede decirse que el Z salio por la POS80",
   );
 });
 

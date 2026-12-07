@@ -25,17 +25,39 @@ interface ZReportDayWarningDialogProps {
    * la operacion que evita un segundo papel.
    */
   onChooseRegister?: () => void;
+  /**
+   * Si el cierre de esta farmacia saca papel. `false` en `simple` y `digital`,
+   * donde no se imprime nada: ahí no puede decirse que el Z ya salió impreso ni
+   * que reintentar vuelve a imprimir. Por defecto `true`.
+   */
+  imprime?: boolean;
 }
 
-function matchReason(result: ZReportDayGuardResult): string | null {
+/**
+ * Por qué el día ya está cerrado, con el texto que corresponde a este cierre.
+ *
+ * Las dos ramas que nombran un papel (el serial de la máquina y el Z que salió por
+ * la POS80) solo son ciertas en un modo que imprime. En `simple` y `digital` el Z
+ * del día se registró con los datos del sistema y nunca hubo papel: decirle al
+ * operador que «salió por esta misma máquina fiscal» o «salió por la POS80» es
+ * describir un hecho que no ocurrió, en el aviso que justamente tiene que hacerle
+ * entender qué pasó (S1, S9).
+ */
+function matchReason(result: ZReportDayGuardResult, imprime: boolean): string | null {
   if (result.matchedBy === "serial") {
-    return "El Z que ya existe hoy salió por esta misma máquina fiscal.";
+    return imprime
+      ? "El Z que ya existe hoy salió por esta misma máquina fiscal."
+      : "El Z que ya existe hoy se registró desde esta misma caja.";
   }
   if (result.matchedBy === "fallback") {
-    return "El Z del día salió por la POS80 porque la máquina fiscal no respondió: el día ya quedó cerrado.";
+    return imprime
+      ? "El Z del día salió por la POS80 porque la máquina fiscal no respondió: el día ya quedó cerrado."
+      : "El Z del día se registró sin papel, con los datos del sistema: el día ya quedó cerrado.";
   }
   if (result.matchedBy === "pharmacy") {
-    return "No se pudo identificar esta máquina fiscal, así que se comparó contra todos los reportes Z del día de la farmacia.";
+    return imprime
+      ? "No se pudo identificar esta máquina fiscal, así que se comparó contra todos los reportes Z del día de la farmacia."
+      : "No se pudo identificar esta caja, así que se comparó contra todos los reportes Z del día de la farmacia.";
   }
   return null;
 }
@@ -46,15 +68,16 @@ export default function ZReportDayWarningDialog({
   onCancel,
   onConfirm,
   onChooseRegister,
+  imprime = true,
 }: ZReportDayWarningDialogProps) {
   // La salida "solo registrar el libro" viene decidida y se ofrece tambien
   // aca: el aviso "ya hay un Z hoy" es justo el caso donde hace falta.
-  const exit = zRepairExit(mode, onChooseRegister);
+  const exit = zRepairExit(mode, onChooseRegister, imprime);
   const unverified = result.status === "unverified";
   // El dia esta en el libro pero esta caja no imprimio: acusar "ya se emitio un
   // Z" es falso, y el operador tiene que poder decidir con el dato real.
   const bookOnly = !unverified && result.bookOnly;
-  const reason = matchReason(result);
+  const reason = matchReason(result, imprime);
   const nextAction = mode === "print" ? "emitir el segundo Z" : "registrar otro Z";
 
   return (

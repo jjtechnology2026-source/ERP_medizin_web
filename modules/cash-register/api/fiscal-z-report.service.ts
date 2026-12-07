@@ -206,6 +206,14 @@ function parseDocRange(val: unknown): ZReportDocRange | null {
     total: m["total"] != null ? readDouble(m["total"]) : null,
     docFrom: readString(m["doc_from"] ?? m["docFrom"]),
     docTo: readString(m["doc_to"] ?? m["docTo"]),
+    anuladasCount:
+      m["anuladas_count"] != null || m["anuladasCount"] != null
+        ? readInt(m["anuladas_count"] ?? m["anuladasCount"])
+        : null,
+    anuladasTotal:
+      m["anuladas_total"] != null || m["anuladasTotal"] != null
+        ? readDouble(m["anuladas_total"] ?? m["anuladasTotal"])
+        : null,
   };
 }
 
@@ -242,6 +250,7 @@ function parseCreatedZReport(raw: unknown): CreatedZReport | null {
     invoices: parseDocRange(m["invoices"]),
     creditNotes: parseDocRange(m["credit_notes"] ?? m["creditNotes"]),
     debitNotes: parseDocRange(m["debit_notes"] ?? m["debitNotes"]),
+    nonFiscalSales: parseDocRange(m["non_fiscal_sales"] ?? m["nonFiscalSales"]),
     taxWithholdingsCount: withholdingsCount,
     libroEstado: parseLibroEstado(m["libro_estado"] ?? m["libroEstado"]),
     maquina: parseMaquina(m["maquina"]),
@@ -325,6 +334,33 @@ function extractErrorMessage(rawData: unknown, fallback: string): { message: str
   return { message, details };
 }
 
+/**
+ * Bloque «sin comprobante fiscal» del listado.
+ *
+ * El listado publica la forma plana (`non_fiscal_sales_count`/`non_fiscal_sales_total`)
+ * y el alta publica el bloque anidado. Se aceptan las dos, y gana la que sirve: el
+ * bloque anidado es el mismo que publica el alta (trae el rango y las anulaciones)
+ * y se usa cuando declaró su total. La forma plana solo se acepta COMPLETA: un
+ * conteo sin total armaría un bloque que subestima el día en silencio (el total
+ * caería en cero), y es peor no informarlo.
+ *
+ * Sin ninguna de las dos no se inventa un bloque: el historial muestra el total
+ * fiscal de siempre, que es el único dato que hay.
+ */
+function parseNonFiscalSales(m: Record<string, unknown>): ZReportDocRange | null {
+  const bloque = parseDocRange(m["non_fiscal_sales"] ?? m["nonFiscalSales"]);
+  if (bloque && (bloque.total != null || bloque.count === 0)) return bloque;
+  if (m["non_fiscal_sales_count"] != null && m["non_fiscal_sales_total"] != null) {
+    return {
+      count: readInt(m["non_fiscal_sales_count"]),
+      total: readDouble(m["non_fiscal_sales_total"]),
+      docFrom: "",
+      docTo: "",
+    };
+  }
+  return bloque;
+}
+
 function parsePresentZReportFull(raw: unknown): CreatedZReport | null {
   const m = readMap(raw);
   if (!m) return null;
@@ -370,6 +406,10 @@ function parsePresentZReportFull(raw: unknown): CreatedZReport | null {
     maquina: null,
     sistema: null,
     diferencia: null,
+    // El listado puede traer el bloque anidado o la forma plana: `parseNonFiscalSales`
+    // prefiere el bloque (el mismo que publica el alta) y conserva la forma plana
+    // mientras el backend companion no publique el bloque.
+    nonFiscalSales: parseNonFiscalSales(m),
     raw: m,
   };
 }

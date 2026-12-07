@@ -26,6 +26,13 @@ interface ZReportConfirmDialogProps {
    * dialogo directo.
    */
   onChooseRegister?: () => void;
+  /**
+   * Si el cierre de esta farmacia saca papel. `false` en `simple` y `digital`,
+   * donde no se imprime nada, no hay lectura de la máquina y no existe papel que
+   * se pueda deshacer. Por defecto `true`: un llamador que no lo pase se comporta
+   * exactamente como antes.
+   */
+  imprime?: boolean;
 }
 
 const COPY: Record<
@@ -53,16 +60,38 @@ const COPY: Record<
   },
 };
 
+/**
+ * Los tres textos que cambian cuando el cierre NO saca papel (`simple`, `digital`).
+ *
+ * `COPY.print` describe un cierre que imprime y guarda la lectura de la máquina. En
+ * esos dos modos no hay papel, no hay lectura de máquina y no hay impresión que
+ * deshacer, pero este modal se abre en cada cierre igual: la copia de arriba le
+ * contaba al operador un papel que nunca salió (S1, S9). Se reemplazan solo `does`,
+ * `doesNot` y `warning`; el resto del modal dice lo mismo en los dos casos.
+ */
+const COPY_SIN_PAPEL: { does: string; doesNot: string; warning: string } = {
+  does: "El reporte Z se registra con los datos que el sistema ya tiene: no se imprime nada y no se toca la máquina fiscal. Con esa información se arma el libro de venta.",
+  doesNot:
+    "No cierra la sesión de caja: la caja sigue trabajando. Si el libro no se puede escribir, el cierre queda con el libro pendiente y se avisa.",
+  warning:
+    "Este cierre no imprime: no hay papel que se pueda deshacer. Si el Z del día ya salió en otra caja de la farmacia, no lo saques de nuevo.",
+};
+
 export default function ZReportConfirmDialog({
   mode,
   onCancel,
   onConfirm,
   onChooseRegister,
+  imprime = true,
 }: ZReportConfirmDialogProps) {
-  const copy = COPY[mode];
-  // La salida de reparacion viene decidida: se ofrece en este modal y en el
-  // aviso del dia con la misma regla, para que no se desincronicen.
-  const exit = zRepairExit(mode, onChooseRegister);
+  // En los modos que no imprimen, los tres textos del cierre describen otra cosa:
+  // no hay papel, no hay lectura de máquina y no hay impresión que deshacer. Solo
+  // se reemplazan esos tres; el título, el subtítulo, el botón de confirmar y todo
+  // el camino de `register` quedan igual.
+  const copy = mode === "print" && !imprime ? { ...COPY[mode], ...COPY_SIN_PAPEL } : COPY[mode];
+  // La salida de reparación viene decidida: se ofrece en este modal y en el
+  // aviso del día con la misma regla, para que no se desincronicen.
+  const exit = zRepairExit(mode, onChooseRegister, imprime);
   const Icon = mode === "print" ? HiOutlineDocumentReport : HiOutlineBookOpen;
 
   return (
