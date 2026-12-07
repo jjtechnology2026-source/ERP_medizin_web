@@ -227,6 +227,22 @@ libro; la reconstrucción pasaba lista vacía y el guard rechazaba el cierre. Co
 dos caminos escriben el mismo conjunto. El rechazo por notas queda sólo en el camino de
 rango fiscal.
 
+L12 (verificación final, 2026-12-06): el verificador confirmó S12 y S14 en los seis
+casos que enumeró —día plano, día con anulada, día con nota, documento fiscal de otra
+caja, día mixto y primer cierre con piso ilimitado— y reprodujo el rechazo del caso
+roto. Dos avisos, **no corregidos a propósito**:
+
+1. Un cierre que declara un rango fiscal usable **y** ventas sin comprobante se rearma
+   por intervalo, y su libro puede traer un documento fiscal más que el que escribió el
+   alta. No se toca: en ese caso el alta escribió **menos** filas de las que declara su
+   propio bloque, así que el rearme es el que coincide con la declaración. Forzar al
+   rearme a reproducir un libro corto sería copiar el defecto. El disparador pide un
+   rango fiscal escrito a mano en una farmacia con ventas sin comprobante.
+2. Un libro con **al menos una fila** se da por completo sin corroborar la cantidad, así
+   que perder sólo la fila de una nota no tiene salida. El alta escribe las filas en una
+   sola operación, así que la pérdida parcial no tiene un camino conocido que la
+   produzca.
+
 L4 (diagnóstico, 2026-12-06): el flujo del Z nunca consulta `modoFacturacion`
 (`ZReportDialog.tsx` resuelve sólo canal detectado) y el registro está atado a
 `step === "printed"` (`:392-396`), así que un fallo de impresión impide el alta.
