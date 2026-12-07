@@ -368,3 +368,114 @@ test("S4: el aviso de exito de la POS-58 no afirma el estado del servicio fiscal
   assert.match(aviso, /cierre\.canalDeclarado === "pos80"/);
   assert.match(aviso, /como manda el modo de facturación de la farmacia/);
 });
+
+// T11/S13: el HISTORIAL del Z. El resultado del cierre ya muestra el total del dia,
+// pero el historial seguia pintando `totalSales` —el bloque fiscal— como «Ventas
+// totales»: un cierre de una farmacia `simple`/`pos80`/`digital` se leia «Bs 0,00»
+// en un dia que si vendio. La regla ya existe (`totalDelDiaZ`); lo que estos casos
+// protegen es que el historial la USE, en el detalle y en las dos filas del listado,
+// y que ninguna vuelva al campo fiscal crudo.
+const historial = () => leer("../modules/cash-register/components/ZReportHistoryDialog.tsx");
+
+test("T11: el detalle del historial muestra el total del dia, no el bloque fiscal", () => {
+  const fuente = historial();
+
+  assert.match(
+    fuente,
+    /import \{ totalDelDiaZ \} from "@\/modules\/cash-register\/lib\/z-report"/,
+    "el historial tiene que reusar la regla del total del dia, no escribir otra suma",
+  );
+  assert.match(
+    fuente,
+    /const totalDelDia = useMemo\(\(\) => totalDelDiaZ\(selectedReport \?\? \{\}\), \[selectedReport\]\)/,
+    "el total del dia se resuelve una sola vez, desde el cierre abierto",
+  );
+
+  const tarjeta = recorte(fuente, "Ventas totales", "</div>");
+  assert.match(
+    tarjeta,
+    /formatMoney\(totalDelDia\.total\)/,
+    "la tarjeta verde tiene que mostrar lo que se vendio en el dia (fiscal + sin comprobante)",
+  );
+  assert.doesNotMatch(
+    tarjeta,
+    /selectedReport\.totalSales/,
+    "total_sales es solo el bloque fiscal: en simple y POS 80 vale cero",
+  );
+  assert.match(
+    tarjeta,
+    /totalDelDia\.sinComprobante > 0/,
+    "el desglose sin comprobante solo aparece si hubo ventas de ese tipo",
+  );
+  assert.match(
+    tarjeta,
+    /incluye \{formatMoney\(totalDelDia\.sinComprobante\)\} sin comprobante fiscal/,
+    "misma frase que la pantalla del cierre, para que el historial se lea igual",
+  );
+});
+
+test("T11: las dos filas del listado arman su total con la regla del dia", () => {
+  const fuente = historial();
+
+  assert.doesNotMatch(
+    fuente,
+    /formatMoney\((r|selectedReport)\.totalSales\)/,
+    "ninguna fila puede pintar el campo fiscal crudo como total de ventas",
+  );
+  assert.equal(
+    (fuente.match(/formatMoney\(totalDelDiaZ\(r\)\.total\)/g) ?? []).length,
+    2,
+    "la tarjeta del telefono y la fila de la tabla tienen que usar la regla del dia",
+  );
+});
+
+// El bloque sin comprobante puede no llegar todavia (el listado no lo publica hasta
+// que el backend lo acompañe). Faltar no puede convertirse en un cero inventado ni
+// en un total sin explicacion: las anulaciones se leen del bloque, guardadas.
+test("T11: las anulaciones del historial se leen del bloque sin comprobante", () => {
+  const fuente = historial();
+  const bloque = recorte(
+    fuente,
+    "{selectedReport.nonFiscalSales && selectedReport.nonFiscalSales.count > 0 && (",
+    "(selectedReport.creditNotes || selectedReport.debitNotes",
+  );
+
+  assert.match(
+    bloque,
+    /\(selectedReport\.nonFiscalSales\.anuladasCount \?\? 0\) > 0/,
+    "sin anulaciones no se muestra la linea, y sin bloque no se inventa un cero",
+  );
+  assert.match(bloque, /Anuladas: \{selectedReport\.nonFiscalSales\.anuladasCount\}/);
+  assert.match(
+    bloque,
+    /selectedReport\.nonFiscalSales\.anuladasTotal != null/,
+    "el monto anulado es opcional: se muestra solo si el backend lo pudo derivar",
+  );
+  assert.match(bloque, /formatMoney\(selectedReport\.nonFiscalSales\.anuladasTotal\)/);
+});
+
+// El present del listado es plano y no trae el bloque; el alta si. El parser tiene
+// que entender el anidado cuando llegue y conservar la forma plana que publica hoy,
+// porque el backend companion puede no estar.
+test("T11: el parser del listado entiende el bloque anidado y conserva la forma plana", () => {
+  const servicio = leer("../modules/cash-register/api/fiscal-z-report.service.ts");
+
+  assert.match(
+    servicio,
+    /nonFiscalSales: parseNonFiscalSales\(m\)/,
+    "el listado tiene que resolver el bloque con la regla unica del parser",
+  );
+
+  const bloque = recorte(servicio, "function parseNonFiscalSales(", "\n}");
+  assert.match(
+    bloque,
+    /parseDocRange\(m\["non_fiscal_sales"\] \?\? m\["nonFiscalSales"\]\)/,
+    "el bloque anidado es el mismo que publica el alta: se acepta snake y camel",
+  );
+  assert.match(bloque, /m\["non_fiscal_sales_count"\]/, "la forma plana que se publica hoy se perdio");
+  assert.match(bloque, /m\["non_fiscal_sales_total"\]/, "la forma plana que se publica hoy se perdio");
+  assert.ok(
+    bloque.indexOf('m["non_fiscal_sales"]') < bloque.indexOf('m["non_fiscal_sales_count"]'),
+    "el bloque anidado tiene que intentarse primero: trae el rango y las anulaciones",
+  );
+});

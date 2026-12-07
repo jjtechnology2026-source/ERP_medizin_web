@@ -94,6 +94,46 @@ test("S8: el redondeo no arrastra centavos al sumar los dos bloques", () => {
   assert.equal(total.total, 100.3);
 });
 
+// T11/S13: el historial del Z. Cada fila del listado muestra «Total ventas» y el
+// listado publica `total_sales`, que es SOLO el bloque fiscal: un cierre `simple` se
+// leia como «Bs 0,00» en un dia que si vendio. La fila arma su total con la misma
+// regla del cierre (`totalDelDiaZ`), asi que con el bloque sin comprobante publicado
+// muestra el dia completo y sin el bloque degrada al fiscal de siempre. Ningun caso
+// puede dar `NaN` ni inventar un monto sin comprobante.
+
+test("S13: una fila del historial con solo el bloque fiscal muestra el total fiscal", () => {
+  const fila = { id: "z-1", fiscalDate: "2026-12-06", zNumber: 12, totalSales: 980, invoiceCount: 4 };
+  assert.deepEqual(totalDelDiaZ(fila), { fiscal: 980, sinComprobante: 0, total: 980 });
+});
+
+test("S13: una fila con el bloque sin comprobante muestra el total del dia", () => {
+  const fila = { id: "z-2", fiscalDate: "2026-12-06", zNumber: 13, totalSales: 0, nonFiscalSales: { count: 3, total: 1250.5 } };
+  assert.deepEqual(totalDelDiaZ(fila), { fiscal: 0, sinComprobante: 1250.5, total: 1250.5 });
+  // Con los dos bloques el dia los suma: ninguno tape al otro.
+  assert.equal(totalDelDiaZ({ ...fila, totalSales: 100 }).total, 1350.5);
+});
+
+// El bloque todavia puede no llegar (el listado no lo publica hasta que el backend
+// lo acompañe). Faltar no puede romper la fila ni fabricar plata: cae al fiscal.
+test("S13: sin el bloque, el total de la fila nunca es NaN ni inventa un monto", () => {
+  const filas = [
+    {},
+    { totalSales: null },
+    { totalSales: undefined, nonFiscalSales: null },
+    { totalSales: null, nonFiscalSales: { total: null } },
+    { totalSales: "no es un numero", nonFiscalSales: { total: undefined } },
+  ];
+  for (const fila of filas) {
+    const total = totalDelDiaZ(fila);
+    const detalle = JSON.stringify(fila);
+    assert.ok(Number.isFinite(total.fiscal), `${detalle}: el bloque fiscal no es un numero`);
+    assert.ok(Number.isFinite(total.sinComprobante), `${detalle}: el bloque sin comprobante no es un numero`);
+    assert.ok(Number.isFinite(total.total), `${detalle}: el total del dia no es un numero`);
+    assert.equal(total.sinComprobante, 0, `${detalle}: se invento un monto sin comprobante`);
+    assert.equal(total.total, total.fiscal, `${detalle}: el total del dia se separo del fiscal sin bloque`);
+  }
+});
+
 // `resolveModoFacturacion` es total: siempre devuelve uno de los cuatro modos. La
 // salida de abajo es defensiva para un quinto modo que el backend pudiera adelantar,
 // y tiene que caer del lado que MÁS papel saca, no del que menos: un modo que no

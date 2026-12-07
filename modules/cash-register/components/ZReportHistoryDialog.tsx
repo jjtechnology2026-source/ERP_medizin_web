@@ -1,5 +1,5 @@
 "use client";
-import { useState, useEffect, useCallback, useSyncExternalStore } from "react";
+import { useState, useEffect, useCallback, useMemo, useSyncExternalStore } from "react";
 import {
   HiOutlineXCircle,
   HiOutlineDocumentReport,
@@ -10,6 +10,7 @@ import { useAuthStore } from "@/modules/auth/store/useAuthStore";
 import RecordCard from "@/components/ui/record-card";
 import { fiscalZReportService } from "@/modules/cash-register/api/fiscal-z-report.service";
 import { isFallbackZ } from "@/modules/cash-register/lib/fiscal-fallback";
+import { totalDelDiaZ } from "@/modules/cash-register/lib/z-report";
 import type { ZReportListItem, CreatedZReport } from "@/modules/cash-register/types/fiscal-z-report.types";
 
 interface ZReportHistoryDialogProps {
@@ -127,6 +128,11 @@ export default function ZReportHistoryDialog({ onClose }: ZReportHistoryDialogPr
     setDetailError("");
   }, []);
 
+  // `total_sales` del cierre es solo el bloque fiscal: en una farmacia `simple`,
+  // `pos80` o `digital` vale cero aunque el dia haya vendido, asi que el historial
+  // mostraba «Bs 0,00». El total del dia se arma con la regla del cierre (S13).
+  const totalDelDia = useMemo(() => totalDelDiaZ(selectedReport ?? {}), [selectedReport]);
+
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm p-4">
       <div className="bg-white rounded-3xl shadow-2xl w-full max-w-4xl max-h-[90vh] max-lg:overflow-x-hidden overflow-y-auto">
@@ -197,7 +203,14 @@ export default function ZReportHistoryDialog({ onClose }: ZReportHistoryDialogPr
               <div className="grid grid-cols-2 gap-3">
                 <div className="bg-emerald-50 rounded-xl p-3">
                   <span className="text-[10px] font-bold text-emerald-600 uppercase tracking-wider block">Ventas totales</span>
-                  <span className="text-base font-black text-emerald-700">{formatMoney(selectedReport.totalSales)}</span>
+                  <span className="text-base font-black text-emerald-700">{formatMoney(totalDelDia.total)}</span>
+                  {/* Misma sub-linea que la pantalla del cierre: cuanto del dia fue sin
+                      comprobante fiscal (S13). Sin el bloque no aparece. */}
+                  {totalDelDia.sinComprobante > 0 && (
+                    <span className="text-[10px] font-bold text-emerald-600/70 block mt-1">
+                      incluye {formatMoney(totalDelDia.sinComprobante)} sin comprobante fiscal
+                    </span>
+                  )}
                 </div>
                 <div className="bg-blue-50 rounded-xl p-3">
                   <span className="text-[10px] font-bold text-blue-600 uppercase tracking-wider block">Base imponible</span>
@@ -222,6 +235,35 @@ export default function ZReportHistoryDialog({ onClose }: ZReportHistoryDialogPr
                 <p className="font-bold text-slate-800">
                   {selectedReport.invoices.count} docs · {selectedReport.invoices.docFrom} → {selectedReport.invoices.docTo}
                 </p>
+              </div>
+            )}
+
+            {/* El bloque puede no llegar: el present del listado todavia no lo publica.
+                Sin bloque no se muestra nada — no un cero inventado. */}
+            {selectedReport.nonFiscalSales && selectedReport.nonFiscalSales.count > 0 && (
+              <div className="rounded-2xl border border-slate-200 p-4 text-sm">
+                <p className="text-[10px] font-black text-slate-400 uppercase tracking-wider mb-2">
+                  Sin comprobante fiscal
+                </p>
+                <p className="font-bold text-slate-800">
+                  {selectedReport.nonFiscalSales.count} docs
+                  {selectedReport.nonFiscalSales.total != null
+                    ? ` · ${formatMoney(selectedReport.nonFiscalSales.total)}`
+                    : ""}
+                </p>
+                {(selectedReport.nonFiscalSales.anuladasCount ?? 0) > 0 && (
+                  <p className="text-[11px] font-bold text-red-600 mt-1">
+                    Anuladas: {selectedReport.nonFiscalSales.anuladasCount}
+                    {selectedReport.nonFiscalSales.anuladasTotal != null
+                      ? ` · ${formatMoney(selectedReport.nonFiscalSales.anuladasTotal)}`
+                      : ""}
+                  </p>
+                )}
+                {(selectedReport.nonFiscalSales.docFrom || selectedReport.nonFiscalSales.docTo) && (
+                  <p className="text-[11px] font-bold text-slate-400 mt-1">
+                    {selectedReport.nonFiscalSales.docFrom} → {selectedReport.nonFiscalSales.docTo}
+                  </p>
+                )}
               </div>
             )}
 
@@ -325,7 +367,7 @@ export default function ZReportHistoryDialog({ onClose }: ZReportHistoryDialogPr
                     }
                     subtitle={formatDate(r.fiscalDate)}
                     fields={[
-                      { label: "Total ventas", value: formatMoney(r.totalSales), emphasis: "strong" },
+                      { label: "Total ventas", value: formatMoney(totalDelDiaZ(r).total), emphasis: "strong" },
                       { label: "Facturas", value: r.invoiceCount != null ? r.invoiceCount : "—" },
                     ]}
                     actions={
@@ -387,7 +429,7 @@ export default function ZReportHistoryDialog({ onClose }: ZReportHistoryDialogPr
                             />
                           )}
                         </td>
-                        <td className="p-4 text-right font-bold text-emerald-600">{formatMoney(r.totalSales)}</td>
+                        <td className="p-4 text-right font-bold text-emerald-600">{formatMoney(totalDelDiaZ(r).total)}</td>
                         <td className="p-4 text-right font-bold text-slate-700">
                           {r.invoiceCount != null ? r.invoiceCount : "—"}
                         </td>
