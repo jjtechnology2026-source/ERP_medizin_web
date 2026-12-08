@@ -8,6 +8,7 @@ import {
 } from "react-icons/hi";
 import { useAuthStore } from "@/modules/auth/store/useAuthStore";
 import RecordCard from "@/components/ui/record-card";
+import { buildDateRangeParams } from "@/modules/core/utils/date";
 import { fiscalZReportService } from "@/modules/cash-register/api/fiscal-z-report.service";
 import { isFallbackZ } from "@/modules/cash-register/lib/fiscal-fallback";
 import { totalDelDiaZ } from "@/modules/cash-register/lib/z-report";
@@ -92,10 +93,15 @@ export default function ZReportHistoryDialog({ onClose }: ZReportHistoryDialogPr
     if (!pharmacyId) return;
     setLoading(true);
     setError("");
+    // «Día» mode: `reportes_z` compara el DÍA de `fiscal_date` (que se guarda como
+    // etiqueta Caracas a 00:00Z) contra el string recibido, así que el request
+    // lleva el `YYYY-MM-DD` tal cual, armado por el constructor único. Sin defaults:
+    // abrir el historial no debe esconder los Z de días anteriores.
+    const range = buildDateRangeParams({ desde: fechaDesde, hasta: fechaHasta }, "day");
     const result = await fiscalZReportService.fetchZReportList({
       idPharmacy: pharmacyId,
-      fechaDesde: fechaDesde || undefined,
-      fechaHasta: fechaHasta || undefined,
+      fechaDesde: range.start || undefined,
+      fechaHasta: range.end || undefined,
     });
     if (!result.success) {
       setError(result.message);

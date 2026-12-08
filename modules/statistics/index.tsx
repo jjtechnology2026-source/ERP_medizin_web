@@ -6,10 +6,7 @@ import { useAuthStore } from "@/modules/auth/store/useAuthStore";
 import { useCurrencyStore } from "@/modules/core/store/currency.store";
 import { Order } from "@/modules/orders/types/orders";
 import type { SearchOrdersReturn } from "@/modules/orders/hooks/useOrders";
-import {
-  businessDayStartIso,
-  businessDayEndIso,
-} from "@/modules/core/utils/date";
+import { buildDateRangeParams } from "@/modules/core/utils/date";
 import StatisticsCardList from "./components/StatisticsCardList";
 
 interface StatProduct {
@@ -156,11 +153,14 @@ export default function StatisticsPage() {
     if (profile?.pharmacyId && profile.pharmacyId !== "undefined" && profile.pharmacyId !== "null") {
       cleanParams.id_pharmacy = profile.pharmacyId;
     }
-    if (dateStart) {
-      cleanParams["date.start"] = businessDayStartIso(dateStart);
+    // Mismo endpoint que la lista de órdenes (`search_orders_scope_sql`), cuyo
+    // filtro es `date >= $start AND date < $end`: borde exclusivo.
+    const range = buildDateRangeParams({ desde: dateStart, hasta: dateEnd }, "exclusive");
+    if (range.start) {
+      cleanParams["date.start"] = range.start;
     }
-    if (dateEnd) {
-      cleanParams["date.end"] = businessDayEndIso(dateEnd);
+    if (range.end) {
+      cleanParams["date.end"] = range.end;
     }
     return new URLSearchParams(cleanParams).toString();
   }, [profile?.id_group, profile?.pharmacyId, dateStart, dateEnd]);

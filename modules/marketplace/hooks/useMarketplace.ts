@@ -4,10 +4,7 @@ import { useMqttOrders } from "../providers/MqttOrdersProvider";
 import { useApiQuery } from "@/modules/core/hooks/useApi";
 import { useProductsStore } from "@/modules/products/store/products.store";
 import { Order } from "@/modules/orders/types/orders";
-import {
-  businessDayStartIso,
-  businessDayEndIso,
-} from "@/modules/core/utils/date";
+import { buildDateRangeParams } from "@/modules/core/utils/date";
 
 export function useMarketplaceOrders(initialSelectedOrderId?: string) {
   const { profile } = useAuthStore();
@@ -53,12 +50,19 @@ export function useMarketplaceOrders(initialSelectedOrderId?: string) {
   const queryParams = useMemo(() => {
     if (!profile?.id_group) return "";
 
+    // `/admin/Orders/SearchOrders` compara `date < $end` (borde exclusivo), igual
+    // que el listado de órdenes: se arma con el constructor único.
+    const range = buildDateRangeParams(
+      { desde: filters.date_start, hasta: filters.date_end },
+      "exclusive",
+    );
+
     return new URLSearchParams({
       id_group: profile.id_group,
       id_pharmacy: profile.pharmacyId || "",
       ...(filters.status && { status: filters.status }),
-      ...(filters.date_start && { "date.start": businessDayStartIso(filters.date_start) }),
-      ...(filters.date_end && { "date.end": businessDayEndIso(filters.date_end) }),
+      ...(range.start && { "date.start": range.start }),
+      ...(range.end && { "date.end": range.end }),
     }).toString();
   }, [profile, filters.status, filters.date_start, filters.date_end]);
 

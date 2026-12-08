@@ -1,12 +1,12 @@
-import { daysAgoStr, localDateStr } from "@/modules/core/utils/date";
+import { dayStrAddDays, dayStrWeekday, localDayStr } from "@/modules/core/utils/date";
 
 /** The date shortcuts of the invoices filter sheet on a phone (T5). */
 export type FacturaDatePreset = "today" | "yesterday" | "week" | "month";
 
 export interface FacturaDateRange {
-  /** `YYYY-MM-DD` local calendar day. Empty means "no lower bound". */
+  /** `YYYY-MM-DD` Caracas calendar day. Empty means "no lower bound". */
   desde: string;
-  /** `YYYY-MM-DD` local calendar day. Empty means "no upper bound". */
+  /** `YYYY-MM-DD` Caracas calendar day. Empty means "no upper bound". */
   hasta: string;
 }
 
@@ -21,11 +21,10 @@ export const FACTURA_DATE_PRESETS: ReadonlyArray<{
   { id: "month", label: "Este mes" },
 ];
 
-/** Monday of the week `now` falls in, as a local calendar day. */
-function mondayOfWeek(now: Date): Date {
-  // `getDay()` is Sunday-based and the pharmacy counts the week from Monday.
-  const daysSinceMonday = (now.getDay() + 6) % 7;
-  return new Date(now.getFullYear(), now.getMonth(), now.getDate() - daysSinceMonday);
+/** Monday of the week of the Caracas day `day`, as a calendar day. */
+function mondayOfWeek(day: string): string {
+  // `dayStrWeekday` is Sunday-based and the pharmacy counts the week from Monday.
+  return dayStrAddDays(day, -((dayStrWeekday(day) + 6) % 7));
 }
 
 /**
@@ -37,27 +36,27 @@ function mondayOfWeek(now: Date): Date {
  * hides the newest invoice when that clock runs behind, which is exactly what
  * `modules/core/utils/date.ts` warns about.
  *
- * Local calendar days, never `toISOString()`: in Caracas (UTC−4) a UTC-based
- * range past 20:00 already points at tomorrow.
+ * Days are the **Caracas** calendar day (`localDayStr`), never the browser's nor
+ * `toISOString()`: in Caracas (UTC−4) a UTC-based range past 20:00 already points
+ * at tomorrow, and an operator outside Caracas must send the same range.
  */
 export function facturaDatePresetRange(
   preset: FacturaDatePreset,
   now: Date = new Date(),
 ): FacturaDateRange {
+  const today = localDayStr(now);
+
   switch (preset) {
     case "today":
-      return { desde: localDateStr(now), hasta: "" };
+      return { desde: today, hasta: "" };
     case "yesterday": {
-      const day = daysAgoStr(1, now);
+      const day = dayStrAddDays(today, -1);
       return { desde: day, hasta: day };
     }
     case "week":
-      return { desde: localDateStr(mondayOfWeek(now)), hasta: "" };
+      return { desde: mondayOfWeek(today), hasta: "" };
     case "month":
-      return {
-        desde: localDateStr(new Date(now.getFullYear(), now.getMonth(), 1)),
-        hasta: "",
-      };
+      return { desde: `${today.slice(0, 7)}-01`, hasta: "" };
   }
 }
 

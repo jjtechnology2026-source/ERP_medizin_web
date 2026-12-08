@@ -28,6 +28,8 @@
     "sync:zxing-wasm": "node scripts/sync-zxing-wasm.mjs",
     "test:scanner": "node --experimental-strip-types --test modules/scanner/lib/barcode-lookup.test.mjs modules/scanner/lib/stream-abandonment.test.mjs modules/scanner/lib/barcode-acceptance.test.mjs modules/scanner/lib/stock-adjustment.test.mjs modules/scanner/lib/stock-adjust-contract.test.mjs",
     "test:date-utils": "TZ=America/Caracas node --experimental-strip-types --test test/date-utils.test.mjs",
+    "test:date-range": "node --experimental-strip-types --test test/date-range.test.mjs",
+    "test:audit-range": "node --experimental-strip-types --import ./test/register-loader.mjs --test test/audit-range.test.mjs",
     "test:quote": "node --experimental-strip-types --import ./test/register-loader.mjs --test test/quote-pdf.test.mjs",
     "test:barcode": "node --experimental-strip-types --import ./test/register-loader.mjs --test test/barcode-normalize.test.mjs test/barcode-cart.test.mjs",
     "test:cart-id": "node --experimental-strip-types --import ./test/register-loader.mjs --test test/cart-order-id.test.mjs",

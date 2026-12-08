@@ -37,6 +37,7 @@ import {
 import { resolveTerminalChannel, type ChannelDecision } from "@/modules/cash-register/lib/channel-detect";
 import { cierrePorModo } from "@/modules/cash-register/lib/z-report-mode";
 import { printNoFiscalTicket, prepairPrinter } from "@/modules/cash-register/lib/pos80-print";
+import { localDayStr } from "@/modules/core/utils/date";
 import type { CreatedZReport } from "@/modules/cash-register/types/fiscal-z-report.types";
 
 /**
@@ -61,8 +62,17 @@ type ZStep =
   | "error"
   | "form";
 
-function todayUtcDate(): string {
-  return new Date().toISOString().split("T")[0];
+/**
+ * Día fiscal que ofrece el formulario del Z: el día de **Caracas**, no el UTC.
+ *
+ * La fecha fiscal del Z es el día comercial del cierre, y el día comercial es
+ * Caracas (UTC−4 fijo). Derivarla de `toISOString()` ofrecía **mañana** como día
+ * fiscal entre las 20:00 y las 24:00 locales: el operador que abre el Z a las
+ * 21:00 del 5 carga el libro bajo el 6. El backend imputa la fecha fiscal con el
+ * mismo criterio (`business_date_label`), así que el default tiene que coincidir.
+ */
+function todayFiscalDate(): string {
+  return localDayStr();
 }
 
 function formatMoney(value: number | null | undefined): string {
@@ -452,7 +462,7 @@ export default function ZReportDialog({ onClose, mode }: ZReportDialogProps) {
   const [ncTotal, setNcTotal] = useState("");
   const [ndTotal, setNdTotal] = useState("");
   const [fiscalSerial, setFiscalSerial] = useState("");
-  const [fiscalDate, setFiscalDate] = useState(todayUtcDate());
+  const [fiscalDate, setFiscalDate] = useState(todayFiscalDate());
   const [invoiceCount, setInvoiceCount] = useState("");
   const [docFrom, setDocFrom] = useState("");
   const [docTo, setDocTo] = useState("");
@@ -906,7 +916,8 @@ export default function ZReportDialog({ onClose, mode }: ZReportDialogProps) {
                 className={inputClass}
               />
               <p className="text-[10px] font-bold text-slate-400 ml-1">
-                Opcional. Si la omites, el backend usa la fecha UTC de hoy.
+                Por defecto, el día comercial de Caracas. Si la dejás vacía, el backend
+                imputa la fecha UTC de hoy.
               </p>
             </div>
 

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useAuthStore } from "@/modules/auth/store/useAuthStore";
 import { useApiQuery } from "@/modules/core/hooks/useApi";
+import { localMonthStr } from "@/modules/core/utils/date";
 import type { Order } from "@/modules/orders/types/orders";
 
 export type SaleTypeCounts = {
@@ -9,10 +10,14 @@ export type SaleTypeCounts = {
   local: number;
 };
 
+// El mes del panel es el de CARACAS, no el del navegador: la fecha de la orden es un
+// instante y `getMonth()` la cubeta en el huso del operador. Entre las 20:00 y las
+// 24:00 eso metía la orden del día en curso en el mes siguiente, y el 1º el panel
+// abría en el mes equivocado. Una sola fuente de zona: `localMonthStr` (día Caracas).
 const getMonthKey = (dateString: string) => {
   const date = new Date(dateString);
   if (Number.isNaN(date.getTime())) return "";
-  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
+  return localMonthStr(date);
 };
 
 const formatMonthLabel = (monthKey: string) => {

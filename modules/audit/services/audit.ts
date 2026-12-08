@@ -1,8 +1,5 @@
-import { AuditLogEntry, AuditLogFilters } from "../types";
-import {
-  businessDayStartIso,
-  businessDayEndIso,
-} from "@/modules/core/utils/date";
+import type { AuditLogEntry, AuditLogFilters } from "../types";
+import { buildDateRangeParams } from "@/modules/core/utils/date";
 
 export const AuditService = {
   buildParams(filters: AuditLogFilters, page: number, limit: number) {
@@ -15,11 +12,18 @@ export const AuditService = {
       offset: (page - 1) * limit,
     };
 
-    if (filters.startDate) {
-      params.start_date = businessDayStartIso(filters.startDate);
+    // El handler compara `timestamp <= $end_date`: borde inclusivo (último
+    // milisegundo del día Caracas). Comportamiento sin cambios, ahora desde el
+    // constructor único.
+    const range = buildDateRangeParams(
+      { desde: filters.startDate, hasta: filters.endDate },
+      "inclusive",
+    );
+    if (range.start) {
+      params.start_date = range.start;
     }
-    if (filters.endDate) {
-      params.end_date = businessDayEndIso(filters.endDate);
+    if (range.end) {
+      params.end_date = range.end;
     }
 
     return params;

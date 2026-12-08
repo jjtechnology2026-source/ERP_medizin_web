@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { localDateStr, daysAgoStr, businessDayStartIso, businessDayEndIso } from "../modules/core/utils/date.ts";
+import { localDateStr, daysAgoStr, businessDayStartIso, businessDayEndIso, localDayStr, localMonthStr } from "../modules/core/utils/date.ts";
 
 // El script corre con TZ=America/Caracas (UTC-4) para que los casos de borde de
 // zona horaria sean deterministas. Venezuela es el caso real de la farmacia.
@@ -81,4 +81,20 @@ test("un día inválido falla fuerte en vez de filtrar en silencio", () => {
   assert.throws(() => businessDayStartIso("2026-10-06T00:00:00Z"));
   assert.throws(() => businessDayStartIso(""));
   assert.throws(() => businessDayEndIso("6/10/2026"));
+});
+
+// --- Día y mes de Caracas con el reloj pinneado a Caracas ---------------------
+// Mismos dos instantes que `test/date-range.test.mjs`, acá con TZ=America/Caracas:
+// el día del panel y el default del Z son el día de Caracas, no el de UTC.
+
+test("las 22:00 del 31/08 ya son septiembre en UTC, pero el día y el mes son agosto", () => {
+  const instant = new Date("2026-09-01T02:00:00Z");
+  assert.equal(localDayStr(instant), "2026-08-31");
+  assert.equal(localMonthStr(instant), "2026-08");
+});
+
+test("a las 00:00 Caracas del 01/09 el día y el mes ya son septiembre", () => {
+  const instant = new Date("2026-09-01T04:00:00Z");
+  assert.equal(localDayStr(instant), "2026-09-01");
+  assert.equal(localMonthStr(instant), "2026-09");
 });

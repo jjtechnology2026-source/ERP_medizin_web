@@ -8,7 +8,7 @@ import {
 } from "react-icons/hi";
 import { useAuthStore } from "@/modules/auth/store/useAuthStore";
 import { useIsMobileViewport } from "@/modules/core/hooks/useIsMobileViewport";
-import { daysAgoStr } from "@/modules/core/utils/date";
+import { daysAgoDayStr, buildDateRangeParams } from "@/modules/core/utils/date";
 import { useFacturas } from "./hooks/useFacturas";
 import FacturasTable from "./components/FacturasTable";
 import MobileFacturasFiltersSheet, {
@@ -29,9 +29,10 @@ export default function FacturasFeature() {
   const isMobile = useIsMobileViewport();
 
   const [search, setSearch] = useState("");
-  // The 30-day window the screen opens with. It is not an operator choice, so it
-  // never counts as an active filter.
-  const [defaultDesde] = useState(() => daysAgoStr(30));
+  // The 30-day window the screen opens with, counted on the Caracas calendar (the
+  // business day), not on `toISOString()` nor on the browser's zone. It is not an
+  // operator choice, so it never counts as an active filter.
+  const [defaultDesde] = useState(() => daysAgoDayStr(30));
   const [fechaDesde, setFechaDesde] = useState(defaultDesde);
   // Sin "hasta" por defecto: el backend no aplica límite superior cuando la fecha
   // no viene, así que las facturas recién emitidas se ven siempre. Un "hasta"
@@ -44,11 +45,16 @@ export default function FacturasFeature() {
   // listing every document, exactly as it does today (spec S4).
   const effectiveEstado: FacturaEstadoFilter = isMobile ? estado : "all";
 
+  // «Día» mode: this endpoint (`within_range` over the day label) already measures
+  // the calendar day, so the request carries the bare `YYYY-MM-DD` and the shared
+  // builder is the only place that decides how a day becomes parameters.
+  const range = buildDateRangeParams({ desde: fechaDesde, hasta: fechaHasta }, "day");
+
   const filtros: FacturaFilters = {
     pharmacy_id: pharmacyId,
     ...(search.trim() ? { search: search.trim() } : {}),
-    ...(fechaDesde ? { fecha_desde: fechaDesde } : {}),
-    ...(fechaHasta ? { fecha_hasta: fechaHasta } : {}),
+    ...(range.start ? { fecha_desde: range.start } : {}),
+    ...(range.end ? { fecha_hasta: range.end } : {}),
   };
 
   const { facturas, isLoading, refetch } = useFacturas(filtros);
