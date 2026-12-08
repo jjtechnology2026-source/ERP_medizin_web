@@ -64,6 +64,10 @@ export function useOrders(idGroup: string, idPharmacy: string) {
     type_sale: "",
     status: "",
     agent: "",
+    // Busqueda libre sobre lo ya cargado: el backend no expone un parametro de
+    // texto en SearchOrders, asi que se resuelve en el cliente igual que el
+    // cajero (ver OrderListTable).
+    search: "",
   });
 
   const prefetchRemaining = useRef(0);
