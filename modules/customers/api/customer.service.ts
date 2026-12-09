@@ -89,4 +89,18 @@ export const customerService = {
       return false;
     }
   },
+
+  /** Corrige el teléfono de un cliente registrado. Mismo contrato que `updateName`. */
+  async updatePhone(documento: string, newPhone: string): Promise<boolean> {
+    try {
+      await api.put(
+        "/admin/User/update_phone",
+        {},
+        { params: { documento, new_phone: newPhone } }
+      );
+      return true;
+    } catch {
+      return false;
+    }
+  },
 };

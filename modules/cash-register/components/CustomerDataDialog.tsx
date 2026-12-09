@@ -59,6 +59,9 @@ export default function CustomerDataDialog({
   const [retencion, setRetencion] = useState(client?.retencion || "0");
   const [userFound, setUserFound] = useState(client?.found === "true");
   const [foundName, setFoundName] = useState(client?.name || "");
+  // Teléfono con el que vino el cliente registrado: sirve para saber si el cajero
+  // lo cambió y hay que persistirlo.
+  const [foundPhone, setFoundPhone] = useState(client?.phone || "");
 
   const [loadingDocument, setLoadingDocument] = useState(false);
   const [searchError, setSearchError] = useState<string | null>(null);
@@ -172,6 +175,7 @@ export default function CustomerDataDialog({
         setPhoneNumber(ph.number);
         setName(customer.name || "");
         setFoundName(customer.name || "");
+        setFoundPhone(customer.phone || "");
         setEmail(customer.email || "");
         setDireccion(customer.direccion || "");
         setRetencion(customer.retencion || "0");
@@ -229,10 +233,18 @@ export default function CustomerDataDialog({
     setCustomerField("retencion", docPrefix === "J" ? retencion : "0");
     if (!validateForm()) return;
 
-    // Si el cliente es registrado y cambió el nombre, persistir en su registro.
-    if (userFound && name.trim() && name.trim() !== (foundName || "").trim()) {
+    // Si el cliente es registrado y cambió el nombre o el teléfono, persistir en su
+    // registro. Antes sólo se guardaba el nombre: el teléfono se podía tipear y se
+    // perdía.
+    if (userFound) {
       const documento = combineDocument(docPrefix, docNumber);
-      await customerService.updateName(documento, name.trim());
+      if (name.trim() && name.trim() !== (foundName || "").trim()) {
+        await customerService.updateName(documento, name.trim());
+      }
+      const telefono = combinePhone(phonePrefix, phoneNumber).trim();
+      if (telefono && telefono !== (foundPhone || "").trim()) {
+        await customerService.updatePhone(documento, telefono);
+      }
     }
 
     onContinue();
