@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import {
   FACTURAS_POR_PAGINA,
   desglosarPaginaFacturas,
+  facturaEstadoFiltro,
   facturaPageParams,
   hayPaginaSiguiente,
   paginaDeOffset,
@@ -193,4 +194,61 @@ test("a response with total but without has_more is refused too", () => {
     () => desglosarPaginaFacturas({ success: true, data: [], total: 5 }),
     /has_more/,
   );
+});
+
+// ── El filtro «Estado» (con/sin nota de crédito) viaja al servidor ──
+
+// El estado del documento no es una columna de la factura: se resuelve cruzando
+// `nota_credito`, que el navegador no tiene de la página que bajó. Por eso el
+// único trabajo del cliente es mandar `con_nota_credito`, y nunca recortar el
+// array que llegó.
+
+test("con/sin nota de crédito become the server's con_nota_credito param", () => {
+  assert.deepEqual(facturaEstadoFiltro("con-nc"), { con_nota_credito: true });
+  assert.deepEqual(facturaEstadoFiltro("sin-nc"), { con_nota_credito: false });
+});
+
+test("«Todas» adds no param at all, so the request stays the historical one", () => {
+  // Un `con_nota_credito: undefined` serializado por axios no viaja, pero el
+  // objeto tampoco lo declara: el pedido sin filtro es el mismo de antes (S3).
+  assert.deepEqual(facturaEstadoFiltro("all"), {});
+  assert.deepEqual(facturaEstadoFiltro(undefined), {});
+  // Un valor de un estado viejo o corrupto no inventa un filtro.
+  assert.deepEqual(facturaEstadoFiltro("cualquiera"), {});
+});
+
+test("the estado param rides in the same request object as the window", () => {
+  // Lo que arma la pantalla: el fragmento del estado más `limit`/`offset` del
+  // paginador. Si el estado no llegara al request, este objeto lo delataría.
+  const filtros = { ...facturaEstadoFiltro("con-nc"), ...facturaPageParams(2) };
+  assert.deepEqual(filtros, {
+    con_nota_credito: true,
+    limit: FACTURAS_POR_PAGINA,
+    offset: FACTURAS_POR_PAGINA,
+  });
+});
+
+test("the page is shown exactly as the server sent it: no local filtering", () => {
+  // Con el filtro puesto el servidor devuelve sólo facturas con nota de crédito,
+  // pero este módulo no mira `nota_credito` ni recorta filas: si lo hiciera,
+  // `total` (del servidor) dejaría de corresponder con lo que se ve y volvería
+  // el defecto de T6, sólo que disfrazado.
+  const pagina = desglosarPaginaFacturas({
+    success: true,
+    data: [
+      { id: "a", con_nota_credito: true },
+      { id: "b", con_nota_credito: false },
+    ],
+    message: null,
+    total: 31,
+    has_more: true,
+  });
+
+  assert.equal(pagina.filas.length, 2, "la página no se recorta en el cliente");
+  assert.deepEqual(
+    pagina.filas.map((fila) => fila.id),
+    ["a", "b"],
+    "el orden y las filas son los del servidor",
+  );
+  assert.equal(pagina.total, 31, "`total` es el del filtro, no el de la página");
 });

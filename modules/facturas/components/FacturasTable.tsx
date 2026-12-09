@@ -99,13 +99,11 @@ export default function FacturasTable({
     onRefresh();
   };
 
-  // El filtro «Estado» del documento (con/sin nota de crédito) se quitó con T6.
-  // No es una columna de `FacturaListItem` ni un parámetro de `/admin/facturas`
-  // —sólo se puede saber cruzando `nota_credito`, que este módulo pide aparte—, así
-  // que antes filtraba el listado completo ya descargado. Con una página de 20
-  // filas eso respondería «no hay facturas sin nota de crédito» mirando 20 de
-  // 5.268: un resultado falso. Para volver a ofrecerlo hace falta un filtro en el
-  // servidor; mientras no exista, la pantalla no lo promete.
+  // El filtro «Estado» del documento (con/sin nota de crédito) lo aplica el
+  // servidor: viaja como `con_nota_credito` y lo resuelve el backend cruzando
+  // `nota_credito`, porque no es una columna de `FacturaListItem`. La tabla pinta
+  // la página tal como llegó —el pedido de NC de abajo es sólo para la marca «NC»
+  // de las filas visibles— y nunca recorta filas por estado.
 
   // La barra inferior sale de `total`/`has_more` del servidor y de las filas que
   // esta página trajo: no hay `slice()` en ninguna parte.

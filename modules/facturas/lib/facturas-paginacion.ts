@@ -14,6 +14,31 @@
 /** Filas por página. El pedido, el paginador y las etiquetas usan este tamaño. */
 export const FACTURAS_POR_PAGINA = 20;
 
+/**
+ * «Estado» del documento en la pantalla de facturas: todas, con nota de crédito
+ * o sin ninguna.
+ */
+export type FacturaEstadoFilter = "all" | "con-nc" | "sin-nc";
+
+/**
+ * Fragmento de query del filtro «Estado», listo para esparcir en los filtros.
+ *
+ * El estado del documento **no es una columna de la factura**: se resuelve
+ * cruzando `nota_credito`, así que lo aplica el servidor (`con_nota_credito`) y
+ * el navegador nunca lo aplica sobre la página que ya bajó — sobre 20 filas de
+ * 5.268 respondería por 20. Esa fue la razón de retirar el filtro en T6.
+ *
+ * «Todas» devuelve un objeto **vacío**, no `{ con_nota_credito: undefined }`: el
+ * pedido sin filtro sigue siendo el de siempre (S3).
+ */
+export function facturaEstadoFiltro(
+  estado: FacturaEstadoFilter | undefined,
+): { con_nota_credito?: boolean } {
+  if (estado === "con-nc") return { con_nota_credito: true };
+  if (estado === "sin-nc") return { con_nota_credito: false };
+  return {};
+}
+
 /** Ventana que se le pide al servidor. */
 export interface FacturaPageParams {
   limit: number;

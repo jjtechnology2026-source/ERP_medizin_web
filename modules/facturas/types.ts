@@ -1,3 +1,7 @@
+import type { FacturaEstadoFilter } from "./lib/facturas-paginacion";
+
+export type { FacturaEstadoFilter };
+
 export interface FacturaListItem {
   id: string;
   sesion_caja_id: string;
@@ -109,4 +113,13 @@ export interface FacturaFilters {
   limit: number;
   /** Filas a saltar. Requiere `limit`: suelto es HTTP 400 (L5/D2). */
   offset: number;
+  /**
+   * «Estado» del documento: `true` = la factura tiene al menos una nota de
+   * crédito vigente, `false` = no tiene ninguna. Ausente = todas.
+   *
+   * Lo aplica el servidor cruzando `nota_credito`: el navegador nunca recorta la
+   * página con este valor. Lo arma `facturaEstadoFiltro` en
+   * `lib/facturas-paginacion.ts`.
+   */
+  con_nota_credito?: boolean;
 }

@@ -7,14 +7,15 @@ import {
   HiOutlineSearch,
 } from "react-icons/hi";
 import { useAuthStore } from "@/modules/auth/store/useAuthStore";
+import { useIsMobileViewport } from "@/modules/core/hooks/useIsMobileViewport";
 import { daysAgoDayStr, buildDateRangeParams } from "@/modules/core/utils/date";
 import { useFacturas } from "./hooks/useFacturas";
 import FacturasTable from "./components/FacturasTable";
 import MobileFacturasFiltersSheet, {
   type FacturaFiltersDraft,
 } from "./components/MobileFacturasFiltersSheet";
-import { facturaPageParams } from "./lib/facturas-paginacion";
-import type { FacturaFilters } from "./types";
+import { facturaEstadoFiltro, facturaPageParams } from "./lib/facturas-paginacion";
+import type { FacturaEstadoFilter, FacturaFilters } from "./types";
 
 /** `YYYY-MM-DD` -> `DD/MM/YYYY` for the surface summary only. */
 function shortDate(value: string): string {
@@ -26,6 +27,7 @@ function shortDate(value: string): string {
 export default function FacturasFeature() {
   const profile = useAuthStore((s) => s.profile);
   const pharmacyId = profile?.pharmacyId || "";
+  const isMobile = useIsMobileViewport();
 
   const [search, setSearch] = useState("");
   // The 30-day window the screen opens with, counted on the Caracas calendar (the
@@ -37,7 +39,16 @@ export default function FacturasFeature() {
   // no viene, así que las facturas recién emitidas se ven siempre. Un "hasta"
   // calculado con el reloj de la PC las escondería si ese reloj está atrasado.
   const [fechaHasta, setFechaHasta] = useState("");
+  // «Estado» del documento (con/sin nota de crédito). Lo aplica el servidor
+  // (`con_nota_credito`): el estado no es una columna de la fila y se resuelve
+  // cruzando `nota_credito`, así que el navegador no puede recortar la página.
+  const [estado, setEstado] = useState<FacturaEstadoFilter>("all");
   const [isFiltersOpen, setIsFiltersOpen] = useState(false);
+
+  // El control del estado vive en la hoja de filtros del teléfono, así que en
+  // escritorio el listado sigue mostrando todos los documentos, igual que antes
+  // (S4): un filtro que no se ve no se puede quitar.
+  const estadoEfectivo: FacturaEstadoFilter = isMobile ? estado : "all";
 
   // Página (1-based) que se le pide al servidor. La tabla ya no corta un array:
   // cada cambio de página es otro pedido con su propia ventana `limit`/`offset`.
@@ -46,7 +57,7 @@ export default function FacturasFeature() {
   // Cambiar de filtro no puede dejar al operador en la página 7 de un resultado
   // que ahora tiene dos. Se reinicia durante el render (mismo patrón que la
   // hoja de filtros) para no llegar a pedir primero una página fuera de rango.
-  const filtrosKey = `${search.trim()}|${fechaDesde}|${fechaHasta}`;
+  const filtrosKey = `${search.trim()}|${fechaDesde}|${fechaHasta}|${estadoEfectivo}`;
   const [filtrosKeyPrevia, setFiltrosKeyPrevia] = useState(filtrosKey);
   if (filtrosKey !== filtrosKeyPrevia) {
     setFiltrosKeyPrevia(filtrosKey);
@@ -63,6 +74,8 @@ export default function FacturasFeature() {
     ...(search.trim() ? { search: search.trim() } : {}),
     ...(range.start ? { fecha_desde: range.start } : {}),
     ...(range.end ? { fecha_hasta: range.end } : {}),
+    // «Estado»: `con_nota_credito` en el pedido (o nada cuando es «Todas»).
+    ...facturaEstadoFiltro(estadoEfectivo),
     // Siempre la ventana: `limit` y `offset` salen juntos del mismo lugar.
     ...facturaPageParams(page),
   };
@@ -72,9 +85,14 @@ export default function FacturasFeature() {
   const draft: FacturaFiltersDraft = {
     desde: fechaDesde,
     hasta: fechaHasta,
+    estado,
   };
 
-  const activeFilterCount = (fechaDesde !== defaultDesde ? 1 : 0) + (fechaHasta ? 1 : 0);
+  const activeFilterCount =
+    (fechaDesde !== defaultDesde ? 1 : 0) + (fechaHasta ? 1 : 0) + (estado !== "all" ? 1 : 0);
+
+  const estadoLabel =
+    estado === "con-nc" ? "Con nota de crédito" : estado === "sin-nc" ? "Sin nota de crédito" : "";
 
   return (
     <div className="p-4 space-y-4 lg:p-6 lg:space-y-6">
@@ -160,6 +178,7 @@ export default function FacturasFeature() {
         </button>
         <p className="px-1 text-[11px] font-bold text-slate-400">
           {`Desde ${shortDate(fechaDesde)} · ${fechaHasta ? `hasta ${shortDate(fechaHasta)}` : "sin tope"}`}
+          {estadoLabel ? ` · ${estadoLabel}` : ""}
         </p>
       </div>
 
@@ -182,10 +201,12 @@ export default function FacturasFeature() {
         onApply={(next) => {
           setFechaDesde(next.desde);
           setFechaHasta(next.hasta);
+          setEstado(next.estado);
         }}
         onReset={() => {
           setFechaDesde(defaultDesde);
           setFechaHasta("");
+          setEstado("all");
         }}
       />
     </div>
