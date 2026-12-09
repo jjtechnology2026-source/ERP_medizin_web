@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 
 // S2/S4: reactivar el servicio fiscal desde el ERP.
 //
@@ -258,19 +258,23 @@ test("el sondeo de reactivación arranca de verdad y se limpia al desmontar", ()
   );
 });
 
-test("el instalador servido es byte a byte el del repo del servicio", (t) => {
-  const fuente = new URL("../../service_fiscal/install_fiscal_service.ps1", import.meta.url);
-  if (!existsSync(fuente)) {
-    // Un deploy que clona este repo solo (Docker/Railway) no tiene el hermano:
-    // ahí la copia commiteada es lo que se sirve, igual que hace sync-fiscal-installer.
-    t.skip("no hay checkout hermano de service_fiscal");
-    return;
-  }
-  assert.deepEqual(
-    readFileSync(instaladorURL()),
-    readFileSync(fuente),
-    "el instalador servido por el ERP se separó del que mantiene el repo del servicio",
+// El espejo lo mantiene `scripts/sync-fiscal-installer.mjs`, que corre antes de
+// `dev` y de `build`. Por eso este caso NO compara contra el checkout hermano de
+// `service_fiscal`: los dos repos se despliegan por separado y un checkout que no
+// tenga el hermano al mismo commit fallaría por algo que no es un defecto. Lo que
+// sí es contrato es que el instalador servido por el ERP registre el watchdog y
+// el protocolo, porque sin ellos el botón de esta tarjeta no sirve.
+test("el instalador servido registra el watchdog y el protocolo", () => {
+  const ps = readFileSync(instaladorURL(), "utf8");
+
+  assert.match(ps, /Medizin Fiscal Watchdog/, "el instalador servido no registra la tarea del watchdog");
+  assert.match(ps, /fiscal_watchdog\.ps1/, "el instalador servido no apunta al script del watchdog");
+  assert.match(
+    ps,
+    /HKCU:\\Software\\Classes\\medizin\b/,
+    "el instalador servido no registra el protocolo medizin:// en HKCU",
   );
+  assert.match(ps, /"URL Protocol"/i, "la clave servida no se declara como URL Protocol");
 });
 
 function instaladorURL() {
