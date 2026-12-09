@@ -9,12 +9,10 @@ import {
   isFacturaPresetApplied,
   type FacturaDatePreset,
 } from "../lib/date-presets";
-import type { FacturaEstadoFilter } from "../types";
 
 export interface FacturaFiltersDraft {
   desde: string;
   hasta: string;
-  estado: FacturaEstadoFilter;
 }
 
 interface MobileFacturasFiltersSheetProps {
@@ -24,12 +22,6 @@ interface MobileFacturasFiltersSheetProps {
   onApply: (draft: FacturaFiltersDraft) => void;
   onReset: () => void;
 }
-
-const ESTADO_OPTIONS: ReadonlyArray<{ id: FacturaEstadoFilter; label: string }> = [
-  { id: "all", label: "Todas" },
-  { id: "con-nc", label: "Con nota de crédito" },
-  { id: "sin-nc", label: "Sin nota de crédito" },
-];
 
 /** A 44px row of a filter group, announced as pressed (WCAG 4.1.2). */
 function FilterChip({
@@ -76,6 +68,11 @@ function SectionLabel({ children }: { children: React.ReactNode }) {
  *
  * The bounds are local calendar days (`lib/date-presets.ts`), and the inputs are
  * 16px so iOS does not zoom on focus (spec S8).
+ *
+ * The «Estado» group («con»/«sin» nota de crédito) is gone with T6: el listado
+ * ahora es una página de 20 filas del servidor y ese estado no es una columna de
+ * `FacturaListItem` ni un filtro del endpoint, así que sólo podía responder por
+ * las 20 filas ya bajadas. Ver la nota en `FacturasTable.tsx`.
  */
 export default function MobileFacturasFiltersSheet({
   open,
@@ -106,7 +103,7 @@ export default function MobileFacturasFiltersSheet({
       open={open}
       onOpenChange={onOpenChange}
       title="Filtros de facturas"
-      description="Rango de fechas y estado del documento"
+      description="Rango de fechas"
       footer={
         <div className="flex gap-2">
           <button
@@ -171,21 +168,6 @@ export default function MobileFacturasFiltersSheet({
           <HiOutlineCalendar size={14} aria-hidden="true" className="mt-0.5 shrink-0" />
           Sin fecha «hasta» se listan todas las facturas posteriores a la fecha inicial.
         </p>
-
-        <div className="mt-2 border-t border-slate-100 pt-2">
-          <SectionLabel>Estado</SectionLabel>
-        </div>
-        <div className="flex flex-col gap-2">
-          {ESTADO_OPTIONS.map((option) => (
-            <FilterChip
-              key={option.id}
-              active={local.estado === option.id}
-              onClick={() => setLocal((prev) => ({ ...prev, estado: option.id }))}
-            >
-              {option.label}
-            </FilterChip>
-          ))}
-        </div>
       </div>
     </Sheet>
   );

@@ -1,5 +1,5 @@
 "use client";
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect } from "react";
 import {
   HiOutlineEye,
   HiOutlineDocumentText,
@@ -10,21 +10,35 @@ import type {
   FacturaListItem,
   NotaCreditoResumen,
   FacturaFilters,
-  FacturaEstadoFilter,
 } from "../types";
 import { facturasService } from "../api/facturas.service";
 import { useAuthStore } from "@/modules/auth/store/useAuthStore";
+import {
+  FACTURAS_POR_PAGINA,
+  facturaPageParams,
+  paginaDeOffset,
+  paginadorFacturas,
+  siguienteOffset,
+} from "../lib/facturas-paginacion";
 import FacturaNotaCreditoDialog from "./FacturaNotaCreditoDialog";
 import FacturaDetailDialog from "./FacturaDetailDialog";
 import FacturasCardList from "./FacturasCardList";
 
 interface FacturasTableProps {
+  /** Las filas de la página que devolvió el servidor: nunca un recorte local. */
   facturas: FacturaListItem[];
+  /** `total` del envelope: filas del filtro, no las de esta página. */
+  total: number;
+  /** `has_more` del envelope: el único que puede habilitar «Siguiente». */
+  hasMore: boolean;
   isLoading: boolean;
+  /** `true` con cualquier pedido en vuelo, también al cambiar de página. */
+  isFetching: boolean;
+  /** Página pedida, 1-based. Vive en `index.tsx` porque arma `limit`/`offset`. */
+  page: number;
+  onPageChange: (page: number) => void;
   onRefresh: () => void;
   filtros: FacturaFilters;
-  /** Document state chosen in the phone filter sheet (spec S6). */
-  estado: FacturaEstadoFilter;
 }
 
 function SkeletonRow() {
@@ -39,14 +53,27 @@ function SkeletonRow() {
   );
 }
 
-export default function FacturasTable({ facturas, isLoading, onRefresh, filtros, estado }: FacturasTableProps) {
+export default function FacturasTable({
+  facturas,
+  total,
+  hasMore,
+  isLoading,
+  isFetching,
+  page,
+  onPageChange,
+  onRefresh,
+  filtros,
+}: FacturasTableProps) {
   const profile = useAuthStore((s) => s.profile);
   const usesDigitalBilling = profile?.usesDigitalBilling ?? false;
   const [selectedFactura, setSelectedFactura] = useState<FacturaListItem | null>(null);
   const [selectedDetailFactura, setSelectedDetailFactura] = useState<FacturaListItem | null>(null);
   const [ncPorFactura, setNcPorFactura] = useState<Record<string, NotaCreditoResumen[]>>({});
-  const [page, setPage] = useState(1);
 
+  // deuda: este pedido sigue bajando TODAS las notas de crédito del rango
+  // (sin `limit`/`offset`) sólo para pintar la marca «NC» de las filas visibles.
+  // El endpoint ya pagina (T3), pero quedó fuera de este slice: hay que pedirlas
+  // por los ids de la página y borrar este pedido completo.
   const loadNcPorFactura = () => {
     if (!filtros.pharmacy_id) return;
     facturasService.listNotasCredito({
@@ -72,27 +99,26 @@ export default function FacturasTable({ facturas, isLoading, onRefresh, filtros,
     onRefresh();
   };
 
-  const hasNotaCredito = (id: string) => (ncPorFactura[id]?.length ?? 0) > 0;
+  // El filtro «Estado» del documento (con/sin nota de crédito) se quitó con T6.
+  // No es una columna de `FacturaListItem` ni un parámetro de `/admin/facturas`
+  // —sólo se puede saber cruzando `nota_credito`, que este módulo pide aparte—, así
+  // que antes filtraba el listado completo ya descargado. Con una página de 20
+  // filas eso respondería «no hay facturas sin nota de crédito» mirando 20 de
+  // 5.268: un resultado falso. Para volver a ofrecerlo hace falta un filtro en el
+  // servidor; mientras no exista, la pantalla no lo promete.
 
-  // The state filter is a view over the list the service already returned: it
-  // never changes the request, so it cannot alter what desktop asks for (S4).
-  const visibleFacturas = useMemo(() => {
-    if (estado === "all") return facturas;
-    return facturas.filter((f) =>
-      estado === "con-nc" ? hasNotaCredito(f.id) : !hasNotaCredito(f.id),
-    );
-  }, [facturas, estado, ncPorFactura]);
+  // La barra inferior sale de `total`/`has_more` del servidor y de las filas que
+  // esta página trajo: no hay `slice()` en ninguna parte.
+  const paginador = paginadorFacturas({
+    page,
+    total,
+    hasMore,
+    rows: facturas.length,
+  });
+  const { offset } = facturaPageParams(page);
 
-  // A narrower list must not leave the pager past the first page.
-  useEffect(() => {
-    setPage(1);
-  }, [estado]);
-
-  const perPage = 20;
-
-  const totalPages = Math.ceil(visibleFacturas.length / perPage);
-  const start = (page - 1) * perPage;
-  const pageItems = visibleFacturas.slice(start, start + perPage);
+  const irAnterior = () => onPageChange(paginaDeOffset(offset - FACTURAS_POR_PAGINA));
+  const irSiguiente = () => onPageChange(paginaDeOffset(siguienteOffset(offset)));
 
   const formatDate = (d: string) => {
     if (!d) return "—";
@@ -116,16 +142,16 @@ export default function FacturasTable({ facturas, isLoading, onRefresh, filtros,
           <span className="text-sm font-bold text-[#0F172A]">Facturas</span>
           {!isLoading && (
             <span className="text-[11px] font-bold text-slate-400 bg-[#F8FAFC] px-2 py-0.5 rounded-md border border-[#E4E7EB]">
-              {visibleFacturas.length}
+              {total}
             </span>
           )}
         </div>
         <button
           onClick={handleRefresh}
-          disabled={isLoading}
+          disabled={isFetching}
           className="flex items-center gap-1.5 px-3 py-1.5 bg-[#F8FAFC] hover:bg-[#F1F3F5] text-slate-600 rounded-lg text-[11px] font-bold transition-all duration-200 border border-[#E4E7EB] disabled:opacity-50"
         >
-          <HiOutlineRefresh size={13} className={isLoading ? "animate-spin" : ""} />
+          <HiOutlineRefresh size={13} className={isFetching ? "animate-spin" : ""} />
           Actualizar
         </button>
       </div>
@@ -146,7 +172,7 @@ export default function FacturasTable({ facturas, isLoading, onRefresh, filtros,
           <tbody className="divide-y divide-[#F8FAFC]">
             {isLoading ? (
               Array.from({ length: 6 }).map((_, i) => <SkeletonRow key={i} />)
-            ) : visibleFacturas.length === 0 ? (
+            ) : total === 0 ? (
               <tr>
                 <td colSpan={7}>
                   <div className="flex flex-col items-center justify-center py-16 px-4">
@@ -160,7 +186,7 @@ export default function FacturasTable({ facturas, isLoading, onRefresh, filtros,
                   </div>
                 </td>
               </tr>
-            ) : pageItems.length === 0 ? (
+            ) : facturas.length === 0 ? (
               <tr>
                 <td colSpan={7}>
                   <div className="flex flex-col items-center justify-center py-12">
@@ -169,7 +195,7 @@ export default function FacturasTable({ facturas, isLoading, onRefresh, filtros,
                 </td>
               </tr>
             ) : (
-              pageItems.map((f) => (
+              facturas.map((f) => (
                 <tr
                   key={f.id}
                   onClick={() => setSelectedDetailFactura(f)}
@@ -247,31 +273,31 @@ export default function FacturasTable({ facturas, isLoading, onRefresh, filtros,
         </table>
       </div>
 
-      {!isLoading && visibleFacturas.length > 0 && totalPages > 1 && (
+      {!isLoading && total > 0 && paginador.totalPages > 1 && (
         <div className="flex items-center justify-between px-5 py-3 border-t border-[#E4E7EB] bg-[#F8FAFC]/50">
           <span className="text-[10px] font-semibold text-slate-400">
-            {start + 1}–{Math.min(start + perPage, visibleFacturas.length)} de {visibleFacturas.length}
+            {paginador.desde}–{paginador.hasta} de {total}
           </span>
           <div className="flex items-center gap-1">
             <button
-              onClick={() => setPage((p) => Math.max(p - 1, 1))}
-              disabled={page === 1}
+              onClick={irAnterior}
+              disabled={!paginador.hayAnterior}
               className="px-2.5 py-1.5 text-[10px] font-bold text-slate-500 hover:text-[#1E3A5F] hover:bg-white rounded-lg transition-all duration-200 border border-transparent hover:border-[#E4E7EB] disabled:opacity-30 disabled:hover:text-slate-500 disabled:hover:bg-transparent disabled:hover:border-transparent"
             >
               Anterior
             </button>
             <div className="flex items-center gap-0.5">
-              {Array.from({ length: Math.min(totalPages, 8) }).map((_, i) => {
-                const pageNum = totalPages <= 8 ? i + 1 : (() => {
+              {Array.from({ length: Math.min(paginador.totalPages, 8) }).map((_, i) => {
+                const pageNum = paginador.totalPages <= 8 ? i + 1 : (() => {
                   if (page <= 4) return i + 1;
-                  if (page >= totalPages - 3) return totalPages - 7 + i;
+                  if (page >= paginador.totalPages - 3) return paginador.totalPages - 7 + i;
                   return page - 4 + i;
                 })();
                 const isActive = page === pageNum;
                 return (
                   <button
                     key={pageNum}
-                    onClick={() => setPage(pageNum)}
+                    onClick={() => onPageChange(pageNum)}
                     className={`min-w-[28px] h-7 flex items-center justify-center text-[10px] font-bold rounded-lg transition-all duration-200 border ${
                       isActive
                         ? "bg-[#1E3A5F] text-white border-[#1E3A5F] shadow-sm"
@@ -284,8 +310,8 @@ export default function FacturasTable({ facturas, isLoading, onRefresh, filtros,
               })}
             </div>
             <button
-              onClick={() => setPage((p) => Math.min(p + 1, totalPages))}
-              disabled={page === totalPages}
+              onClick={irSiguiente}
+              disabled={!paginador.haySiguiente}
               className="px-2.5 py-1.5 text-[10px] font-bold text-slate-500 hover:text-[#1E3A5F] hover:bg-white rounded-lg transition-all duration-200 border border-transparent hover:border-[#E4E7EB] disabled:opacity-30 disabled:hover:text-slate-500 disabled:hover:bg-transparent disabled:hover:border-transparent"
             >
               Siguiente
@@ -300,45 +326,45 @@ export default function FacturasTable({ facturas, isLoading, onRefresh, filtros,
     <div className="flex flex-col gap-3 lg:hidden">
       <div className="flex items-center justify-between gap-2">
         <p className="text-[11px] font-bold text-slate-400">
-          {isLoading ? "Cargando facturas..." : `${visibleFacturas.length} facturas`}
+          {isLoading ? "Cargando facturas..." : `${total} facturas`}
         </p>
         <button
           type="button"
           onClick={handleRefresh}
-          disabled={isLoading}
+          disabled={isFetching}
           className="flex min-h-11 items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 text-[11px] font-black uppercase text-slate-500 transition-colors active:bg-slate-100 disabled:opacity-40"
         >
-          <HiOutlineRefresh size={14} aria-hidden="true" className={isLoading ? "animate-spin" : ""} />
+          <HiOutlineRefresh size={14} aria-hidden="true" className={isFetching ? "animate-spin" : ""} />
           Actualizar
         </button>
       </div>
 
       <FacturasCardList
-        facturas={pageItems}
+        facturas={facturas}
         isLoading={isLoading}
         ncPorFactura={ncPorFactura}
         onOpenDetail={setSelectedDetailFactura}
         onOpenNotaCredito={setSelectedFactura}
       />
 
-      {!isLoading && visibleFacturas.length > 0 && totalPages > 1 && (
+      {!isLoading && total > 0 && paginador.totalPages > 1 && (
         <div className="flex items-center justify-between gap-3">
           <p className="text-[11px] font-bold text-slate-400">
-            Página {page} de {totalPages}
+            Página {page} de {paginador.totalPages}
           </p>
           <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={() => setPage((p) => Math.max(p - 1, 1))}
-              disabled={page === 1}
+              onClick={irAnterior}
+              disabled={!paginador.hayAnterior}
               className="min-h-11 rounded-xl border border-slate-200 bg-white px-4 text-[11px] font-black uppercase text-slate-500 transition-colors active:bg-slate-100 disabled:opacity-30"
             >
               Anterior
             </button>
             <button
               type="button"
-              onClick={() => setPage((p) => Math.min(p + 1, totalPages))}
-              disabled={page >= totalPages}
+              onClick={irSiguiente}
+              disabled={!paginador.haySiguiente}
               className="min-h-11 rounded-xl border border-slate-200 bg-white px-4 text-[11px] font-black uppercase text-slate-500 transition-colors active:bg-slate-100 disabled:opacity-30"
             >
               Siguiente
