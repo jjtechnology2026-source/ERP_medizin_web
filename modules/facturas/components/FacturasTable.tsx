@@ -14,8 +14,14 @@ import type {
 } from "../types";
 import { facturasService } from "../api/facturas.service";
 import { useAuthStore } from "@/modules/auth/store/useAuthStore";
-import FacturaNotaCreditoDialog from "./FacturaNotaCreditoDialog";
-import FacturaDetailDialog from "./FacturaDetailDialog";
+import dynamic from "next/dynamic";
+
+// Los dos dialogos se renderizan SOLO cuando el cajero elige una factura
+// (`selectedFactura` / `selectedDetailFactura`), pero se importaban siempre:
+// la nota de credito son 763 lineas con su logica fiscal. Con `ssr:false`
+// el chunk se descarga al abrir, no al entrar a la lista.
+const FacturaDetailDialog = dynamic(() => import("./FacturaDetailDialog"), { ssr: false });
+const FacturaNotaCreditoDialog = dynamic(() => import("./FacturaNotaCreditoDialog"), { ssr: false });
 import FacturasCardList from "./FacturasCardList";
 
 interface FacturasTableProps {
