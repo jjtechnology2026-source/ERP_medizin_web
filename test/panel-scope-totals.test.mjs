@@ -39,8 +39,43 @@ test("sin mes elegido las tarjetas de alcance salen de totals, no de las filas d
   assert.notEqual(pagina.length, 2276);
 });
 
-test("con un mes elegido no se usa totals (describe todo el alcance, no un mes)", () => {
+test("con un mes elegido el número sale de by_month, no de sales_gross", () => {
+  // Con un mes seleccionado el panel pide el rango de ese mes, así que `totals`
+  // ya describe el mes. `sales` es el bruto de todo el alcance (lo que la tarjeta
+  // siempre midió); `sales_gross` es otra definición (sólo Completed/Paid).
+  const totalsDelMes = {
+    ...totalsDeProduccion,
+    by_month: [
+      { month: "2026-01", orders: 812, sales: 4_100.25 },
+      { month: "2026-02", orders: 640, sales: 3_200.1 },
+    ],
+  };
+
+  assert.deepEqual(panelScopeNumbers(totalsDelMes, "2026-01"), {
+    totalOrders: 812,
+    totalSales: 4_100.25,
+  });
+  assert.deepEqual(panelScopeNumbers(totalsDelMes, "2026-02"), {
+    totalOrders: 640,
+    totalSales: 3_200.1,
+  });
+});
+
+test("un mes sin cubeta en by_month cae a la página (null, no 0)", () => {
+  // Backend viejo (sin by_month) o un mes que no está en el alcance: el llamador
+  // usa las filas ya acotadas al mes, que con el rango pedido también son exactas.
   assert.equal(panelScopeNumbers(totalsDeProduccion, "2026-01"), null);
+  assert.equal(
+    panelScopeNumbers({ ...totalsDeProduccion, by_month: [] }, "2026-01"),
+    null,
+  );
+  assert.equal(
+    panelScopeNumbers(
+      { ...totalsDeProduccion, by_month: [{ month: "2026-02", orders: 1, sales: 1 }] },
+      "2026-01",
+    ),
+    null,
+  );
 });
 
 test("un backend viejo sin totals cae al cálculo sobre la página (null, no 0)", () => {
@@ -68,9 +103,27 @@ test("el panel deriva sus tarjetas de alcance con panelScopeNumbers", () => {
   assert.match(fuentePanel, /panelScopeNumbers\(/);
   assert.match(
     fuentePanel,
-    /response\??\.totals/,
+    /\.totals/, // `baseResponse?.totals` / `active?.totals`
     "el hook tiene que leer totals del envelope para pasárselo a la regla pura",
   );
+});
+
+test("con un mes elegido el panel pide ese rango en vez de filtrar las filas", () => {
+  // El mes se resuelve en el servidor: `date.start` / `date.end` son las claves
+  // que ya usa marketplace, y el borde del mes es el día comercial de Caracas.
+  assert.match(fuentePanel, /"date\.start"/);
+  assert.match(fuentePanel, /"date\.end"/);
+  assert.match(fuentePanel, /businessDayStartIso/);
+});
+
+test("las tarjetas prefieren los agregados del servidor", () => {
+  for (const campo of ["clients", "sale_types", "top_products", "cancelled"]) {
+    assert.match(
+      fuentePanel,
+      new RegExp(`totals\\??\\.${campo}`),
+      `el hook tiene que leer totals.${campo} y caer a las filas sólo si falta`,
+    );
+  }
 });
 
 test("el panel no está siempre stale ni se refetchea a mano al llegar el perfil", () => {
