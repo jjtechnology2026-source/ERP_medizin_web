@@ -30,6 +30,7 @@ interface CurrentOrderActions {
    */
   renewOrderId: () => void;
   deleteOrder: () => void;
+  deleteOrderAt: (index: number) => void;
   deleteAllOrders: () => void;
   switchOrder: (index: number) => void;
   addMedication: (med: Medication, quantity: number) => { success: boolean; error?: string };
@@ -139,6 +140,35 @@ export const useCurrentOrderStore = create<CurrentOrderStore>()((set, get) => ({
       return {
         orders: updated.length === 0 ? [createEmptyOrder()] : updated,
         currentOrderIndex: newIndex,
+      };
+    });
+  },
+
+  deleteOrderAt: (index) => {
+    set((s) => {
+      // Siempre queda una orden: borrar la ultima dejaria la caja sin nada que
+      // cobrar y el resto de la pantalla asume que hay una.
+      if (s.orders.length <= 1) return s;
+      if (index < 0 || index >= s.orders.length) return s;
+
+      const updated = s.orders.filter((_, i) => i !== index);
+      // Si se borra la activa, la seleccion se corre a la vecina de la derecha
+      // (o a la ultima si se borro la final). Si se borra una anterior, la
+      // activa se mantiene pero cambia de indice.
+      const currentOrderIndex =
+        index < s.currentOrderIndex
+          ? s.currentOrderIndex - 1
+          : Math.min(s.currentOrderIndex, updated.length - 1);
+
+      // `payments` es compartido entre ordenes y `switchOrder` lo reinicia: si se
+      // borra la orden activa, los montos cobrados no pueden viajar a otra.
+      const deletingActive = index === s.currentOrderIndex;
+      return {
+        orders: updated,
+        currentOrderIndex,
+        ...(deletingActive
+          ? { payments: createDefaultPayments(), activePaymentMethods: ["efectivo"] as PaymentMethod[] }
+          : {}),
       };
     });
   },
