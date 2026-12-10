@@ -143,3 +143,19 @@ test("el panel no está siempre stale ni se refetchea a mano al llegar el perfil
     "tiene que quedar con la ventana fresca del resto de la app (60 s)",
   );
 });
+
+test("un backend sin totals tambien dispara el respaldo ancho", () => {
+  // El hallazgo R3 del review: si la condición exigía `totals` presente, un
+  // backend que no manda el envelope dejaba needsLegacyPage en false y las
+  // tarjetas se calculaban sobre la única fila que pide la consulta angosta.
+  assert.match(
+    fuentePanel,
+    /needsLegacyPage = !!active && active\.totals\?\.clients === undefined/,
+    "la condición tiene que cubrir totals ausente, totals null y clients faltante",
+  );
+  assert.doesNotMatch(
+    fuentePanel,
+    /needsLegacyPage = !!active\?\.totals && active\.totals\.clients/,
+    "no puede volver la condición que exigía totals presente",
+  );
+});

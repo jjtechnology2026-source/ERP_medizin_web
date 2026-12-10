@@ -140,7 +140,10 @@ export function usePanel() {
    * mismo envelope, así que su ausencia significa «backend anterior» y no
    * «backend nuevo con un campo faltante».
    */
-  const needsLegacyPage = !!active?.totals && active.totals.clients === undefined;
+  // Un backend sin \`totals\` (o con \`totals: null\`) también es un backend viejo:
+  // si la condición exigiera que \`totals\` exista, ese caso no pediría el respaldo
+  // y las tarjetas se calcularían sobre la única fila que se pide ahora.
+  const needsLegacyPage = !!active && active.totals?.clients === undefined;
 
   const fallbackUrl = useMemo(() => {
     const base = isMonthSelection ? monthUrl : baseQuery;
