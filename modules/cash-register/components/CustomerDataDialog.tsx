@@ -62,6 +62,10 @@ export default function CustomerDataDialog({
   // Teléfono con el que vino el cliente registrado: sirve para saber si el cajero
   // lo cambió y hay que persistirlo.
   const [foundPhone, setFoundPhone] = useState(client?.phone || "");
+  // Email y direccion con los que vino el cliente registrado: sirven para saber
+  // si el cajero los corrigio y hay que persistirlos (mismo criterio que el telefono).
+  const [foundEmail, setFoundEmail] = useState(client?.email || "");
+  const [foundDireccion, setFoundDireccion] = useState(client?.direccion || "");
 
   const [loadingDocument, setLoadingDocument] = useState(false);
   const [searchError, setSearchError] = useState<string | null>(null);
@@ -104,12 +108,10 @@ export default function CustomerDataDialog({
   const handleEmailChange = (val: string) => {
     setEmail(val);
     setCustomerField("email", val);
-    if (userFound) { setUserFound(false); setCustomerField("found", "false"); }
   };
   const handleDireccionChange = (val: string) => {
     setDireccion(val);
     setCustomerField("direccion", val);
-    if (userFound) { setUserFound(false); setCustomerField("found", "false"); }
   };
   const handleRetencionChange = (val: string) => {
     setRetencion(val);
@@ -136,13 +138,11 @@ export default function CustomerDataDialog({
   const handlePhonePrefixChange = (val: string) => {
     setPhonePrefix(val);
     updatePhone();
-    if (userFound) { setUserFound(false); setCustomerField("found", "false"); }
   };
 
   const handlePhoneNumberChange = (val: string) => {
     setPhoneNumber(val);
     updatePhone();
-    if (userFound) { setUserFound(false); setCustomerField("found", "false"); }
   };
 
   // Búsqueda por documento
@@ -176,6 +176,8 @@ export default function CustomerDataDialog({
         setName(customer.name || "");
         setFoundName(customer.name || "");
         setFoundPhone(customer.phone || "");
+        setFoundEmail(customer.email || "");
+        setFoundDireccion(customer.direccion || "");
         setEmail(customer.email || "");
         setDireccion(customer.direccion || "");
         setRetencion(customer.retencion || "0");
@@ -244,6 +246,17 @@ export default function CustomerDataDialog({
       const telefono = combinePhone(phonePrefix, phoneNumber).trim();
       if (telefono && telefono !== (foundPhone || "").trim()) {
         await customerService.updatePhone(documento, telefono);
+      }
+      // Email y direccion viajan al comprobante: si el cajero los corrigio, se
+      // guardan en el cliente. Un valor vacio NO se persiste (no se borra el dato
+      // del padron por un campo que el cajero dejo en blanco).
+      const correo = email.trim();
+      if (correo && correo !== (foundEmail || "").trim()) {
+        await customerService.updateEmail(documento, correo);
+      }
+      const domicilio = direccion.trim();
+      if (domicilio && domicilio !== (foundDireccion || "").trim()) {
+        await customerService.updateDireccion(documento, domicilio);
       }
     }
 
@@ -322,9 +335,8 @@ export default function CustomerDataDialog({
                 type="email"
                 value={email}
                 onChange={(e) => handleEmailChange(e.target.value)}
-                readOnly={userFound}
                 placeholder="correo@ejemplo.com"
-                className={`w-full px-4 py-3 bg-slate-100 rounded-xl text-sm font-bold outline-none focus:ring-2 focus:ring-blue-500/20 ${userFound ? "cursor-not-allowed opacity-70" : ""}`}
+                className="w-full px-4 py-3 bg-slate-100 rounded-xl text-sm font-bold outline-none focus:ring-2 focus:ring-blue-500/20"
               />
             </div>
 
@@ -335,8 +347,7 @@ export default function CustomerDataDialog({
                 <select
                   value={phonePrefix}
                   onChange={(e) => handlePhonePrefixChange(e.target.value)}
-                  disabled={userFound}
-                  className="w-[68px] px-1 py-3 bg-white border border-slate-300 rounded-xl text-xs font-bold text-slate-800 outline-none focus:ring-2 focus:ring-blue-500/20 disabled:opacity-70"
+                  className="w-[68px] px-1 py-3 bg-white border border-slate-300 rounded-xl text-xs font-bold text-slate-800 outline-none focus:ring-2 focus:ring-blue-500/20"
                 >
                   {PHONE_PREFIXES.map((p) => (
                     <option key={p} value={p}>{p}</option>
@@ -346,9 +357,8 @@ export default function CustomerDataDialog({
                   type="text"
                   value={phoneNumber}
                   onChange={(e) => handlePhoneNumberChange(e.target.value)}
-                  readOnly={userFound}
                   placeholder="1234567"
-                  className={`flex-1 min-w-0 px-3 py-3 bg-slate-100 rounded-xl text-sm font-bold outline-none focus:ring-2 focus:ring-blue-500/20 ${userFound ? "cursor-not-allowed opacity-70" : ""}`}
+                  className="flex-1 min-w-0 px-3 py-3 bg-slate-100 rounded-xl text-sm font-bold outline-none focus:ring-2 focus:ring-blue-500/20"
                 />
               </div>
             </div>
@@ -360,10 +370,9 @@ export default function CustomerDataDialog({
             <textarea
               value={direccion}
               onChange={(e) => handleDireccionChange(e.target.value)}
-              readOnly={userFound}
               placeholder="Dirección de entrega"
               rows={2}
-              className={`w-full px-4 py-3 bg-slate-100 rounded-xl text-sm font-bold outline-none focus:ring-2 focus:ring-blue-500/20 resize-none ${userFound ? "cursor-not-allowed opacity-70" : ""}`}
+              className="w-full px-4 py-3 bg-slate-100 rounded-xl text-sm font-bold outline-none focus:ring-2 focus:ring-blue-500/20 resize-none"
             />
           </div>
 

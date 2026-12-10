@@ -103,4 +103,32 @@ export const customerService = {
       return false;
     }
   },
+
+  /** Corrige el email de un cliente registrado. Mismo contrato que `updateName`. */
+  async updateEmail(documento: string, newEmail: string): Promise<boolean> {
+    try {
+      await api.put(
+        "/admin/User/update_email",
+        {},
+        { params: { documento, new_email: newEmail } }
+      );
+      return true;
+    } catch {
+      return false;
+    }
+  },
+
+  /** Corrige la dirección de un cliente registrado. Mismo contrato que `updateName`. */
+  async updateDireccion(documento: string, newDireccion: string): Promise<boolean> {
+    try {
+      await api.put(
+        "/admin/User/update_direccion",
+        {},
+        { params: { documento, new_direccion: newDireccion } }
+      );
+      return true;
+    } catch {
+      return false;
+    }
+  },
 };
