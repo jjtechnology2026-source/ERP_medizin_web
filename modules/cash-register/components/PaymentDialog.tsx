@@ -16,6 +16,7 @@ import { detectBillingModeDrift } from "@/modules/cash-register/lib/billing-mode
 import { resolveTerminalChannel } from "@/modules/cash-register/lib/channel-detect";
 import { generateQuotePdf, type QuoteDocument } from "@/modules/cash-register/lib/quote-pdf";
 import { quoteBlockReasonForCart } from "@/modules/cash-register/lib/local-sale-persist";
+import { CasheaAmountField } from "./CasheaAmountField";
 import type {
   PaymentMethod,
   CashPayment,
@@ -790,7 +791,14 @@ export default function PaymentDialog({
                     )}
                     {method === "cashea" && (
                       <>
-                        <PaymentField label="Monto en Bs" value={String((payments.cashea as CasheaPayment).amount || "")} onChange={(v) => updatePayment("cashea", { amount: r2(parseFloat(v) || 0) })} placeholder="0.00" fullAmount={fillAmountFor("cashea")} rate={rate} />
+                        {/* Cashea se cobra en divisas y muestra el equivalente en Bs.
+                            El monto guardado sigue en Bs: el payload no cambia. */}
+                        <CasheaAmountField
+                          amountBs={(payments.cashea as CasheaPayment).amount || 0}
+                          rate={rate}
+                          fillAmountBs={fillAmountFor("cashea")}
+                          onChange={(amountBs) => updatePayment("cashea", { amount: amountBs })}
+                        />
                         <div>
                           <label className="text-[10px] font-bold text-slate-600 mb-1 block">Cuenta destino</label>
                           <select

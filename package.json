@@ -35,7 +35,8 @@
     "sync:fiscal-installer": "node scripts/sync-fiscal-installer.mjs",
     "test:note-channel": "node --experimental-strip-types --import ./test/register-loader.mjs --test test/note-channel.test.mjs",
     "test:channel-watchdog": "node --experimental-strip-types --test test/channel-watchdog.test.mjs",
-    "test:reprint-channel": "node --experimental-strip-types --test test/reprint-channel.test.mjs"
+    "test:reprint-channel": "node --experimental-strip-types --test test/reprint-channel.test.mjs",
+    "test:cashea": "node --experimental-strip-types --test test/cashea-amounts.test.mjs"
   },
   "dependencies": {
     "@bufbuild/protobuf": "^2.12.0",
