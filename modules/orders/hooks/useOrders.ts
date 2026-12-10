@@ -26,6 +26,35 @@ export interface SearchOrdersReturn {
  * `totalreal` over Completed/Paid orders; `sales_returned` is the sum of the
  * valid credit notes of those same orders.
  */
+export interface SearchOrdersReturn {
+  name: string;
+  quantity: number;
+  amount_usd: number;
+}
+
+/** Un tipo de venta del alcance, contado por el servidor. */
+export interface SearchOrdersSaleTypes {
+  delivery: number;
+  pickup: number;
+  local: number;
+}
+
+/**
+ * Una cubeta mensual del alcance. `month` es `YYYY-MM` en el **mes Caracas** y
+ * `sales` es **bruto** (`sum(totalreal)`), no el neto de `totals.sales`.
+ */
+export interface SearchOrdersMonthBucket {
+  month: string;
+  orders: number;
+  sales: number;
+}
+
+/** Una fila del top de productos por **nombre**, no por código de barra. */
+export interface SearchOrdersTopProduct {
+  name: string;
+  quantity: number;
+}
+
 export interface SearchOrdersTotals {
   orders: number;
   products: number;
@@ -35,6 +64,17 @@ export interface SearchOrdersTotals {
   sales_returned: number;
   /** Per-product returns; absent on older backends, in which case totals are gross. */
   returns?: SearchOrdersReturn[] | null;
+  /**
+   * Agregados del panel calculados sobre el conjunto filtrado completo. Los cinco
+   * son **opcionales** a propósito: un backend anterior a este slice no los manda
+   * y la pantalla tiene que seguir funcionando con el cálculo sobre las filas.
+   */
+  clients?: number;
+  sale_types?: SearchOrdersSaleTypes | null;
+  by_month?: SearchOrdersMonthBucket[] | null;
+  top_products?: SearchOrdersTopProduct[] | null;
+  /** Ventas anuladas del alcance (el resto de los agregados las excluye). */
+  cancelled?: number;
 }
 
 export interface SearchOrdersResponse {
