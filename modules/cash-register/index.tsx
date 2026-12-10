@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useState } from "react";
+import dynamic from "next/dynamic";
 import { useSession } from "next-auth/react";
 import { usePermissions } from "@/modules/core/hooks/usePermissions";
 import { HiDocumentText, HiDotsVertical, HiOutlineCamera, HiSearch } from "react-icons/hi";
@@ -18,10 +19,39 @@ import CheckoutBar from "@/modules/cash-register/components/CheckoutBar";
 import RecentInvoicesCard from "@/modules/cash-register/components/RecentInvoicesCard";
 import MobileCashRegisterSheet from "@/modules/cash-register/components/MobileCashRegisterSheet";
 import ScanToCartSheet from "@/modules/cash-register/components/ScanToCartSheet";
-import CustomerDataDialog from "@/modules/cash-register/components/CustomerDataDialog";
-import PaymentDialog from "@/modules/cash-register/components/PaymentDialog";
-import PendingQuotesDialog from "@/modules/cash-register/components/PendingQuotesDialog";
-import GroupAvailabilityDialog from "@/modules/cash-register/components/GroupAvailabilityDialog";
+import DialogChunkBoundary, {
+  DialogLoading,
+} from "@/modules/cash-register/components/DialogChunkBoundary";
+
+// La caja es la ruta más caliente del sistema y su primer chunk se llevaba los
+// cuatro diálogos completos aunque el cajero no abriera ninguno: `PaymentDialog`
+// solo pesa 53 KB de fuente y viajaba en cada visita. Ahora se descargan al
+// abrirlos.
+//
+// Se quedan estáticos `ProductSearchBar`, `OrderItemsTable`, `CheckoutBar` y
+// `CashierSessionCard` porque están en pantalla desde el primer render, y
+// `ScanToCartSheet` / `MobileCashRegisterSheet` porque `index.tsx` los monta
+// siempre (`open` es sólo una prop): un `dynamic` ahí bajaría el chunk al instante
+// y no ahorraría nada.
+const CustomerDataDialog = dynamic(
+  () => import("@/modules/cash-register/components/CustomerDataDialog"),
+  { ssr: false, loading: () => <DialogLoading label="Cargando datos del cliente…" /> },
+);
+
+const PaymentDialog = dynamic(
+  () => import("@/modules/cash-register/components/PaymentDialog"),
+  { ssr: false, loading: () => <DialogLoading label="Cargando cobro…" /> },
+);
+
+const PendingQuotesDialog = dynamic(
+  () => import("@/modules/cash-register/components/PendingQuotesDialog"),
+  { ssr: false, loading: () => <DialogLoading label="Cargando documentos…" /> },
+);
+
+const GroupAvailabilityDialog = dynamic(
+  () => import("@/modules/cash-register/components/GroupAvailabilityDialog"),
+  { ssr: false, loading: () => <DialogLoading label="Consultando el grupo…" /> },
+);
 
 export default function CashRegisterFeature() {
   const { load, ensureSession, activeSession, isLoading } = useCashierWorkflowStore();
@@ -248,36 +278,64 @@ export default function CashRegisterFeature() {
         }
       />
 
+      {/* Mismas condiciones de render que antes: cada diálogo existe sólo
+          mientras su estado está abierto. La frontera no cambia el camino
+          feliz; sólo evita que un chunk que no baja se lleve la caja entera. */}
       {showCustomerDialog && (
-        <CustomerDataDialog
-          onClose={() => setShowCustomerDialog(false)}
-          onContinue={() => {
-            setShowCustomerDialog(false);
-            setShowPaymentDialog(true);
-          }}
-        />
+        <DialogChunkBoundary
+          label="los datos del cliente"
+          onDismiss={() => setShowCustomerDialog(false)}
+        >
+          <CustomerDataDialog
+            onClose={() => setShowCustomerDialog(false)}
+            onContinue={() => {
+              setShowCustomerDialog(false);
+              setShowPaymentDialog(true);
+            }}
+          />
+        </DialogChunkBoundary>
       )}
 
       {showPaymentDialog && (
-        <PaymentDialog
-          onClose={() => setShowPaymentDialog(false)}
-          onComplete={() => setShowPaymentDialog(false)}
-        />
+        <DialogChunkBoundary
+          label="el cobro"
+          onDismiss={() => setShowPaymentDialog(false)}
+        >
+          <PaymentDialog
+            onClose={() => setShowPaymentDialog(false)}
+            onComplete={() => setShowPaymentDialog(false)}
+          />
+        </DialogChunkBoundary>
       )}
 
       {showPendingQuotes && (
-        <PendingQuotesDialog onClose={() => setShowPendingQuotes(false)} />
+        <DialogChunkBoundary
+          label="las cotizaciones"
+          onDismiss={() => setShowPendingQuotes(false)}
+        >
+          <PendingQuotesDialog onClose={() => setShowPendingQuotes(false)} />
+        </DialogChunkBoundary>
       )}
 
       {showPendingDeliveryNotes && (
-        <PendingQuotesDialog
-          onClose={() => setShowPendingDeliveryNotes(false)}
-          mode="delivery-note"
-        />
+        <DialogChunkBoundary
+          label="las notas de entrega"
+          onDismiss={() => setShowPendingDeliveryNotes(false)}
+        >
+          <PendingQuotesDialog
+            onClose={() => setShowPendingDeliveryNotes(false)}
+            mode="delivery-note"
+          />
+        </DialogChunkBoundary>
       )}
 
       {showGroupAvailability && (
-        <GroupAvailabilityDialog onClose={() => setShowGroupAvailability(false)} />
+        <DialogChunkBoundary
+          label="la consulta al grupo"
+          onDismiss={() => setShowGroupAvailability(false)}
+        >
+          <GroupAvailabilityDialog onClose={() => setShowGroupAvailability(false)} />
+        </DialogChunkBoundary>
       )}
     </div>
   );
