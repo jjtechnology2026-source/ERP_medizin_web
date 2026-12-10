@@ -1,7 +1,13 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { PromoCarousel } from "./components/PromoCarousel";
+// Mismo criterio que el gráfico: el carrusel usa `framer-motion` y es lo único
+// que quedaba metiendo la librería en el primer chunk del panel (42 KB gzip). El
+// módulo se descarga después de que el panel ya es usable.
+const PromoCarousel = dynamic(() => import("./components/PromoCarousel").then((m) => m.PromoCarousel), {
+  ssr: false,
+  loading: () => <div className="h-32 w-full animate-pulse rounded-3xl bg-slate-100" aria-hidden />,
+});
 import { SalesTypeCard } from "./components/SalesTypeCard";
 import { TopProductsCard } from "./components/TopProductsCard";
 import PanelStatsCards from "./components/PanelStatsCard";
