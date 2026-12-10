@@ -1,10 +1,20 @@
 "use client";
 import { useState } from "react";
+import dynamic from "next/dynamic";
 import { useCashierWorkflowStore } from "@/modules/cash-register/store/cashier-workflow.store";
 import { useAuthStore } from "@/modules/auth/store/useAuthStore";
-import InvoiceDetailDialog from "@/modules/cash-register/components/InvoiceDetailDialog";
+import DialogChunkBoundary, {
+  DialogLoading,
+} from "@/modules/cash-register/components/DialogChunkBoundary";
 import RecordCard from "@/components/ui/record-card";
 import type { CashierInvoice } from "@/modules/cash-register/types/cashier.types";
+
+// La tarjeta se ve desde el primer render, pero el detalle sólo se abre cuando
+// el cajero toca una factura de la lista: se descarga en ese momento.
+const InvoiceDetailDialog = dynamic(
+  () => import("@/modules/cash-register/components/InvoiceDetailDialog"),
+  { ssr: false, loading: () => <DialogLoading label="Cargando la factura…" /> },
+);
 
 /**
  * The page numbers a phone pager shows: first, last and the pages around the
@@ -216,7 +226,12 @@ export default function RecentInvoicesCard() {
       )}
 
       {selectedInvoice && (
-        <InvoiceDetailDialog invoice={selectedInvoice} onClose={() => setSelectedInvoice(null)} />
+        <DialogChunkBoundary
+          label="el detalle de la factura"
+          onDismiss={() => setSelectedInvoice(null)}
+        >
+          <InvoiceDetailDialog invoice={selectedInvoice} onClose={() => setSelectedInvoice(null)} />
+        </DialogChunkBoundary>
       )}
 
       {/* Controles de Paginación */}
