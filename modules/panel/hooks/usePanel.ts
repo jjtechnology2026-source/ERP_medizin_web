@@ -15,14 +15,22 @@ export type SaleTypeCounts = {
 /**
  * Filas que se piden de la página.
  *
- * Los números del panel ya **no** salen de estas filas: salen de `totals`, que el
- * servidor calcula sobre el conjunto filtrado completo. La página sigue en 500
- * por una sola razón: si el backend todavía no manda los agregados nuevos, el
- * cálculo local de respaldo tiene que seguir siendo el de antes en vez de
- * degradarse a una sola fila. Bajarlo es el último paso del slice, cuando los
- * agregados estén confirmados en producción.
+ * Los números del panel salen de `totals`, que el servidor calcula sobre el
+ * conjunto filtrado completo, no de estas filas: se pide **una**. Antes eran 500
+ * (~940 KB por request) y el único motivo de pedirlas era el cálculo local de
+ * respaldo.
+ *
+ * Ese respaldo sigue existiendo, pero no a costa de pagar 500 filas siempre: si
+ * la respuesta no trae los agregados nuevos (backend anterior a este slice), el
+ * hook dispara **una** consulta de respaldo con `PANEL_FALLBACK_PAGE_SIZE` y
+ * calcula sobre esas filas. Así el panel es exacto y liviano con el backend
+ * nuevo, y sigue siendo correcto —y tan pesado como antes— con el viejo: no
+ * depende del orden de despliegue.
  */
-const PANEL_PAGE_SIZE = 500;
+const PANEL_PAGE_SIZE = 1;
+
+/** Filas del respaldo cuando el backend todavía no manda los agregados. */
+const PANEL_FALLBACK_PAGE_SIZE = 500;
 
 // El mes del panel es el de CARACAS, no el del navegador: la fecha de la orden es un
 // instante y `getMonth()` la cubeta en el huso del operador. Entre las 20:00 y las
@@ -123,9 +131,46 @@ export function usePanel() {
 
   const isMonthSelection = selectedMonthKey !== PANEL_SCOPE_MONTH;
   const active = isMonthSelection ? monthResponse : baseResponse;
+
+  /**
+   * ¿El backend contestó sin los agregados nuevos? Entonces hay que volver a
+   * pedir la página ancha para poder calcular el respaldo con las filas.
+   *
+   * Se mira una sola clave (`clients`): los cinco campos entran juntos en el
+   * mismo envelope, así que su ausencia significa «backend anterior» y no
+   * «backend nuevo con un campo faltante».
+   */
+  const needsLegacyPage = !!active?.totals && active.totals.clients === undefined;
+
+  const fallbackUrl = useMemo(() => {
+    const base = isMonthSelection ? monthUrl : baseQuery;
+    if (!base || !needsLegacyPage) return "";
+    const params = new URLSearchParams(base.split("?")[1] ?? "");
+    params.set("limit", String(PANEL_FALLBACK_PAGE_SIZE));
+    return `/admin/Orders/SearchOrders?${params}`;
+  }, [isMonthSelection, monthUrl, baseQuery, needsLegacyPage]);
+
+  const { data: fallbackResponse } = useApiQuery<{
+    orders: Order[];
+    totals?: SearchOrdersTotals | null;
+  }>(
+    ["panel-scope-fallback", profile?.id_group, profile?.pharmacyId, selectedMonthKey],
+    fallbackUrl,
+    {
+      enabled: !!profile && needsLegacyPage,
+      staleTime: 60_000,
+      refetchOnMount: true,
+      refetchOnWindowFocus: false,
+    },
+  );
+
   const totals = active?.totals ?? null;
-  const rows = active?.orders ?? [];
-  const scopeRows = baseResponse?.orders ?? [];
+  // Con el backend viejo las filas de la consulta angosta no sirven para el
+  // respaldo: se usan las de la consulta ancha (y mientras llega, ninguna).
+  const rows = needsLegacyPage ? (fallbackResponse?.orders ?? []) : (active?.orders ?? []);
+  const scopeRows = needsLegacyPage
+    ? (fallbackResponse?.orders ?? [])
+    : (baseResponse?.orders ?? []);
 
   // ── Selector de meses ────────────────────────────────────────────────────
   // Sale de `by_month` del alcance completo, no de las filas: un alcance con más
