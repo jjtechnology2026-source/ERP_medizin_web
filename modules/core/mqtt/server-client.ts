@@ -1,4 +1,5 @@
-import mqtt from "mqtt";
+import type { MqttClient } from "mqtt";
+import { loadMqtt } from "./load-mqtt";
 
 const brokerUrl = "wss://mqtt-broker-production-7352.up.railway.app:443/mqtt";
 const baseOptions = {
@@ -9,34 +10,39 @@ const baseOptions = {
   connectTimeout: 30000,
 };
 
-let client: mqtt.MqttClient | null = null;
+let client: MqttClient | null = null;
 
-export function getMqttClient(): mqtt.MqttClient | null {
+export function getMqttClient(): MqttClient | null {
   return client;
 }
 
-export function connectMqtt(pharmacyId: string) {
+export async function connectMqtt(pharmacyId: string): Promise<MqttClient> {
+  // `mqtt` se importa bajo demanda para no meter la librería (~392 KB) en el
+  // chunk inicial de las rutas que nunca abren una conexión.
+  const mqtt = await loadMqtt();
+
   if (client) {
     client.end(true);
   }
 
-  client = mqtt.connect(brokerUrl, {
+  const next = mqtt.connect(brokerUrl, {
     ...baseOptions,
     clientId: `medizin_terminal_${pharmacyId}`,
   });
+  client = next;
 
-  client.on("connect", () => {
+  next.on("connect", () => {
     console.log("✅ [MQTT] Conectado al broker");
-    client?.subscribe([
+    next.subscribe([
       `pharmacy/${pharmacyId}/insert_inventory`,
       `pharmacy/${pharmacyId}/update_inventory`,
       `pharmacy/${pharmacyId}/decrease_inventory`,
     ], { qos: 1 });
   });
 
-  client.on("error", (err) => {
+  next.on("error", (err) => {
     console.error("❌ [MQTT] Error:", err);
   });
 
-  return client;
+  return next;
 }

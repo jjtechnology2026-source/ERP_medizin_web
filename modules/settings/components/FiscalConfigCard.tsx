@@ -21,6 +21,7 @@ import {
 } from "@/modules/cash-register/lib/z-report-day-guard";
 import ZReportHistoryDialog from "@/modules/cash-register/components/ZReportHistoryDialog";
 import { pairPrinter, isWebUsbSupported, prepairPrinter, printNoFiscalTicket } from "@/modules/cash-register/lib/pos80-print";
+import { isPrinterPaired } from "@/modules/cash-register/lib/pos80-usb";
 import { useAuthStore } from "@/modules/auth/store/useAuthStore";
 import { useCashierWorkflowStore } from "@/modules/cash-register/store/cashier-workflow.store";
 import { useCurrencyStore } from "@/modules/core/store/currency.store";
@@ -28,7 +29,11 @@ import { buildSessionSummary } from "@/modules/cash-register/lib/z-report";
 import { cierrePorModo } from "@/modules/cash-register/lib/z-report-mode";
 import { resolveModoFacturacion } from "@/modules/auth/api/auth.services";
 import { runXReportFallback } from "@/modules/cash-register/lib/fiscal-fallback-flow";
-import { resolveTerminalChannel } from "@/modules/cash-register/lib/channel-detect";
+import {
+  resolveSaleChannel,
+  resolveTerminalChannel,
+  type ServiceState,
+} from "@/modules/cash-register/lib/channel-detect";
 
 // Implementaciones fiscales reales cableadas al servicio (service_fiscal).
 // El value es la marca que usa el cliente para enrutar a /bematech/* o a las
@@ -49,6 +54,16 @@ const FISCAL_SUPPORT_DATA = [
 ];
 
 const FISCAL_PORT_STORAGE_KEY = "fiscal-serial-port";
+
+// Reactivación del servicio fiscal (Specs S2/S4). Un navegador no puede lanzar
+// procesos, así que el control es un ancla REAL a este protocolo: lo registra el
+// instalador en HKCU y la tarea elevada arranca el servicio sin UAC. El click no
+// demuestra nada por sí solo; lo que sigue es el sondeo que sí lo demuestra.
+const FISCAL_RESTART_PROTOCOL = "medizin://fiscal/restart";
+/** Espera entre lecturas de `/health` después del click. */
+const REACTIVATE_POLL_MS = 3000;
+/** Ventana de comprobación tras el click: ~6 lecturas en 18 s. */
+const REACTIVATE_WINDOW_MS = 18_000;
 
 // Puerto persistido en localStorage: sobrevive al refresh aunque el
 // servicio fiscal no responda en ese momento. Sin valor guardado queda vacio
@@ -97,6 +112,79 @@ function withShortTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
   });
 }
 
+/**
+ * Una lectura de `/health` que no lanza: el fallo viaja en `error` para que el
+ * clasificador del canal decida que prueba (una negativa de conexion no es lo
+ * mismo que un timeout). Nunca rechaza, asi la misma lectura se puede reusar sin
+ * dejar promesas rechazadas sueltas.
+ */
+interface FiscalHealthRead {
+  health: { version?: unknown; status?: unknown } | null;
+  error: unknown;
+}
+
+async function readFiscalHealth(): Promise<FiscalHealthRead> {
+  try {
+    const health = (await fiscalPrinterClient.getHealth()) as FiscalHealthRead["health"];
+    return { health, error: null };
+  } catch (error) {
+    return { health: null, error };
+  }
+}
+
+/**
+ * Estado del canal de comprobante de ESTA terminal, para el control de
+ * reactivacion (Specs S2/S4), junto con lo que se leyo de `/health`.
+ *
+ * Se clasifica con `resolveSaleChannel` y no con un `catch` propio: «no contesta»,
+ * «contesto y no esta operativo» y «nadie atiende el puerto» ya tienen su regla en
+ * `channel-detect.ts`, y una segunda copia de esa heuristica en la tarjeta
+ * terminaria diciendo algo distinto de lo que dice la venta sobre la misma
+ * terminal.
+ *
+ * La lectura se hace UNA vez por sondeo y se inyecta como seam, asi el punto de
+ * estado y el control salen del mismo hecho. `probeMachine: false` porque aca
+ * importa si el SERVICIO contesta: una impresora apagada no se arregla
+ * reiniciando el servicio.
+ */
+async function classifyFiscalService(): Promise<{
+  state: ServiceState | null;
+  read: FiscalHealthRead;
+}> {
+  const lectura = readFiscalHealth();
+
+  // El modo de facturacion lo declara la farmacia. Con POS 80 el servicio fiscal
+  // no participa de sus ventas, asi que su estado no es un hecho del que dependa
+  // el canal (`no_aplica`) y no hay nada que reactivar desde aca. El punto de
+  // estado sigue leyendo `/health`, como antes de este cambio.
+  const canalDeclarado = cierrePorModo(
+    resolveModoFacturacion(useAuthStore.getState().profile),
+  ).canalDeclarado;
+  const read = await lectura;
+  if (canalDeclarado === "pos80") return { state: "no_aplica", read };
+
+  try {
+    const decision = await resolveSaleChannel(
+      {
+        health: async () => {
+          if (read.error) throw read.error;
+          return read.health;
+        },
+        printerStatus: () => fiscalPrinterClient.getPrinterStatus(),
+        pos80Paired: () => isPrinterPaired(),
+      },
+      // Una sola lectura por sondeo: la confirmacion con reintentos existe para no
+      // sellar una venta, y aca el punto se refresca igual cada 15 s.
+      { probeMachine: false, absenceAttempts: 1, timeoutMs: 2500 },
+    );
+    return { state: decision.service, read };
+  } catch {
+    // Sin clasificacion no se inventa un estado: el control no se muestra y el
+    // proximo sondeo vuelve a intentar.
+    return { state: null, read };
+  }
+}
+
 export default function FiscalConfigCard() {
   const chatToast = useChatToast();
   // Cómo cierra el día ESTA farmacia: si hay papel y de dónde salen los montos del
@@ -117,6 +205,12 @@ export default function FiscalConfigCard() {
   const [pos80Status, setPos80Status] = useState<"idle" | "pairing" | "done" | "error">("idle");
   const [serviceInstalled, setServiceInstalled] = useState<boolean | null>(null);
   const [serviceVersion, setServiceVersion] = useState<string | null>(null);
+  // Estado del canal de comprobante de esta terminal (`vivo` / `sin_respuesta` /
+  // `ausente` / `no_aplica`). Es lo que decide si el control de reactivación se
+  // ofrece: con el servicio vivo, ofrecerlo invita a un click que no hace nada.
+  // `null` = todavía no se sabe.
+  const [serviceState, setServiceState] = useState<ServiceState | null>(null);
+  const [reactivating, setReactivating] = useState(false);
   const [showZReport, setShowZReport] = useState<ZReportMode | null>(null);
   // Confirmacion explicita antes de abrir el dialogo que dispara la operacion:
   // adentro ya no hay donde frenar.
@@ -135,6 +229,8 @@ export default function FiscalConfigCard() {
   // detectado y no pisa una seleccion manual reciente del operador.
   const lastAutoApplyRef = useRef<Record<string, number>>({});
   const manualOverrideRef = useRef(false);
+  // Sondeo corto que sigue al click de reactivación (ver handleReactivateService).
+  const reactivateTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   // El dialogo del Z arranca solo al montarse (imprime o registra de una), asi
   // que la verificacion de "ya hay un Z hoy en esta maquina" tiene que correr
@@ -223,25 +319,48 @@ export default function FiscalConfigCard() {
     void requestZReport("register");
   }, [requestZReport]);
 
+  // Aplica lo ultimo que se leyo de la terminal. Es la unica salida de estado del
+  // sondeo: el punto, la version y el control de reactivacion salen del mismo
+  // hecho, asi no pueden decir cosas distintas.
+  const aplicarServicioFiscal = useCallback(
+    ({ read, state }: { read: FiscalHealthRead; state: ServiceState | null }) => {
+      setServiceInstalled(read.error === null);
+      setServiceVersion(read.health?.version ? String(read.health.version) : null);
+      setServiceState(state);
+    },
+    [],
+  );
+
+  // El sondeo de siempre, cada 15 s (S2): de aca sale el punto de estado y, cuando
+  // el servicio no esta vivo, el control para reactivarlo.
   useEffect(() => {
-    const checkService = () => {
-      fiscalPrinterClient
-        .getHealth()
-        .then((health) => {
-          setServiceInstalled(true);
-          setServiceVersion(health?.version ? String(health.version) : null);
-        })
-        .catch(() => {
-          setServiceInstalled(false);
-          setServiceVersion(null);
-        });
+    const check = () => {
+      classifyFiscalService()
+        .then((probe) => aplicarServicioFiscal(probe))
+        .catch(() => undefined);
     };
 
-    checkService();
-    const timer = setInterval(checkService, 15000);
+    check();
+    const timer = setInterval(check, 15000);
 
     return () => clearInterval(timer);
-  }, []);
+  }, [aplicarServicioFiscal]);
+
+  // Sondeo bajo demanda: lo usa la comprobacion que sigue al click de reactivacion.
+  const probeFiscalService = useCallback(async (): Promise<ServiceState | null> => {
+    const probe = await classifyFiscalService();
+    aplicarServicioFiscal(probe);
+    return probe.state;
+  }, [aplicarServicioFiscal]);
+
+  // Si la tarjeta se desmonta con la comprobación de la reactivación en curso, el
+  // sondeo se corta: no queda un timer pidiendo `/health` a una pantalla cerrada.
+  useEffect(
+    () => () => {
+      if (reactivateTimerRef.current) clearInterval(reactivateTimerRef.current);
+    },
+    [],
+  );
 
   // Auto-guardado: cuando el servicio reporta una impresora fiscal (fiscal:true)
   // que difiere del puerto activo, se aplica sola (sin el boton Guardar).
@@ -393,6 +512,44 @@ export default function FiscalConfigCard() {
         chatToast.show("La instalación automática no se pudo iniciar. Use el instalador manual (una sola vez).");
       }
     }, 2000);
+  };
+
+  // Reactivación del servicio fiscal (Specs S2/S4).
+  //
+  // El click no lo resuelve esta página: el navegador abre el protocolo que
+  // registra el instalador y la tarea elevada arranca el servicio. Por eso el
+  // control es un ancla y no un `window.location`, así el navegador muestra su
+  // propio aviso cuando el protocolo no está registrado.
+  //
+  // Y no se da por hecho: se vuelve a leer `/health` unas cuantas veces y el punto
+  // de estado se actualiza con lo que realmente pasó. Si el servicio no volvió, se
+  // dice qué revisar en vez de cantar un éxito que no ocurrió.
+  const handleReactivateService = () => {
+    if (reactivateTimerRef.current) clearInterval(reactivateTimerRef.current);
+    setReactivating(true);
+    chatToast.show(
+      "Reactivando el servicio fiscal. Si Windows pregunta si permite ejecutar la tarea, aceptá.",
+    );
+
+    const startedAt = Date.now();
+    const timer = setInterval(async () => {
+      const state = await probeFiscalService();
+      if (state === "vivo") {
+        clearInterval(timer);
+        reactivateTimerRef.current = null;
+        setReactivating(false);
+        chatToast.show("El servicio fiscal volvió a responder en esta terminal.");
+        return;
+      }
+      if (Date.now() - startedAt < REACTIVATE_WINDOW_MS) return;
+      clearInterval(timer);
+      reactivateTimerRef.current = null;
+      setReactivating(false);
+      chatToast.show(
+        "El servicio fiscal sigue sin responder. Dos causas posibles: el protocolo del instalador todavía no está registrado en esta PC (usá Instalar servicio, o el instalador manual, una vez), o Windows bloqueó el aviso de la tarea (permití la ejecución cuando lo pregunte).",
+      );
+    }, REACTIVATE_POLL_MS);
+    reactivateTimerRef.current = timer;
   };
 
   const handleDownloadInstaller = () => {
@@ -632,6 +789,29 @@ export default function FiscalConfigCard() {
                     : "Servicio fiscal no conectado"}
               </span>
             </div>
+            {/* Reactivación (S2/S4): el estado y su salida en el mismo lugar, así
+                la persona ve el problema y el arreglo juntos. Solo se ofrece con
+                el servicio NO vivo: con el servicio arriba (`vivo`) sería un
+                click que no hace nada, y con POS 80 declarado (`no_aplica`) el
+                servicio fiscal no participa de las ventas de esta farmacia.
+                Es un ancla real -no `window.location`- para que el navegador
+                maneje el protocolo y avise si no está registrado. */}
+            {(serviceState === "sin_respuesta" || serviceState === "ausente") && (
+              <div className="flex flex-col gap-2">
+                <a
+                  href={FISCAL_RESTART_PROTOCOL}
+                  onClick={handleReactivateService}
+                  className="inline-flex w-full items-center justify-center whitespace-normal break-words rounded-xl bg-[#0057FF] px-4 py-4 text-center text-[15px] font-black leading-snug text-white shadow-lg shadow-blue-100 transition-all hover:brightness-110 active:scale-95 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-blue-200 md:w-auto md:px-10 md:py-5"
+                >
+                  Reactivar servicio fiscal
+                </a>
+                <p className="text-[11px] font-bold text-slate-400 ml-1" aria-live="polite">
+                  {reactivating
+                    ? "Pidiendo la reactivación. Comprobando si el servicio vuelve a responder…"
+                    : "Abre la tarea del instalador que vuelve a arrancar el servicio en esta PC. Después se comprueba si realmente volvió a responder."}
+                </p>
+              </div>
+            )}
             {/* Phone (S3/S6): one column of full-width, 44px+ buttons; the text
                 wraps instead of forcing the button wider than the card. From
                 `md` up the original wrapping row is restored unchanged (S4). */}

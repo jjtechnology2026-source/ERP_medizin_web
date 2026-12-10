@@ -1,3 +1,7 @@
+import type { FacturaEstadoFilter } from "./lib/facturas-paginacion";
+
+export type { FacturaEstadoFilter };
+
 export interface FacturaListItem {
   id: string;
   sesion_caja_id: string;
@@ -78,14 +82,21 @@ export interface NotaCreditoResumen {
 }
 
 /**
- * Document state the invoice list can filter by on a phone.
+ * Una página de facturas, tal como la devuelve el envelope paginado del backend
+ * (`ApiResponsePaginada`): las filas de la ventana más el total del filtro y si
+ * queda algo después de esta página (spec S1).
  *
- * `FacturaListItem` carries no status column (`facturas.service.ts:129-144`), so
- * the only state the screen can read without touching the service is whether the
- * invoice already has a credit note. `all` is the default and the only value
- * reachable from `lg` up, so desktop keeps listing exactly what it lists today.
+ * Sin `limit` el endpoint sigue devolviendo el listado completo sin `total` ni
+ * `has_more` (S3); ese caso no se puede mostrar como página y el servicio lo
+ * rechaza en vez de inventar el total.
  */
-export type FacturaEstadoFilter = "all" | "con-nc" | "sin-nc";
+export interface FacturasPage {
+  items: FacturaListItem[];
+  /** Filas del mismo filtro, sin ventana. */
+  total: number;
+  /** `true` cuando hay al menos una fila después de esta página. */
+  has_more: boolean;
+}
 
 export interface FacturaFilters {
   pharmacy_id: string;
@@ -94,4 +105,21 @@ export interface FacturaFilters {
   cliente_rif?: string;
   fecha_desde?: string;
   fecha_hasta?: string;
+  /**
+   * Filas de la página (1..=500). Obligatorio: la pantalla ya no puede pedir el
+   * período entero — son hasta 3,6 MB por visita (spec S1). Los arma
+   * `lib/facturas-paginacion.ts` y siempre junto a `offset` (L5/D2).
+   */
+  limit: number;
+  /** Filas a saltar. Requiere `limit`: suelto es HTTP 400 (L5/D2). */
+  offset: number;
+  /**
+   * «Estado» del documento: `true` = la factura tiene al menos una nota de
+   * crédito vigente, `false` = no tiene ninguna. Ausente = todas.
+   *
+   * Lo aplica el servidor cruzando `nota_credito`: el navegador nunca recorta la
+   * página con este valor. Lo arma `facturaEstadoFiltro` en
+   * `lib/facturas-paginacion.ts`.
+   */
+  con_nota_credito?: boolean;
 }

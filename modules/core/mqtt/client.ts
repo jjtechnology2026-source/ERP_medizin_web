@@ -1,4 +1,5 @@
-import mqtt, { IClientOptions, IClientPublishOptions, MqttClient } from "mqtt";
+import type { IClientOptions, IClientPublishOptions, MqttClient } from "mqtt";
+import { loadMqtt } from "./load-mqtt";
 import { DtoUpdateMedications } from "@/proto/interfaces/dto";
 import { MqttConfig, MqttMessageHandler, MqttPayload, MqttConnectionChangeHandler } from "./types";
 import { MQTT_TOPICS } from "./topics";
@@ -8,6 +9,7 @@ type QoSValue = 0 | 1 | 2;
 export class MqttBrokerService {
   private client?: MqttClient;
   private connected = false;
+  private connecting: Promise<void> | null = null;
 
   constructor(
     private config: MqttConfig,
@@ -23,6 +25,20 @@ export class MqttBrokerService {
     if (this.client) {
       return Promise.resolve();
     }
+    if (this.connecting) {
+      return this.connecting;
+    }
+
+    this.connecting = this.openClient().finally(() => {
+      this.connecting = null;
+    });
+    return this.connecting;
+  }
+
+  private async openClient(): Promise<void> {
+    // `mqtt` se importa bajo demanda para no meter la librería (~392 KB) en el
+    // chunk inicial de las rutas que nunca abren una conexión.
+    const mqtt = await loadMqtt();
 
     const url = `${this.config.protocol}://${this.config.brokerHost}:${this.config.brokerPort}`;
 
