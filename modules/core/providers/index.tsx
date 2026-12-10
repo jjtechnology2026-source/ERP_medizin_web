@@ -41,7 +41,9 @@ export default function Providers({ children }: { children: React.ReactNode }) {
 
   return (
     <QueryClientProvider client={queryClient}>
-      <SessionProvider>
+      {/* `refetchOnWindowFocus` en false: cada cambio de pestaña disparaba una
+          lectura de sesión, y el token ya se refresca explícitamente ante un 401. */}
+      <SessionProvider refetchOnWindowFocus={false}>
         {/* Publica la sesión del provider para que axios no pida sesión por request */}
         <SessionTokenSync />
         {/* AuthSync vive dentro del modulo auth y se encarga del store */}
