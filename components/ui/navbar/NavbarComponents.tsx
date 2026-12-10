@@ -1,7 +1,6 @@
 "use client";
 import React from "react";
 import { HiSearch, HiX, HiOutlineBell, HiOutlineUserCircle, HiOutlineLockClosed, HiOutlineClipboardList, HiOutlineLogout, HiOutlineShoppingCart, HiOutlineUser, HiOutlineInformationCircle, HiOutlineRefresh, HiOutlineCheckCircle, HiOutlineExclamationCircle } from "react-icons/hi";
-import { motion } from "framer-motion";
 import { useNotifications } from "@/modules/core/providers/NotificationProvider";
 import { cn } from "@/modules/core/utils/ui";
 import { useCurrencyStore } from "@/modules/core/store/currency.store";
@@ -174,7 +173,7 @@ export const NotificationsDropdown = ({ onShowAll, onClose }: any) => {
   return (
     <>
       <div className="fixed inset-0 bg-slate-900/10 backdrop-blur-[2px] z-[90] lg:hidden" onClick={onClose} />
-      <motion.div initial={{ opacity: 0, y: -10 }} animate={{ opacity: 1, y: 0 }} className="fixed lg:absolute top-[70px] lg:top-[calc(100%+12px)] left-4 right-4 lg:left-auto lg:right-0 lg:w-[400px] bg-white border border-slate-100 rounded-[2.2rem] shadow-[0_20px_50px_rgba(0,0,0,0.1)] p-6 z-[100]">
+      <div className="animate-dropdown-in fixed lg:absolute top-[70px] lg:top-[calc(100%+12px)] left-4 right-4 lg:left-auto lg:right-0 lg:w-[400px] bg-white border border-slate-100 rounded-[2.2rem] shadow-[0_20px_50px_rgba(0,0,0,0.1)] p-6 z-[100]">
         <div className="flex justify-between items-center mb-6 px-1">
           <h3 className="text-lg font-black text-slate-800 tracking-tight">Notificaciones</h3>
           <div className="flex items-center gap-2">
@@ -198,7 +197,7 @@ export const NotificationsDropdown = ({ onShowAll, onClose }: any) => {
           )) : <div className="py-10 text-center text-slate-300 font-bold text-sm">Sin notificaciones</div>}
         </div>
         <button onClick={onShowAll} className="w-full mt-4 pt-4 border-t border-slate-50 text-xs font-black text-slate-400 hover:text-blue-600 transition-colors">Ver historial</button>
-      </motion.div>
+      </div>
     </>
   );
 };
