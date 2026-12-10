@@ -1,18 +1,31 @@
 import axios from "axios";
 import { signOut, getSession, signIn } from "next-auth/react";
+import {
+  refreshOnce,
+  reloadSession,
+  resolveToken,
+  type SessionData,
+} from "@/modules/core/lib/session-token";
 
 const cleanToken = (t: string | undefined) =>
   t ? t.replace(/\s/g, "").replace(/[\x00-\x1F\x7F]/g, "") : "";
 
-// ponytail: global lock, per-user lock if concurrent-user starvation matters
-let refreshing: Promise<void> | null = null;
+/**
+ * Lectura real de sesión (round trip a `/api/auth/session`). Sólo la usan
+ * `resolveToken` en arranque en frío y `reloadSession` después de un refresh;
+ * en régimen normal no se ejecuta y el request no paga sesión.
+ */
+const fetchSession = async (): Promise<SessionData> =>
+  (await getSession()) as SessionData;
 
 const api = axios.create({ baseURL: "/api/proxy" });
 
 api.interceptors.request.use(async (config) => {
   if ((config as any).skipAuthInterceptor) return config;
 
-  const session: any = await getSession();
+  // Sin red por request: sale del snapshot que mantiene el provider
+  // (ver modules/core/lib/session-token.ts).
+  const session = await resolveToken(fetchSession);
 
   if (session?.error === "RefreshAccessTokenError") {
     signOut({ callbackUrl: "/" });
@@ -122,37 +135,36 @@ api.interceptors.response.use(
 
     if (isAuthError && !req._retry) {
       req._retry = true;
-      let session: any = await getSession();
+      const session = await resolveToken(fetchSession);
 
       if (session?.refreshToken && !session?.error) {
-        if (!refreshing) {
-          refreshing = (async () => {
-            const timeout = new Promise<void>((_, reject) =>
-              setTimeout(() => reject(new Error("Refresh timeout")), 10_000)
-            );
-            try {
-              const result = await Promise.race([
-                signIn("credentials", {
-                  isRefresh: "true",
-                  refreshToken: session.refreshToken,
-                  userData: JSON.stringify(session.user),
-                  redirect: false,
-                }),
-                timeout,
-              ]);
-              if (result?.error) throw new Error(result.error);
-            } catch (e) {
-              console.error("[Auth] Token refresh failed:", e);
-            } finally {
-              refreshing = null;
-            }
-          })();
-        }
-        await refreshing;
+        // Un solo refresh para todos los 401 concurrentes.
+        await refreshOnce(async () => {
+          const timeout = new Promise<void>((_, reject) =>
+            setTimeout(() => reject(new Error("Refresh timeout")), 10_000)
+          );
+          try {
+            const result = await Promise.race([
+              signIn("credentials", {
+                isRefresh: "true",
+                refreshToken: session.refreshToken,
+                userData: JSON.stringify(session.user),
+                redirect: false,
+              }),
+              timeout,
+            ]);
+            if (result?.error) throw new Error(result.error);
+          } catch (e) {
+            console.error("[Auth] Token refresh failed:", e);
+          }
+        });
 
-        session = await getSession();
-        if (session?.accessToken) {
-          req.headers.Authorization = `Bearer ${cleanToken(session.accessToken)}`;
+        // El snapshot se actualiza ANTES de reintentar: al reintentar, el
+        // interceptor de request repone `Authorization` desde el snapshot, así
+        // que un token viejo acá es un 401 en bucle.
+        const refreshed = await reloadSession(fetchSession);
+        if (refreshed?.accessToken) {
+          req.headers.Authorization = `Bearer ${cleanToken(refreshed.accessToken)}`;
           return api(req);
         }
       }

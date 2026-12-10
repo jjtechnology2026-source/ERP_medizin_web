@@ -9,6 +9,7 @@ import GlobalOrderNotifications from "@/modules/marketplace/components/GlobalOrd
 import { NotificationProvider } from "./NotificationProvider";
 import { ChatToastProvider } from "./ChatToastProvider";
 import { useCurrencyStore } from "@/modules/core/store/currency.store";
+import SessionTokenSync from "@/modules/core/lib/session-token-sync";
 function CurrencyRatePoller() {
   const fetchRate = useCurrencyStore((s) => s.fetchRate);
 
@@ -41,6 +42,8 @@ export default function Providers({ children }: { children: React.ReactNode }) {
   return (
     <QueryClientProvider client={queryClient}>
       <SessionProvider>
+        {/* Publica la sesión del provider para que axios no pida sesión por request */}
+        <SessionTokenSync />
         {/* AuthSync vive dentro del modulo auth y se encarga del store */}
         <AuthSync />
         <NotificationProvider>
