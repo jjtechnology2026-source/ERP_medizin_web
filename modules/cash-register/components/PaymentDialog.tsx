@@ -22,6 +22,7 @@ import type {
   CashPayment,
   DollarPayment,
   CardPayment,
+  CardVoucher,
   MobilePayment,
   BiopagoPayment,
   CasheaPayment,
@@ -175,6 +176,23 @@ export default function PaymentDialog({
   const updatePayment = (method: PaymentMethod, partial: Record<string, any>) => {
     const base = payments[method];
     setPayment({ ...base, ...partial } as any);
+  };
+
+  // Tarjeta partida en varias operaciones de punto. La suma de las operaciones
+  // MANDA sobre el monto: `amount` se recalcula en cada edicion para que nunca
+  // queden incoherentes (es el total que entra al banco).
+  const cardPayment = payments.tarjeta as CardPayment;
+  const cardVouchers = cardPayment.vouchers ?? [];
+  const cardVouchersTotal = r2(cardVouchers.reduce((s, v) => s + (v.amount || 0), 0));
+  const setCardVouchers = (next: CardVoucher[]) => {
+    if (next.length === 0) {
+      updatePayment("tarjeta", { vouchers: undefined });
+      return;
+    }
+    updatePayment("tarjeta", {
+      vouchers: next,
+      amount: r2(next.reduce((s, v) => s + (v.amount || 0), 0)),
+    });
   };
 
   // Divisa electrónica: la caja divisa (tipo = "divisa_electronica") se autoselecciona.
@@ -735,7 +753,80 @@ export default function PaymentDialog({
                     )}
                     {method === "tarjeta" && (
                       <>
-                        <PaymentField label="Monto en Bs" value={String((payments.tarjeta as CardPayment).amount || "")} onChange={(v) => updatePayment("tarjeta", { amount: r2(parseFloat(v) || 0) })} placeholder="0.00" fullAmount={fillAmountFor("tarjeta")} rate={rate} />
+                        {cardVouchers.length === 0 ? (
+                          <PaymentField label="Monto en Bs" value={String(cardPayment.amount || "")} onChange={(v) => updatePayment("tarjeta", { amount: r2(parseFloat(v) || 0) })} placeholder="0.00" fullAmount={fillAmountFor("tarjeta")} rate={rate} />
+                        ) : (
+                          <div className="space-y-2">
+                            <div className="flex items-baseline justify-between">
+                              <label className="text-[10px] font-bold text-slate-600">Operaciones del punto</label>
+                              <span className="text-[10px] font-bold text-slate-500">
+                                {cardVouchers.length} operaciones · total Bs {cardVouchersTotal.toFixed(2)}
+                              </span>
+                            </div>
+                            {cardVouchers.map((v, i) => (
+                              <div key={i} className="flex gap-1.5 items-center">
+                                <input
+                                  type="number"
+                                  step="0.01"
+                                  value={v.amount || ""}
+                                  placeholder="Monto"
+                                  onChange={(e) => {
+                                    const next = [...cardVouchers];
+                                    next[i] = { ...v, amount: r2(parseFloat(e.target.value) || 0) };
+                                    setCardVouchers(next);
+                                  }}
+                                  className="w-24 px-2 py-2 bg-white border border-slate-300 rounded-xl text-xs font-bold text-slate-900 outline-none"
+                                />
+                                <input
+                                  value={v.reference}
+                                  placeholder="Nº operación"
+                                  onChange={(e) => {
+                                    const next = [...cardVouchers];
+                                    next[i] = { ...v, reference: e.target.value };
+                                    setCardVouchers(next);
+                                  }}
+                                  className="flex-1 min-w-0 px-2 py-2 bg-white border border-slate-300 rounded-xl text-xs font-bold text-slate-900 outline-none"
+                                />
+                                <select
+                                  value={v.cardType}
+                                  onChange={(e) => {
+                                    const next = [...cardVouchers];
+                                    next[i] = { ...v, cardType: e.target.value };
+                                    setCardVouchers(next);
+                                  }}
+                                  className="w-[92px] px-1 py-2 bg-white border border-slate-300 rounded-xl text-[10px] font-bold text-slate-800 outline-none"
+                                >
+                                  <option value="">Tipo</option>
+                                  {CARD_TYPES.map((t) => <option key={t} value={t}>{t}</option>)}
+                                </select>
+                                <button
+                                  type="button"
+                                  onClick={() => setCardVouchers(cardVouchers.filter((_, j) => j !== i))}
+                                  className="px-1.5 py-2 text-slate-400 hover:text-red-500 text-xs font-black"
+                                  title="Quitar operación"
+                                >
+                                  ×
+                                </button>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                        <div className="flex justify-end">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              // La primera operación arranca con el monto ya tipeado,
+                              // para que el cajero solo lo reparta en vez de reescribirlo.
+                              const next = cardVouchers.length === 0
+                                ? [{ amount: cardPayment.amount || 0, reference: "", cardType: cardPayment.cardType }]
+                                : [...cardVouchers, { amount: 0, reference: "", cardType: cardPayment.cardType }];
+                              setCardVouchers(next);
+                            }}
+                            className="text-[10px] font-black text-blue-600 hover:text-blue-700"
+                          >
+                            {cardVouchers.length === 0 ? "+ Dividir en varias tarjetas" : "+ Otra operación"}
+                          </button>
+                        </div>
                         <div>
                           <label className="text-[10px] font-bold text-slate-600 mb-1 block">Tipo de tarjeta</label>
                           <select

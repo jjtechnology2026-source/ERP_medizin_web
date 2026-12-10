@@ -192,6 +192,15 @@ export interface DollarPayment {
   change: number;
 }
 
+/** Una operación del punto cuando el cliente parte el pago en varias tarjetas
+ *  contra el mismo punto y la misma cuenta destino. El `amount` del pago sigue
+ *  siendo el total que entra al banco (un solo movimiento contable). */
+export interface CardVoucher {
+  amount: number;
+  reference: string;
+  cardType: string;
+}
+
 export interface CardPayment {
   type: "tarjeta";
   amount: number;
@@ -200,6 +209,9 @@ export interface CardPayment {
   reference: string;
   /** Cuenta bancaria de destino (id) seleccionada por el cajero para el pago. */
   bankAccountId?: string;
+  /** Detalle de las N operaciones de punto. Vacío/ausente = una sola operación.
+   *  Invariante: la suma de `vouchers.amount` coincide con `amount`. */
+  vouchers?: CardVoucher[];
 }
 
 export interface MobilePayment {
