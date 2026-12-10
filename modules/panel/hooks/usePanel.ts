@@ -2,7 +2,9 @@ import { useEffect, useMemo, useState } from "react";
 import { useAuthStore } from "@/modules/auth/store/useAuthStore";
 import { useApiQuery } from "@/modules/core/hooks/useApi";
 import { localMonthStr } from "@/modules/core/utils/date";
+import type { SearchOrdersTotals } from "@/modules/orders/hooks/useOrders";
 import type { Order } from "@/modules/orders/types/orders";
+import { panelScopeNumbers } from "../lib/scopeTotals";
 
 export type SaleTypeCounts = {
   delivery: number;
@@ -31,6 +33,12 @@ export function usePanel() {
   const [selectedMonthKey, setSelectedMonthKey] = useState("all");
 
   // Query única — sin type_sale para traer TODAS las órdenes (locales + marketplace)
+  //
+  // El `limit` sigue en 500 a propósito: los agregados que NO están en `totals`
+  // (tipos de venta, productos más vendidos, meses y tendencia) todavía se
+  // calculan recorriendo estas filas, y bajarlo recortaría esos números. Cuando
+  // exista el endpoint de agregación por alcance se pueden sacar de ahí y esta
+  // query pasa a pedir una página chica.
   const ordersQuery = useMemo(() => {
     const cleanParams: Record<string, string> = {
       limit: "500",
@@ -45,25 +53,35 @@ export function usePanel() {
     return `/admin/Orders/SearchOrders?${params}`;
   }, [profile?.id_group, profile?.pharmacyId]);
 
-  const { data: response, refetch, isLoading } = useApiQuery<{ orders: Order[] }>(
-    ["panel-stats-v2", profile?.id_group, profile?.pharmacyId],
-    ordersQuery || "",
-    {
-      enabled: !!ordersQuery,
-      staleTime: 0,
-      refetchOnMount: true,
-      refetchOnWindowFocus: false,
-    }
-  );
+  // Un solo fetch al entrar, y ninguno al volver a la pantalla dentro de la
+  // ventana fresca del resto de la app (60 s, `modules/core/providers`).
+  //
+  // Antes había tres disparadores para el mismo request: el `staleTime` en 0
+  // (todo dato nacía viejo, así que cada remontaje refetcheaba), un `useEffect`
+  // que refetcheaba cuando llegaba el perfil, y el propio cambio de queryKey al
+  // hidratarse `profile` (que ya lanza el fetch nuevo). El refetch manual de un
+  // query en vuelo cancela y reinicia el request, así que era un segundo
+  // `SearchOrders?limit=500` con la misma URL que el que ya estaba corriendo.
+  //
+  // `enabled: !!profile` saca el otro request de más: con el perfil todavía en
+  // null la query pedía 500 órdenes SIN `id_group`/`id_pharmacy` (todo el
+  // sistema) y ese resultado se descartaba milisegundos después, cuando la
+  // queryKey cambiaba al perfil real. Sin perfil no hay alcance que consultar.
+  const { data: response, isLoading } = useApiQuery<{
+    orders: Order[];
+    totals?: SearchOrdersTotals | null;
+  }>(["panel-stats-v2", profile?.id_group, profile?.pharmacyId], ordersQuery || "", {
+    enabled: !!profile,
+    staleTime: 60_000,
+    refetchOnMount: true,
+    refetchOnWindowFocus: false,
+  });
   const orders = response?.orders ?? [];
 
-  // Auto-refetch cuando el perfil esté disponible
-  useEffect(() => {
-    if (profile?.id_group) {
-      refetch();
-    }
-  }, [profile?.id_group, profile?.pharmacyId]); // eslint-disable-line react-hooks/exhaustive-deps
-
+  // Pendiente de endpoint de agregación: los números de abajo se calculan sobre
+  // las filas cargadas (tope 500), no sobre el conjunto completo, y el envelope
+  // no los manda. No se inventan ni se aproximan con `totals` porque su
+  // definición no coincide (ver el reporte del cambio).
   const monthOptions = useMemo(() => {
     const monthKeys = new Set<string>();
     orders.forEach((order) => {
@@ -90,17 +108,28 @@ export function usePanel() {
     });
   }, [orders, selectedMonthKey]);
 
+  // "Total de Ordenes" y "Total de Ventas" describen todo el alcance, así que
+  // salen de `totals` (lo calcula el servidor sobre el conjunto filtrado
+  // completo). Con un mes elegido, o con un backend que no manda `totals`,
+  // vuelven al cálculo sobre las filas cargadas: `totals` no responde "un mes".
+  const scopeNumbers = useMemo(
+    () => panelScopeNumbers(response?.totals, selectedMonthKey),
+    [response?.totals, selectedMonthKey]
+  );
+
   const totalSales = useMemo(
-    () => filteredOrders.reduce((sum, order) => {
-      const val = order.totalreal !== undefined ? order.totalreal : (order as any).total_real;
-      return sum + (Number(val) || 0);
-    }, 0),
-    [filteredOrders]
+    () =>
+      scopeNumbers?.totalSales ??
+      filteredOrders.reduce((sum, order) => {
+        const val = order.totalreal !== undefined ? order.totalreal : (order as any).total_real;
+        return sum + (Number(val) || 0);
+      }, 0),
+    [scopeNumbers, filteredOrders]
   );
 
   const totalOrders = useMemo(
-    () => new Set(filteredOrders.map((order) => order.id)).size,
-    [filteredOrders]
+    () => scopeNumbers?.totalOrders ?? new Set(filteredOrders.map((order) => order.id)).size,
+    [scopeNumbers, filteredOrders]
   );
 
   const totalUsers = useMemo(
