@@ -644,6 +644,10 @@ export default function PaymentDialog({
                 <p className="text-sm font-black text-slate-800 truncate">{currentClient.name || "Cliente General"}</p>
               </div>
               <div className="text-right flex-shrink-0">
+                <p className="text-[10px] font-black text-blue-400 uppercase tracking-wider">Tasa</p>
+                <p className="text-sm font-black font-mono text-blue-700">{formatBs(rate)}</p>
+              </div>
+              <div className="text-right flex-shrink-0">
                 <p className="text-[10px] font-black text-blue-400 uppercase tracking-wider">Cédula</p>
                 <p className="text-sm font-black font-mono text-blue-700">{currentClient.documento ? formatDocumento(currentClient.documento) : "—"}</p>
               </div>
