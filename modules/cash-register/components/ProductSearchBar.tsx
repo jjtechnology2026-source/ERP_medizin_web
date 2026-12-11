@@ -76,7 +76,11 @@ export default function ProductSearchBar() {
       try {
         const res = await productsService.getCursorInventory(pharmacyId, {
           query,
-          limit: 10,
+          // 40 por página, no 10: cada página es un viaje de ida y vuelta al edge
+          // (~200 ms desde Venezuela) y el backend ya acepta hasta 200. Con 10,
+          // recorrer 100 productos costaba 10 viajes; con 40 cuesta 3 y el
+          // payload de cada uno sigue siendo de decenas de KB.
+          limit: 40,
           stockFilter: stockFilter ?? undefined,
           cursor: append && cursor ? cursor : undefined,
         });
