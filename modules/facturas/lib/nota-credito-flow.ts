@@ -594,7 +594,7 @@ export const NOTA_CREDITO_METODO_LABELS: Record<string, string> = {
   Biopago: "Biopago",
   DivisaElectronica: "Divisa Electrónica",
   Cashea: "Cashea",
-  Credito: "Crédito de comercio",
+  Credito: "Crédito de negocio",
   SaldoFavor: "Saldo a favor",
 };
 
