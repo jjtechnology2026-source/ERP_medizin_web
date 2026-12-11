@@ -165,6 +165,39 @@ export function MqttInventoryProvider({ children }: { children: ReactNode }) {
     };
   }, [profile?.pharmacyId]);
 
+  // 3. Resync al reconectar.
+  //
+  // El broker no reenvía los mensajes que se publicaron mientras el terminal no
+  // estaba suscrito: un corte de red, una laptop que se suspende o un punto que
+  // reinicia dejan el stock congelado hasta el próximo upsert completo de ESE
+  // producto, o hasta recargar la página. Marketplace ya lo resuelve así
+  // (`useMarketplace` refetchea cuando `mqttConnected` pasa a true); inventario no
+  // lo tenía.
+  //
+  // Se fuerza el fetch sólo en una RECONEXIÓN: en el primer connect el fetch
+  // inicial de arriba acaba de correr y forzarlo duplicaría la descarga de
+  // inventario en cada carga de pantalla. Queda una ventana residual entre esa
+  // carga REST y el SUBSCRIBE del arranque; cerrarla necesita un endpoint de delta
+  // por `updated_at`, no un refetch completo.
+  useEffect(() => {
+    if (!profile?.pharmacyId) return;
+
+    let everConnected = false;
+    const unsubConnection = mqttServer.onConnectionChange((connected) => {
+      if (!connected) return;
+      const isReconnect = everConnected;
+      everConnected = true;
+      // Reconexión: el inventario en memoria puede haberse quedado atrás.
+      // Primer connect: sólo cubre el caso de que la carga inicial no haya
+      // terminado (sin `force`, el store es no-op si ya está cargado).
+      fetchInventory(isReconnect).catch(() => {});
+    });
+
+    return () => {
+      unsubConnection();
+    };
+  }, [profile?.pharmacyId, fetchInventory]);
+
   return (
     <MqttInventoryContext.Provider value={true}>
       {children}
