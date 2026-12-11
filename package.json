@@ -24,14 +24,13 @@
     "test:session-binding": "node --experimental-strip-types --test test/cash-session-binding.test.mjs",
     "test:session-binding-load": "node --experimental-strip-types --import ./test/register-loader.mjs --test test/cashier-workflow-load.test.mjs",
     "test:catalog": "node --experimental-strip-types --test test/catalog.test.mjs test/product-update.test.mjs",
-    "test:barcode": "node --experimental-strip-types --test test/barcode-resolve.test.mjs",
+    "test:barcode": "node --experimental-strip-types --import ./test/register-loader.mjs --test test/barcode-normalize.test.mjs test/barcode-cart.test.mjs",
     "sync:zxing-wasm": "node scripts/sync-zxing-wasm.mjs",
     "test:scanner": "node --experimental-strip-types --test modules/scanner/lib/barcode-lookup.test.mjs modules/scanner/lib/stream-abandonment.test.mjs modules/scanner/lib/barcode-acceptance.test.mjs modules/scanner/lib/stock-adjustment.test.mjs modules/scanner/lib/stock-adjust-contract.test.mjs",
     "test:date-utils": "TZ=America/Caracas node --experimental-strip-types --test test/date-utils.test.mjs",
     "test:date-range": "node --experimental-strip-types --test test/date-range.test.mjs",
     "test:audit-range": "node --experimental-strip-types --import ./test/register-loader.mjs --test test/audit-range.test.mjs",
     "test:quote": "node --experimental-strip-types --import ./test/register-loader.mjs --test test/quote-pdf.test.mjs",
-    "test:barcode": "node --experimental-strip-types --import ./test/register-loader.mjs --test test/barcode-normalize.test.mjs test/barcode-cart.test.mjs",
     "test:cart-id": "node --experimental-strip-types --import ./test/register-loader.mjs --test test/cart-order-id.test.mjs",
     "test:cart-quote": "node --experimental-strip-types --import ./test/register-loader.mjs --test test/cart-quote-collision.test.mjs",
     "test:error-message": "node --experimental-strip-types --test test/error-message.test.mjs",
@@ -43,7 +42,8 @@
     "test:note-channel": "node --experimental-strip-types --import ./test/register-loader.mjs --test test/note-channel.test.mjs",
     "test:channel-watchdog": "node --experimental-strip-types --test test/channel-watchdog.test.mjs",
     "test:reprint-channel": "node --experimental-strip-types --test test/reprint-channel.test.mjs",
-    "test:cashea": "node --experimental-strip-types --test test/cashea-amounts.test.mjs"
+    "test:cashea": "node --experimental-strip-types --test test/cashea-amounts.test.mjs",
+    "measure:bundle": "node scripts/measure-bundle.mjs"
   },
   "dependencies": {
     "@bufbuild/protobuf": "^2.12.0",
