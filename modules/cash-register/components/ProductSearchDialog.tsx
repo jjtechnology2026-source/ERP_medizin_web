@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useProductsStore } from "@/modules/products/store/products.store";
 import { useCurrentOrderStore } from "@/modules/cash-register/store/current-order.store";
 import { HiX, HiSearch } from "react-icons/hi";
@@ -28,6 +28,18 @@ export default function ProductSearchDialog({ onClose }: { onClose: () => void }
   // Estado local, no el `stockFilter` del store: ese es compartido con el módulo
   // Productos y la modal no debe alterarlo.
   const [stockFilter, setStockFilter] = useState<"in" | "out" | null>(null);
+
+  // Orden de la lista para el mostrador:
+  //  1) primero los que tienen descuento (se catalogan así porque van a vencer),
+  //  2) después, de mayor a menor existencia.
+  // El feed llega paginado por stock desde el backend, así que el orden se aplica
+  // sobre lo acumulado; al cargar más secciones los rebajados suben igual.
+  const ordenados = useMemo(() => {
+    const conDescuento = (med: Medication) => (Number(med.discount ?? 0) > 0 ? 1 : 0);
+    return [...items].sort(
+      (a, b) => conDescuento(b) - conDescuento(a) || Number(b.stock ?? 0) - Number(a.stock ?? 0),
+    );
+  }, [items]);
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const sentinelRef = useRef<HTMLTableDataCellElement>(null);
@@ -146,7 +158,7 @@ export default function ProductSearchDialog({ onClose }: { onClose: () => void }
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-50">
-                {items.map((med, i) => (
+                {ordenados.map((med, i) => (
                   <tr
                     key={med.barCode || i}
                     onClick={() => handleSelect(med)}
