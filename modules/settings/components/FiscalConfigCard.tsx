@@ -1,12 +1,32 @@
 "use client";
 import React, { useCallback, useEffect, useRef, useState } from "react";
+import dynamic from "next/dynamic";
 import fiscalPrinterClient, { type FiscalSerialPort, setFiscalBrand } from "@/modules/cash-register/api/fiscal-printer-client";
 import { useChatToast } from "@/modules/core/providers/ChatToastProvider";
 import FiscalDiagnosticDialog from "@/modules/settings/components/FiscalDiagnosticDialog";
-import ZReportDialog from "@/modules/cash-register/components/ZReportDialog";
 import type { ZReportMode } from "@/modules/cash-register/components/ZReportDialog";
-import ZReportDayWarningDialog from "@/modules/cash-register/components/ZReportDayWarningDialog";
-import ZReportConfirmDialog from "@/modules/cash-register/components/ZReportConfirmDialog";
+
+// Los diálogos del Z (y el cliente fiscal que arrastran: servicio de Z, fallback y
+// detector de canal) se montan sólo cuando el operador pide un reporte, pero sus
+// imports estáticos los metían en el arranque de /configuraciones: es la ruta más
+// pesada del ERP (454 KB gzip) y esta pantalla se abre a configurar la impresora,
+// no a imprimir. Mismo patrón que los diálogos de la caja: `next/dynamic` con
+// `ssr:false` sobre un componente y montaje condicional.
+const ZReportDialog = dynamic(() => import("@/modules/cash-register/components/ZReportDialog"), {
+  ssr: false,
+});
+const ZReportDayWarningDialog = dynamic(
+  () => import("@/modules/cash-register/components/ZReportDayWarningDialog"),
+  { ssr: false },
+);
+const ZReportConfirmDialog = dynamic(
+  () => import("@/modules/cash-register/components/ZReportConfirmDialog"),
+  { ssr: false },
+);
+const ZReportHistoryDialog = dynamic(
+  () => import("@/modules/cash-register/components/ZReportHistoryDialog"),
+  { ssr: false },
+);
 import { fiscalZReportService } from "@/modules/cash-register/api/fiscal-z-report.service";
 import {
   caracasCalendarDate,
@@ -19,7 +39,6 @@ import {
   usableMachineSerial,
   type ZReportDayGuardResult,
 } from "@/modules/cash-register/lib/z-report-day-guard";
-import ZReportHistoryDialog from "@/modules/cash-register/components/ZReportHistoryDialog";
 import { pairPrinter, isWebUsbSupported, prepairPrinter, printNoFiscalTicket } from "@/modules/cash-register/lib/pos80-print";
 import { useAuthStore } from "@/modules/auth/store/useAuthStore";
 import { useCashierWorkflowStore } from "@/modules/cash-register/store/cashier-workflow.store";
