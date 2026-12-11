@@ -51,9 +51,15 @@ const PAYMENT_ICONS: Record<PaymentMethod, string> = {
   divisa_electronica: "\u{1F3E6}",
 };
 
-// Etiqueta visible del método; divisa_electronica tiene nombre propio (no "Divisa_electronica").
+// Etiqueta visible del método. "Credito" a secas se confundía con la tarjeta de
+// crédito: este es el crédito de comercio (cuenta por cobrar).
+const METHOD_DISPLAY_LABELS: Partial<Record<PaymentMethod, string>> = {
+  divisa_electronica: "Divisa Electrónica",
+  credito: "Crédito de comercio",
+};
+
 const methodDisplayLabel = (method: PaymentMethod): string =>
-  method === "divisa_electronica" ? "Divisa Electrónica" : method.charAt(0).toUpperCase() + method.slice(1);
+  METHOD_DISPLAY_LABELS[method] ?? method.charAt(0).toUpperCase() + method.slice(1);
 
 const VENEZUELAN_BANKS = [
   "Banco de Venezuela", "Mercantil", "Provincial", "Banesco", "BOD",

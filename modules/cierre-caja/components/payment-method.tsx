@@ -48,7 +48,7 @@ export const METHOD_LABELS: Record<PaymentMethodKey, string> = {
   pagomovil: "Pago Móvil",
   biopago: "Biopago",
   cashea: "Cashea",
-  credito: "Crédito",
+  credito: "Crédito de comercio",
   divisa_electronica: "Divisa Electrónica",
 };
 
