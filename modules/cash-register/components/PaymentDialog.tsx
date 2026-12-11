@@ -58,6 +58,10 @@ const methodDisplayLabel = (method: PaymentMethod): string =>
 const VENEZUELAN_BANKS = [
   "Banco de Venezuela", "Mercantil", "Provincial", "Banesco", "BOD",
   "Exterior", "Nacional de Crédito", "Del Tesoro", "Caroní", "Activo",
+  // Faltaban en el selector de Biopago (agregados 2026-12-10).
+  "Sistema Patria", "Bancamiga", "Banplus", "Bicentenario (BDT)", "BANFANB",
+  "Bancaribe", "Banco Fondo Común", "Venezolano de Crédito", "Banco Plaza",
+  "Del Sur", "Bancrecer", "100% Banco", "N58",
 ];
 
 const CARD_TYPES = ["Débito", "Crédito"];
