@@ -1,5 +1,6 @@
 import axios from "axios";
 import { signOut, getSession, signIn } from "next-auth/react";
+import { requiereNuevoLogin } from "@/modules/core/api/session-scope";
 
 const cleanToken = (t: string | undefined) =>
   t ? t.replace(/\s/g, "").replace(/[\x00-\x1F\x7F]/g, "") : "";
@@ -117,6 +118,15 @@ api.interceptors.response.use(
     const status = err.response?.status;
 
     if ((req as any).skipAuthInterceptor) return Promise.reject(err);
+
+    // Un 403 por falta de alcance de farmacia no lo arregla ningún refresh: el
+    // claim viaja en el refresh token viejo. Reintentar sólo repite el error en
+    // ráfaga (medido: 6 requests en 5 s; 1.128 en un día). Con sesión nueva el
+    // backend emite el claim desde la base.
+    if (requiereNuevoLogin(err)) {
+      signOut({ callbackUrl: "/login" });
+      return Promise.reject(err);
+    }
 
     const isAuthError = [401, 402, 403].includes(status);
 
