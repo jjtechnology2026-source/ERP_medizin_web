@@ -1,6 +1,6 @@
 "use client";
 import { useState, useEffect, useMemo, useRef } from "react";
-import { HiArrowLeft, HiOutlineCash, HiOutlineAdjustments, HiOutlineInformationCircle, HiOutlineCube, HiOutlineTag, HiOutlineShieldCheck, HiCheckCircle } from "react-icons/hi";
+import { HiArrowLeft, HiOutlineCash, HiOutlineAdjustments, HiOutlineInformationCircle, HiOutlineCube, HiOutlineTag, HiOutlineShieldCheck, HiOutlineSearch, HiCheckCircle } from "react-icons/hi";
 import { useProductsStore } from "@/modules/products/store/products.store";
 import { useFormatCurrency } from "@/modules/core/hooks/useFormatCurrency";
 import { useCurrencyStore } from "@/modules/core/store/currency.store";
@@ -321,6 +321,22 @@ export default function StockFeaturesForm({
       ? [details.subcategory, ...base]
       : base;
   }, [subcategoriesResponse, details.category, details.subcategory]);
+
+  // Buscador de subcategorías: Medicamentos pasó de 7 a 29 opciones y el select
+  // nativo se vuelve incómodo de recorrer. Filtra la lista visible, no el valor
+  // elegido: si la búsqueda deja fuera la opción actual, se mantiene arriba.
+  const [subcategoryQuery, setSubcategoryQuery] = useState("");
+  const subcategoryVisibles = useMemo(() => {
+    const normalizar = (texto: string) =>
+      texto.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+    const buscado = normalizar(subcategoryQuery.trim());
+    const filtradas = buscado
+      ? subcategoryOptions.filter((opcion) => normalizar(opcion).includes(buscado))
+      : subcategoryOptions;
+    return details.subcategory && !filtradas.includes(details.subcategory)
+      ? [details.subcategory, ...filtradas]
+      : filtradas;
+  }, [subcategoryOptions, subcategoryQuery, details.subcategory]);
 
   const tabs: { key: TabType; label: string; icon: any }[] = [
     { key: "PRECIO_STOCK", label: "Precio, IVA y Stock", icon: HiOutlineCash },
@@ -725,6 +741,20 @@ export default function StockFeaturesForm({
 
                     <div className="space-y-2">
                       <label className={LABEL_CLASS} htmlFor="detail-subcategory">Subcategoría</label>
+                      <div className="relative">
+                        <HiOutlineSearch
+                          size={14}
+                          className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"
+                        />
+                        <input
+                          type="text"
+                          value={subcategoryQuery}
+                          onChange={(e) => setSubcategoryQuery(e.target.value)}
+                          placeholder="Buscar subcategoría…"
+                          className={`${FIELD_CLASS} pl-9`}
+                          aria-label="Buscar subcategoría"
+                        />
+                      </div>
                       <select
                         id="detail-subcategory"
                         value={details.subcategory}
@@ -732,7 +762,7 @@ export default function StockFeaturesForm({
                         className={FIELD_CLASS}
                       >
                         <option value="">Sin subcategoría</option>
-                        {subcategoryOptions.map((option) => (
+                        {subcategoryVisibles.map((option) => (
                           <option key={option} value={option}>{option}</option>
                         ))}
                       </select>
