@@ -6,6 +6,8 @@ import {
   resolveToken,
   type SessionData,
 } from "@/modules/core/lib/session-token";
+import { proxyBaseUrl } from "@/modules/offline/lib/gate.ts";
+import { CAPABILITIES } from "@/modules/offline/lib/platform.ts";
 
 const cleanToken = (t: string | undefined) =>
   t ? t.replace(/\s/g, "").replace(/[\x00-\x1F\x7F]/g, "") : "";
@@ -55,7 +57,7 @@ api.interceptors.request.use(async (config) => {
     }
 
     config.baseURL = "";
-    config.url = "/api/proxy";
+    config.url = proxyBaseUrl(CAPABILITIES);
     config.method = "post";
     config.data = body;
     config.params = {};

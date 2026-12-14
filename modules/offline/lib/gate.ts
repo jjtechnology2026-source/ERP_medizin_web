@@ -1,0 +1,144 @@
+// Decision de ruta del POS offline (S1, S2, S9 / casos A1, A8, A9, G1, G3, G4 de
+// `odd/tasks/pos-offline-desktop.md`).
+//
+// Este modulo es PURO a proposito: no abre la base, no mira la red, no lee el
+// reloj y no importa nada del servidor. Recibe lo que ya sabe la ruta — si el
+// modo offline esta habilitado, si hay red, el metodo y el path — y devuelve por
+// donde sigue el request. Asi la regla que protege produccion se prueba sin
+// Next, sin axios y sin SQLite.
+//
+// LA PRIMERA REGLA ES LA QUE PROTEGE LA WEB: con `offlineEnabled === false` todo
+// va al backend, incluidas las rutas que en desktop se resuelven local. La web no
+// tiene base local; si esta regla se invierte, la web empieza a contestar ventas
+// desde un SQLite que no existe (G1).
+//
+// Que existan los globals de Tauri no cambia nada aca: la capacidad la decide el
+// build/sidecar (`platform.ts`), nunca el WebView (G3).
+
+export type GateRoute = "backend" | "local" | "queue" | "unsupported";
+
+export interface GateInput {
+  /** `CAPABILITIES.offline`: el flag que solo es true en el build de escritorio. */
+  offlineEnabled: boolean;
+  /** Resultado de la sonda: el backend respondio, o se asume que si. */
+  online: boolean;
+  /** Metodo HTTP del request original (`GET`, `POST`, ...). */
+  method: string;
+  /** Path del API tal como lo manda el cliente, con o sin query. */
+  path: string;
+}
+
+/**
+ * Handler local de una ruta.
+ *
+ * `write` es lo que separa una venta (`queue`: SQLite + outbox) de una consulta
+ * (`local`: solo lectura del cache). Una escritura marcada como lectura se
+ * perderia en silencio, asi que el flag se prueba ruta por ruta.
+ */
+export type LocalHandler =
+  | { kind: "order.created" | "transaccion" | "arqueo"; write: boolean }
+  | { kind: "catalog" | "session" | "rate"; write: false };
+
+/**
+ * Ruta del catalogo que usa el POS para buscar y escanear productos
+ * (`productsService.getCursorInventory` en `modules/products/api`). Lleva el id
+ * de la farmacia en el path, por eso se compara con una expresion y no con un
+ * literal.
+ */
+const CATALOG_PATH = /^\/admin\/pharmacy\/[^/]+\/medications\/cursor$/;
+
+/**
+ * Decide por donde sigue el request.
+ *
+ * Orden de las reglas (y es deliberado):
+ * 1. Offline deshabilitado (web): `backend`, siempre. Es la guarda de produccion.
+ * 2. Con red: `backend`. Un 4xx/5xx del backend NO es "offline" (§3): el request
+ *    se propaga y lo decide el que llama (A9, A10).
+ * 3. Sin red y sin handler local: `unsupported`. La UI muestra "esto necesita
+ *    internet" en vez de fallar en silencio (login, cierre de caja, traspasos,
+ *    aprobaciones, notas de credito: §8).
+ * 4. Sin red, handler que escribe: `queue` (SQLite + outbox, A5).
+ * 5. Sin red, handler de lectura: `local` (cache, §6.1).
+ *
+ * `method` no cambia la decision: el handler ya dice si escribe, y la ruta lo
+ * lleva para reenviarlo tal cual al backend. Un `GET` a una ruta de escritura
+ * sigue siendo `queue`: el path manda.
+ */
+export function decideRoute(input: GateInput): GateRoute {
+  if (!input.offlineEnabled) {
+    return "backend";
+  }
+
+  if (input.online) {
+    return "backend";
+  }
+
+  const handler = localHandlerFor(input.path);
+
+  if (handler === null) {
+    return "unsupported";
+  }
+
+  return handler.write ? "queue" : "local";
+}
+
+/**
+ * Handler local de un path, o `null` si esa ruta exige backend.
+ *
+ * Se compara solo contra el path (sin query ni hash), sin distinguir mayusculas y
+ * tolerando la barra final: el mismo endpoint viaja como `/admin/Orders/...` desde
+ * el POS y como `/admin/orders/...` en un reintento, y ninguna de las dos formas
+ * puede quedar sin handler.
+ */
+export function localHandlerFor(path: string): LocalHandler | null {
+  switch (normalizePath(path)) {
+    case "/admin/orders/insertorder":
+    case "/admin/orders/orders/local":
+      // La venta del POS: `insertorder` es la digital y `orders/local` la local.
+      // Las dos se guardan igual sin red (S2).
+      return { kind: "order.created", write: true };
+    case "/admin/transacciones":
+      // Movimientos de caja del turno (apertura, gasto, devolucion): libro local.
+      return { kind: "transaccion", write: true };
+    case "/admin/arqueos":
+      // §8: el arqueo se calcula y se guarda local; se sube al cerrar turno.
+      return { kind: "arqueo", write: true };
+    case "/admin/sesiones/activa":
+      // A3: sin red el turno sale del lease firmado, no del backend (§9).
+      return { kind: "session", write: false };
+    case "/rate":
+      // D1/D2: se vende con la tasa congelada al abrir turno.
+      return { kind: "rate", write: false };
+    default:
+      return CATALOG_PATH.test(normalizePath(path)) ? { kind: "catalog", write: false } : null;
+  }
+}
+
+/**
+ * Base del transporte del cliente.
+ *
+ * Es lo UNICO que consulta `modules/core/api/client.ts`: devuelve la ruta offline
+ * solo cuando la capacidad esta activa, o sea nunca en la web. `/api/proxy` sigue
+ * siendo el unico puerto del API de produccion (S1, G4).
+ */
+export function proxyBaseUrl(capabilities: { offline: boolean }): "/api/proxy" | "/api/offline" {
+  return capabilities.offline === true ? "/api/offline" : "/api/proxy";
+}
+
+/**
+ * Normaliza el path a minusculas, sin query ni hash y sin barras finales.
+ * Un path vacio queda `""` (ningun handler); `"/"` queda `"/"`.
+ */
+function normalizePath(path: string): string {
+  const sinQuery = String(path ?? "")
+    .split("?")[0]
+    .split("#")[0]
+    .trim()
+    .toLowerCase();
+
+  if (sinQuery === "") {
+    return "";
+  }
+
+  return sinQuery.replace(/\/+$/, "") || "/";
+}

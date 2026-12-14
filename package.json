@@ -44,13 +44,16 @@
     "test:channel-watchdog": "node --experimental-strip-types --test test/channel-watchdog.test.mjs",
     "test:reprint-channel": "node --experimental-strip-types --test test/reprint-channel.test.mjs",
     "test:offline-capabilities": "node --experimental-strip-types --test modules/offline/lib/capabilities.test.mjs",
+    "test:offline-gate": "node --experimental-strip-types --test modules/offline/lib/gate.test.mjs",
     "test:offline-installer": "node --experimental-strip-types --test modules/offline/lib/installer-offers.test.mjs",
     "test:offline": "node --experimental-strip-types --test modules/offline/lib/*.test.mjs",
     "test:offline-db": "node --experimental-sqlite --experimental-strip-types --test modules/offline/lib/db/*.test.mjs",
     "test:offline-repos": "node --experimental-sqlite --experimental-strip-types --test modules/offline/lib/repos/*.test.mjs",
     "test:offline-outbox": "node --experimental-sqlite --experimental-strip-types --test modules/offline/lib/outbox/*.test.mjs",
     "test:offline-stock": "node --experimental-sqlite --experimental-strip-types --test modules/offline/lib/stock.test.mjs",
-    "test:offline-sync": "node --experimental-sqlite --experimental-strip-types --test modules/offline/lib/sync/*.test.mjs"
+    "test:offline-sync": "node --experimental-sqlite --experimental-strip-types --test modules/offline/lib/sync/*.test.mjs",
+    "test:offline-apply": "node --experimental-sqlite --experimental-strip-types --test modules/offline/lib/sync/apply.test.mjs",
+    "test:offline-dispatch": "node --experimental-sqlite --experimental-strip-types --test modules/offline/server/dispatch.test.mjs modules/offline/server/forward.test.mjs modules/offline/server/store.test.mjs"
   },
   "dependencies": {
     "@bufbuild/protobuf": "^2.12.0",

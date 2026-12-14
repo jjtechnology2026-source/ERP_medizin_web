@@ -1,0 +1,266 @@
+// Ruta del transporte offline del POS de escritorio (S1, S2, S9 / casos A1, A8,
+// A9, G1, G4 de `odd/tasks/pos-offline-desktop.md`).
+//
+// POR QUE EXISTE Y POR QUE NO ES EL PROXY: `app/api/proxy/route.ts` es el unico
+// puerto del API de la web en produccion y no se toca. El escritorio tiene el
+// mismo cliente (`modules/core/api/client.ts`) apuntando a `/api/offline` cuando
+// la capacidad esta activa, y esta ruta decide: backend, SQLite local o cola.
+//
+// En la web esta ruta responde 404 ANTES de mirar nada: `CAPABILITIES.offline` es
+// false (lo decide el build, no el WebView) y el proxy sigue siendo el unico
+// camino (G1, G3).
+//
+// Nada del lado servidor offline se importa en el arranque de la web: los modulos
+// de `modules/offline/server` entran con `import()` dinamico recien despues de la
+// guarda, asi que el bundle web no carga SQLite (G4).
+//
+// Lo que NO hace: tratar un 4xx/5xx del backend como "sin conexion" (§3). Un 401
+// necesita refresh de token (A9) y un 502/503 es un backend caido (A8); el estado
+// se propaga tal cual.
+
+import { NextRequest, NextResponse } from "next/server";
+import { getToken } from "next-auth/jwt";
+
+import { decideRoute, localHandlerFor } from "@/modules/offline/lib/gate.ts";
+import { CAPABILITIES } from "@/modules/offline/lib/platform.ts";
+
+/** G1: la web no tiene modo offline. Ni siquiera revela que la ruta existe. */
+const OFFLINE_DISABLED_BODY = { success: false, message: "offline no habilitado" };
+
+/** §8: la operacion exige backend. La UI muestra "esto necesita internet". */
+const NEEDS_INTERNET_BODY = {
+  success: false,
+  offline: true,
+  code: "NEEDS_INTERNET",
+  message: "Esta operación necesita internet",
+};
+
+/** Fallo interno: se registra en el log del sidecar, nunca se manda al cliente. */
+const INTERNAL_ERROR_BODY = {
+  success: false,
+  offline: true,
+  message: "No se pudo resolver la operación en la terminal",
+};
+
+interface ProxyBody {
+  url?: unknown;
+  method?: unknown;
+  data?: unknown;
+  params?: unknown;
+  headers?: unknown;
+}
+
+export async function POST(req: NextRequest) {
+  try {
+    // S9/G1: en web esta ruta no existe.
+    if (!CAPABILITIES.offline) {
+      return NextResponse.json(OFFLINE_DISABLED_BODY, { status: 404 });
+    }
+
+    const payload = (await req.json().catch(() => null)) as ProxyBody | null;
+
+    if (payload === null || typeof payload !== "object") {
+      return NextResponse.json(
+        { success: false, offline: true, message: "cuerpo invalido" },
+        { status: 400 },
+      );
+    }
+
+    const url = typeof payload.url === "string" ? payload.url.trim() : "";
+
+    if (url === "") {
+      return NextResponse.json(
+        { success: false, offline: true, message: "falta la url" },
+        { status: 400 },
+      );
+    }
+
+    const method = typeof payload.method === "string" && payload.method.trim() !== ""
+      ? payload.method.trim().toUpperCase()
+      : "GET";
+    const params = esRegistro(payload.params) ? payload.params : {};
+    const headersDelCliente = cabecerasDeTexto(payload.headers);
+
+    // El agente ya esta autenticado por next-auth (cookie httpOnly, mismo origen
+    // que la web: §4). Sin token no hay agente al que atribuir la venta.
+    const token = await getToken({ req, secret: process.env.NEXTAUTH_SECRET });
+
+    if (token === null || token === undefined) {
+      return NextResponse.json(
+        { success: false, offline: true, message: "sin sesión" },
+        { status: 401 },
+      );
+    }
+
+    const usuario = esRegistro((token as { user?: unknown }).user)
+      ? ((token as { user: Record<string, unknown> }).user)
+      : {};
+    const agent = {
+      id: typeof usuario.id === "string" ? usuario.id.trim() : "",
+      pharmacyId: typeof usuario.pharmacyId === "string" ? usuario.pharmacyId.trim() : "",
+    };
+
+    if (agent.id === "") {
+      return NextResponse.json(
+        { success: false, offline: true, message: "sin sesión" },
+        { status: 401 },
+      );
+    }
+
+    const baseUrl = process.env.NEXT_PUBLIC_API_URL;
+
+    if (!baseUrl) {
+      console.error("❌ [Offline] NEXT_PUBLIC_API_URL no está definida");
+      return NextResponse.json(
+        { success: false, message: "API_URL no configurada" },
+        { status: 500 },
+      );
+    }
+
+    const { createAxiosForwarder } = await import("@/modules/offline/server/forward.ts");
+    const forwarder = createAxiosForwarder(baseUrl);
+
+    // El llamador pide la sonda (`?probe=1`) cuando necesita saber donde esta; si
+    // no, se asume online y el forwarder avisa (§3: sondas activas, nunca
+    // `navigator.onLine`).
+    const online = req.nextUrl.searchParams.get("probe") === "1"
+      ? await backendResponde(forwarder)
+      : true;
+
+    const destino = decideRoute({ offlineEnabled: CAPABILITIES.offline, online, method, path: url });
+
+    if (destino === "unsupported") {
+      return NextResponse.json(NEEDS_INTERNET_BODY, { status: 503 });
+    }
+
+    if (destino === "backend") {
+      const respuesta = await forwarder.forward({
+        url,
+        method,
+        data: payload.data,
+        params,
+        headers: cabecerasHaciaElBackend(token, headersDelCliente, req),
+      });
+
+      if (respuesta.ok) {
+        // Un 4xx/5xx se propaga verbatim: no es "offline" (A8, A9).
+        return NextResponse.json(respuesta.body, { status: respuesta.status });
+      }
+
+      // Aca empieza el modo offline de verdad (A5): la red o el tiempo fallaron.
+      // Si hay handler local, la venta se guarda local; si no, se avisa.
+      return await resolverLocal({ url, method, data: payload.data, params, agent });
+    }
+
+    return await resolverLocal({ url, method, data: payload.data, params, agent });
+  } catch (error) {
+    // Nunca se filtra un stack trace al cliente. El detalle queda en el log del
+    // sidecar, que es donde lo mira el soporte.
+    console.error("❌ [Offline] Error:", error instanceof Error ? error.message : error);
+
+    return NextResponse.json(INTERNAL_ERROR_BODY, { status: 500 });
+  }
+}
+
+interface LocalRequest {
+  url: string;
+  method: string;
+  data: unknown;
+  params: Record<string, unknown>;
+  agent: { id: string; pharmacyId: string };
+}
+
+/**
+ * Resuelve el request contra la base local.
+ *
+ * La base se abre recien aca y con `import()` dinamico: en web este camino no se
+ * ejecuta nunca (G4).
+ */
+async function resolverLocal(request: LocalRequest): Promise<NextResponse> {
+  if (localHandlerFor(request.url) === null) {
+    return NextResponse.json(NEEDS_INTERNET_BODY, { status: 503 });
+  }
+
+  const [{ getOfflineDriver }, { handleOfflineRequest }] = await Promise.all([
+    import("@/modules/offline/server/store.ts"),
+    import("@/modules/offline/server/dispatch.ts"),
+  ]);
+
+  const driver = await getOfflineDriver();
+  const resultado = await handleOfflineRequest({
+    driver,
+    path: request.url,
+    method: request.method,
+    body: request.data,
+    params: request.params,
+    agent: request.agent,
+    now: new Date().toISOString(),
+  });
+
+  return NextResponse.json(resultado.body, { status: resultado.status });
+}
+
+/**
+ * Sonda barata: `GET /Rate` es el endpoint mas liviano del API y ya lo usa el POS.
+ *
+ * Cualquier respuesta HTTP cuenta como "hay red", incluso un 4xx/5xx (§3): el
+ * backend contesto, el problema es suyo, no de la conexion de la caja.
+ */
+async function backendResponde(forwarder: {
+  forward: (req: { url: string; method: string; data?: unknown }) => Promise<{ ok: boolean }>;
+}): Promise<boolean> {
+  const respuesta = await forwarder.forward({
+    url: "/Rate",
+    method: "GET",
+    data: { Moneda: "USD" },
+  });
+
+  return respuesta.ok;
+}
+
+/**
+ * Cabeceras hacia el backend, con el mismo criterio que el proxy: el token de la
+ * sesion manda, y si no hay, se reenvia el `Authorization` que ya traia el request.
+ */
+function cabecerasHaciaElBackend(
+  token: unknown,
+  delCliente: Record<string, string>,
+  req: NextRequest,
+): Record<string, string> {
+  const cabeceras: Record<string, string> = { "Content-Type": "application/json", ...delCliente };
+  const delToken = (token as { accessToken?: unknown }).accessToken;
+  const reenviado =
+    req.headers.get("authorization") ??
+    delCliente.Authorization ??
+    delCliente.authorization ??
+    null;
+
+  if (typeof delToken === "string" && delToken.trim() !== "") {
+    cabeceras.Authorization = `Bearer ${delToken}`;
+  } else if (reenviado !== null) {
+    cabeceras.Authorization = reenviado;
+  }
+
+  return cabeceras;
+}
+
+function esRegistro(valor: unknown): valor is Record<string, unknown> {
+  return typeof valor === "object" && valor !== null && !Array.isArray(valor);
+}
+
+/** Solo cabeceras con valor de texto: el resto se ignora en vez de viajar raro. */
+function cabecerasDeTexto(valor: unknown): Record<string, string> {
+  if (!esRegistro(valor)) {
+    return {};
+  }
+
+  const cabeceras: Record<string, string> = {};
+
+  for (const [clave, contenido] of Object.entries(valor)) {
+    if (typeof contenido === "string") {
+      cabeceras[clave] = contenido;
+    }
+  }
+
+  return cabeceras;
+}
