@@ -46,6 +46,9 @@ Plan de diseño: `docs/planificacion-modo-offline-desktop.md`.
 - **S13** — En la web, debajo del login, se ofrece la descarga del instalador (igual que en restaurante). Desde el ejecutable no se descarga nada.
   > "en la página web, cuando yo lo puedo descargar, igual que en el restaurante, sabes que tenés el login y abajo tú puedes hacer esa descarga de ese instalador. También lo quiero igualmente así, en el, en el en el, aquí en el RP, pues que salga abajo, que puedes cargarlo cuando sea web. Si es de esto, no, no se puede descargar, pues, nada más desde el web"
 
+- **S14** — Un script de release equivalente al de restaurante, en este repo: crea la versión y la sube a R2 de una sola vez, alimentándose de las credenciales de Cloudflare puestas en el archivo `.env`.
+  > "toma en cuenta de ser el tiene el restaurante tiene un tiene un script para correr para crear la nueva versión y subirla de una vez el red haz un script equivalente y colocalo en este repo claro que después yo tenga que inyectarles las credenciales pues en archivo punto emp donde están las credenciales de de clofer y bueno desde ahí él se alimenta y la sube de una sola vez para que subirlo también automático si queremos subir nosotros propiamente"
+
 ## Tasks
 
 | ID | Tarea | Specs | Ruta | Commit |
@@ -66,6 +69,7 @@ Plan de diseño: `docs/planificacion-modo-offline-desktop.md`.
 | T14 | Runbook de incidentes y documentación de operación | S10 | inline | pendiente |
 | T15 | Iconos Mara del ejecutable y del instalador (`.ico`, `.icns`, PNG), generados desde `public/mara-icon.svg` | S12 | writer | pendiente |
 | T16 | Descarga del instalador debajo del login, solo en web | S13 | inline | hecho |
+| T17 | Script de release a R2 (`scripts/release-desktop.sh`) con manifiestos firmados y rollback | S14 | inline | hecho |
 
 ## Casos borde
 
@@ -189,3 +193,7 @@ Cada caso tiene comportamiento esperado y la tarea que lo cubre. "Bloquear" sign
 - **L5** (branding y descarga, literal):
   > "y toma en cuenta que va a ser igualito que en el administrador de farmacia de igualito que en el aplicativo de restaurante utiliza el logo de Mara, busca el logo que por ahí debe estar, lo utilizas para el ejecutable y para que para el instalador, cuando yo instale eso, salga el símbolo de Mara. Otra cosa más que en la página web, cuando yo lo puedo descargar, igual que en el restaurante, sabes que tenés el login y abajo tú puedes hacer esa descarga de ese instalador. También lo quiero igualmente así, en el, en el en el, aquí en el RP, pues que salga abajo, que puedes cargarlo cuando sea web. Si es de esto, no, no se puede descargar, pues, nada más desde el web, pero más o menos como está en el de ese aplicativo de restaurante, es para que lo tomen en cuenta también."
   Origen de los assets: `public/mara-icon.svg` (320x320, cuadrado, fondo oscuro), ya usado por el ERP en `app/layout.tsx:27-28`. T15 lo convierte en `.ico`/`.icns`/PNG con `tauri icon` en T11.
+
+- **L6** (script de release, literal):
+  > "y toma en cuenta de ser el tiene el restaurante tiene un tiene un script para correr para crear la nueva versión y subirla de una vez el red haz un script equivalente y colocalo en este repo claro que después yo tenga que inyectarles las credenciales pues en archivo punto emp donde están las credenciales de de clofer y bueno desde ahí él se alimenta y la sube de una sola vez para que subirlo también automático si queremos subir nosotros propiamente"
+  Implementado en `scripts/release-desktop.sh`: version semver, bump en `tauri.conf.json`+`Cargo.toml`, build NSIS (cargo-xwin en Linux), firma minisign obligatoria, subida a `desktop/` con instalador versionado inmutable, `latest.json` (web), `updater.json` (updater nativo), canal `stable|beta` y `--rollback <version>`. Credenciales por `.env` (`R2_ACCOUNT_ENDPOINT`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET`, opcional `R2_PUBLIC_BASE_URL`), nunca impresas. Bloquea republicar una version existente.
