@@ -8,6 +8,7 @@ import {
   buildMethodBreakdown,
   computeDifference,
 } from "@/modules/cash-register/lib/cierre-caja";
+import OfflineCloseGate from "@/modules/offline/components/OfflineCloseGate";
 import {
   HiOutlineDownload,
   HiOutlineLockClosed,
@@ -215,6 +216,9 @@ export default function CashClosurePage() {
           </button>
         </div>
       </header>
+
+      {/* S4: sin red no se cierra. El cartel explica el motivo y la salida. */}
+      <OfflineCloseGate onRetry={handleCloseSession} />
 
       {errorMessage && (
         <div className="max-w-6xl mx-auto mb-6 px-4 py-3 bg-red-50 border border-red-100 rounded-2xl flex items-center justify-between">
