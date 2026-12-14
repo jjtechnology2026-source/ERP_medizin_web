@@ -61,11 +61,11 @@ Plan de diseño: `docs/planificacion-modo-offline-desktop.md`.
 | T6 | Motor de outbox: FIFO, backoff, estados, rearme tras crash | S2, S6, S8 | inline | ae6fcf6 |
 | T7 | Motor de sincronización push + confirmación de estado real | S2, S11 | inline | 79ef287 |
 | T8 | Portero offline, ruta `/api/offline` y efectos de sync | S1, S2, S9 | inline | 9ba87c4 |
-| T9 | Backend: idempotencia, stock negativo para `offline_sync`, reserva fiscal | S2, S11 | pendiente (repo `Backend-administrativo`) | — |
+| T9 | Backend: idempotencia, stock negativo para `offline_sync`, orden por cliente | S2, S11 | writer | 6b37880, 9ad00cc (backend) |
 | T10 | UI: aviso "guardada local", indicador, bandeja, bloqueo de cierre | S2, S9 | writer | a88b07d |
 | T11 | Tauri + sidecar + updater + release | S7 | writer | cc80a31 |
-| T12 | MQTT: deltas de inventario y reconciliación | S5 | pendiente (repo `Backend-administrativo`) | — |
-| T13 | Lease offline firmado y PIN del agente | S3, S4, S6 | pendiente (repo `Backend-administrativo`) | — |
+| T12 | MQTT: deltas de inventario | S5 | writer | dbbee88 (emisión); falta que el POS los consuma |
+| T13 | Lease offline firmado y PIN del agente | S3, S4, S6 | writer | 98f5d8a + verificación local (parcial: falta el cableado en la apertura) |
 | T14 | Runbook de incidentes y documentación de operación | S10 | inline | este commit |
 | T15 | Iconos Mara del ejecutable y del instalador | S12 | writer | cc80a31 |
 | T16 | Descarga del instalador debajo del login, solo en web | S13 | inline | cfb4082 |
