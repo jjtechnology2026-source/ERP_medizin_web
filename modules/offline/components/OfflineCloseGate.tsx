@@ -35,7 +35,7 @@ export default function OfflineCloseGate({ onRetry }: OfflineCloseGateProps) {
   const verdict = closeGuard({
     ...summary,
     conflicts: status.counts.conflicts,
-    uncountedNegatives: 0,
+    uncountedNegatives: status.counts.uncountedNegatives ?? 0,
   });
 
   if (verdict.canClose) return null;
@@ -44,7 +44,7 @@ export default function OfflineCloseGate({ onRetry }: OfflineCloseGateProps) {
     <OfflineCloseBlocker
       summary={summary}
       openConflicts={status.counts.conflicts}
-      uncountedNegatives={0}
+      uncountedNegatives={status.counts.uncountedNegatives ?? 0}
       onRetry={onRetry}
     />
   );

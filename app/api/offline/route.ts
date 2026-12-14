@@ -21,7 +21,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getToken } from "next-auth/jwt";
 
-import { decideRoute, LEASE_PATH, LOCAL_STATUS_PATH, localHandlerFor } from "@/modules/offline/lib/gate.ts";
+import { decideRoute, COUNT_PATH, LEASE_PATH, LOCAL_STATUS_PATH, localHandlerFor } from "@/modules/offline/lib/gate.ts";
 import { CAPABILITIES } from "@/modules/offline/lib/platform.ts";
 
 /** G1: la web no tiene modo offline. Ni siquiera revela que la ruta existe. */
@@ -113,6 +113,11 @@ export async function POST(req: NextRequest) {
       return await resolverEstadoLocal();
     }
 
+    // Conteo fisico de un lote negativo (§6.3): sin esto el cierre queda trabado.
+    if (url === COUNT_PATH) {
+      return await resolverConteo(payload.data);
+    }
+
     // Abrir turno offline: el backend firma el permiso y la terminal lo verifica
     // y lo guarda. Es la unica operacion que crea autoridad para vender sin red.
     if (url === LEASE_PATH) {
@@ -183,6 +188,37 @@ interface LocalRequest {
   data: unknown;
   params: Record<string, unknown>;
   agent: { id: string; pharmacyId: string };
+}
+
+/**
+ * Marca un lote como contado fisicamente. Es local: el conteo se hace en el
+ * anaquel, no en el backend.
+ */
+async function resolverConteo(data: unknown): Promise<NextResponse> {
+  const cuerpo = (typeof data === "object" && data !== null ? data : {}) as {
+    productId?: unknown;
+    lote?: unknown;
+  };
+
+  const productId = typeof cuerpo.productId === "string" ? cuerpo.productId.trim() : "";
+  const lote = typeof cuerpo.lote === "string" ? cuerpo.lote : "";
+
+  if (productId === "") {
+    return NextResponse.json(
+      { success: false, offline: true, message: "falta el producto" },
+      { status: 400 },
+    );
+  }
+
+  const [{ getOfflineDriver }, { markLotCounted }] = await Promise.all([
+    import("@/modules/offline/server/store.ts"),
+    import("@/modules/offline/lib/repos/catalog.ts"),
+  ]);
+
+  const driver = await getOfflineDriver();
+  const marcados = markLotCounted(driver, productId, lote, new Date().toISOString());
+
+  return NextResponse.json({ success: true, offline: true, data: { counted: marcados > 0 } });
 }
 
 /**

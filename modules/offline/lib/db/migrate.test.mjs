@@ -1,10 +1,13 @@
 import test from "node:test";
+
+const ESQUEMA_ACTUAL = 2;
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { openSqliteDriver } from "./driver.ts";
+import { MIGRATIONS } from "./schema.ts";
 import { migrate } from "./migrate.ts";
 
 // Migraciones de la base local (casos F3, F4 y B1 de
@@ -32,8 +35,12 @@ test("correr las migraciones dos veces no vuelve a aplicar nada", async (t) => {
   const driver = await baseDePrueba(t, "idempotente");
 
   const primera = migrate(driver);
-  assert.deepEqual(primera, { from: 0, to: 1, applied: ["1_esquema-inicial"] });
+  assert.deepEqual(primera, {
+    from: 0,
+    to: ESQUEMA_ACTUAL,
+    applied: MIGRATIONS.map((m) => `${m.version}_${m.name}`),
+  });
 
   const segunda = migrate(driver);
-  assert.deepEqual(segunda, { from: 1, to: 1, applied: [] });
+  assert.deepEqual(segunda, { from: ESQUEMA_ACTUAL, to: ESQUEMA_ACTUAL, applied: [] });
 });

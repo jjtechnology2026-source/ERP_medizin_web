@@ -21,6 +21,9 @@ export const LOCAL_STATUS_PATH = "/offline/status";
 /** Ruta local reservada: emite y guarda el permiso del turno (necesita red). */
 export const LEASE_PATH = "/offline/lease";
 
+/** Ruta local reservada: marca un lote como contado fisicamente (§6.3). */
+export const COUNT_PATH = "/offline/count";
+
 export type GateRoute = "backend" | "local" | "queue" | "unsupported";
 
 export interface GateInput {

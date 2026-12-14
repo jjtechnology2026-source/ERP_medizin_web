@@ -272,6 +272,31 @@ export function isCatalogFresh(
  * Ojo: esto NO refresca el snapshot. El `stock_server` nuevo entra por
  * `upsertProducts` y la frescura del cache la dice `isCatalogFresh`.
  */
+/**
+ * Marca un lote como contado fisicamente (§6.3, S11).
+ *
+ * El stock negativo se aplica igual; lo que se registra es que alguien miro el
+ * anaquel. A partir de ahi el lote deja de bloquear el cierre.
+ */
+export function markLotCounted(
+  driver: SqlDriver,
+  productId: string,
+  lote = "",
+  now = new Date().toISOString(),
+): number {
+  driver.run(
+    "UPDATE product_cache SET counted_at = ? WHERE product_id = ? AND lote = ?",
+    [now, productId, lote],
+  );
+
+  const fila = driver.get<{ total: number }>(
+    "SELECT count(*) AS total FROM product_cache WHERE product_id = ? AND lote = ? AND counted_at = ?",
+    [productId, lote, now],
+  );
+
+  return fila === undefined ? 0 : fila.total;
+}
+
 export function markSynced(
   driver: SqlDriver,
   productId: string,

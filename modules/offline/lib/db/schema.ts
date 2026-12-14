@@ -222,4 +222,11 @@ export const MIGRATIONS: ReadonlyArray<Migration> = [
     name: "esquema-inicial",
     sql: INITIAL_SCHEMA,
   },
+  {
+    version: 2,
+    name: "conteo-lotes",
+    // Marca de cuando se conto fisicamente un lote con stock negativo. Sin esto
+    // el cierre no puede exigir el conteo (§6.3, S11).
+    sql: "ALTER TABLE product_cache ADD COLUMN counted_at TEXT;",
+  },
 ];

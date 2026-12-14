@@ -87,6 +87,7 @@ export function readTraySnapshot(driver: SqlDriver): OfflineTraySnapshot {
     conflicts: toNumber(conflictos?.total),
     incidents: toNumber(incidentes?.total),
     zPending: countPendingZ(driver),
+    uncountedNegatives: countUncountedNegatives(driver),
   };
 
   return { items, counts };
@@ -96,6 +97,30 @@ export function readTraySnapshot(driver: SqlDriver): OfflineTraySnapshot {
 export function countPendingZ(driver: SqlDriver): number {
   const fila = driver.get<CountRow>(
     "SELECT COUNT(*) AS total FROM outbox WHERE kind = 'z.report' AND state NOT IN ('done','conflict')",
+  );
+
+  return toNumber(fila?.total);
+}
+
+/**
+ * Lotes con stock efectivo negativo y sin conteo fisico (§6.3, S11). Bloquean el
+ * cierre: el negativo se aplica, pero alguien tiene que contar el anaquel.
+ *
+ * El stock efectivo es el del snapshot mas los movimientos locales sin
+ * sincronizar, igual que `effectiveStock` del repo de catalogo.
+ */
+export function countUncountedNegatives(driver: SqlDriver): number {
+  const fila = driver.get<CountRow>(
+    `SELECT COUNT(*) AS total
+       FROM product_cache pc
+       LEFT JOIN (
+         SELECT product_id, lote, SUM(delta) AS pendiente
+           FROM stock_movement_local
+          WHERE synced_at IS NULL
+          GROUP BY product_id, lote
+       ) m ON m.product_id = pc.product_id AND m.lote = pc.lote
+      WHERE pc.stock_server + COALESCE(m.pendiente, 0) < 0
+        AND (pc.counted_at IS NULL OR pc.counted_at = '')`,
   );
 
   return toNumber(fila?.total);

@@ -74,6 +74,7 @@ Plan de diseño: `docs/planificacion-modo-offline-desktop.md`.
 | T16 | Descarga del instalador debajo del login, solo en web | S13 | inline | cfb4082 |
 | T17 | Script de release a R2 (`scripts/release-desktop.sh`) | S14 | inline | b917d2e |
 | T18 | Transporte real de sincronización y Z offline para los tres modos de facturación | S15, S4 | writer | hecho |
+| T19 | Conteo físico del lote negativo antes del cierre (`uncountedNegatives`) | S11, S4 | inline | hecho |
 
 ## Casos borde
 

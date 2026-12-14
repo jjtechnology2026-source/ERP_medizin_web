@@ -6,7 +6,8 @@ import { join } from "node:path";
 
 import { openSqliteDriver } from "../lib/db/driver.ts";
 import { migrate } from "../lib/db/migrate.ts";
-import { countPendingZ, readTraySnapshot } from "./status.ts";
+import { countPendingZ, countUncountedNegatives, readTraySnapshot } from "./status.ts";
+import { markLotCounted } from "../lib/repos/catalog.ts";
 
 // Reglas S2/S6/S11 y casos A3, A4, C1, C9 de `odd/tasks/pos-offline-desktop.md`:
 // la bandeja y el bloqueo de cierre se alimentan de numeros EXACTOS de la cola
@@ -110,7 +111,13 @@ test("un turno sin novedades da todo en cero", async () => {
     const snapshot = readTraySnapshot(driver);
 
     assert.deepEqual(snapshot.items, []);
-    assert.deepEqual(snapshot.counts, { pending: 0, conflicts: 0, incidents: 0, zPending: 0 });
+    assert.deepEqual(snapshot.counts, {
+      pending: 0,
+      conflicts: 0,
+      incidents: 0,
+      zPending: 0,
+      uncountedNegatives: 0,
+    });
   } finally {
     cerrar();
   }
@@ -125,6 +132,26 @@ test("el Z sin registrar se cuenta aparte porque tambien frena el cierre (C9)", 
     cola(driver, "O1", "order.created", "pending", "ORD-1");
 
     assert.equal(countPendingZ(driver), 1);
+  } finally {
+    cerrar();
+  }
+});
+
+test("un lote en negativo sin contar bloquea el cierre (S11)", async () => {
+  const { driver, cerrar } = await base();
+
+  try {
+    driver.run(
+      `INSERT INTO product_cache
+         (product_id, pharmacy_id, lote, bar_code, name, price, base_price, stock_server, stock_server_at, synced_at, ttl_at)
+       VALUES ('P-1', 'F-1', 'L-1', '750', 'Paracetamol', 100, 80, -2, '2026-12-14T10:00:00Z', '2026-12-14T10:00:00Z', '2026-12-14T14:00:00Z')`,
+    );
+
+    assert.equal(countUncountedNegatives(driver), 1);
+
+    markLotCounted(driver, "P-1", "L-1", "2026-12-14T11:00:00Z");
+
+    assert.equal(countUncountedNegatives(driver), 0);
   } finally {
     cerrar();
   }

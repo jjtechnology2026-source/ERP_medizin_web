@@ -41,6 +41,8 @@ export interface OfflineStatusCounts {
   incidents: number;
   /** Z impreso y no registrado (C9): tambien bloquea el cierre. */
   zPending?: number;
+  /** Lotes con stock negativo sin conteo fisico (§6.3). */
+  uncountedNegatives?: number;
 }
 
 /** Aviso que hay que mostrarle al cajero. */
@@ -333,6 +335,14 @@ export function mergeTraySnapshot(status: OfflineStatus, snapshot: OfflineTraySn
       incidents: assertContador(snapshot.counts.incidents, "incidents"),
       ...(snapshot.counts.zPending !== undefined
         ? { zPending: assertContador(snapshot.counts.zPending, "zPending") }
+        : {}),
+      ...(snapshot.counts.uncountedNegatives !== undefined
+        ? {
+            uncountedNegatives: assertContador(
+              snapshot.counts.uncountedNegatives,
+              "uncountedNegatives",
+            ),
+          }
         : {}),
     },
   };
