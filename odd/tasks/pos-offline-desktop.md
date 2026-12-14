@@ -52,6 +52,24 @@ Plan de diseño: `docs/planificacion-modo-offline-desktop.md`.
 - **S15** — Un Z capturado sin internet se sincroniza al volver la conexión, con su lectura de máquina, y cubre los tres modos de facturación (máquina fiscal, pos80, libro).
   > "En el caso de que existe offline un reporte Z y no puede llegar al backend después, cuando haya Internet, se va a sincronizar ese reporte Z a la máquina fiscal ejemplo. Y ya abarca otros casos los otros modos de facturación."
 
+- **S16** — `Completar` sobre una venta en conflicto reintenta el envío de la misma orden, sin ruta nueva en el backend (idempotencia por `client_order_id`).
+  > "Reintentar el envío de la misma orden"
+
+- **S17** — `Sustituir producto` se habilita solo en órdenes sin comprobante fiscal; con comprobante emitido la única salida legal es anular con devolución (nota de crédito online).
+  > "Solo si no hay comprobante fiscal"
+
+- **S18** — El PIN del agente se valida sin internet contra lo emitido en el lease, y una acción sensible (descuento sobre el límite, salidas de la bandeja, aprobación de supervisor) lo exige; el PIN adivinado por fuerza bruta se bloquea y se audita (casos D3 y H5 de la matriz).
+  > "El lease trae `agent_pin_hash` (backend) y la tabla `agent_cache` tiene `pin_hash`, pero nada lo guarda ni lo compara. Falta: guardar el hash al emitir el lease y validar PIN en las acciones sensibles (`sellGate`/`OfflineNeedsInternetDialog`)."
+
+- **S19** — Las credenciales MQTT viven en el entorno del sidecar en la máquina del POS (`MQTT_URL`, `MQTT_USERNAME`, `MQTT_PASSWORD`): no se emiten credenciales por terminal al POS. El broker (EMQX) tiene API REST de administración, así que emitir credenciales de solo lectura por farmacia al abrir turno queda como deuda abierta, con criterio de cierre.
+  > "EMQX con API REST de administración"
+  > "El suscriptor (`modules/offline/server/delta-subscriber.ts`) usa `MQTT_URL`, `MQTT_USERNAME`, `MQTT_PASSWORD` de entorno. El broker exige autenticación y no hay emisión de credenciales por terminal con ACL de solo lectura por farmacia."
+  > "Quedan en el .env del sidecar, como hoy"
+
+- **S20** — El instalador NSIS de Windows se construye con `cargo-xwin` y el sidecar empaquetado arranca en runtime.
+  > "- `tauri build --target x86_64-pc-windows-msvc --bundles nsis` con `cargo-xwin`;"
+  > "- prueba de humo real: abrir la app, abrir caja, vender sin red, reconectar."
+
 ## Tasks
 
 | ID | Tarea | Specs | Ruta | Commit |
@@ -75,6 +93,10 @@ Plan de diseño: `docs/planificacion-modo-offline-desktop.md`.
 | T17 | Script de release a R2 (`scripts/release-desktop.sh`) | S14 | inline | b917d2e |
 | T18 | Transporte real de sincronización y Z offline para los tres modos de facturación | S15, S4 | writer | hecho |
 | T19 | Conteo físico del lote negativo antes del cierre (`uncountedNegatives`) | S11, S4 | inline | hecho |
+| T20 | Salidas legales de la bandeja: completar, sustituir y anular con devolución | S16, S17 | writer | 7bfbe57 |
+| T21 | PIN offline: verificador en el lease, gate de acciones sensibles y bloqueo por intentos | S18 | writer | 7bfbe57 + 59776fed (backend) |
+| T22 | Credenciales MQTT por terminal emitidas por el backend desde la API de EMQX | S19 | writer | descartada (el POS lee las credenciales MQTT del entorno del sidecar) |
+| T23 | Build Windows (NSIS) y prueba de humo del sidecar en runtime | S20 | inline | evidencia en L11 |
 
 ## Casos borde
 
@@ -203,6 +225,10 @@ para una sola revisión. Al publicar se corta en PRs encadenados, en este orden
 El backend (`feat/pos-offline-backend`, 4 commits) va como PR propio en
 `Backend-administrativo`.
 
+Los commits nuevos de T20 (salidas legales de la bandeja) y T21 (PIN offline)
+entran al corte en el slice 6 (superficies de UI, bandeja) y en el slice 7 (lease
+firmado); la documentación se suma al slice 10.
+
 ## Log
 
 - **L1** (solicitud original, literal):
@@ -226,3 +252,17 @@ El backend (`feat/pos-offline-backend`, 4 commits) va como PR propio en
 - **L7** (sincronizacion del Z offline, literal):
   > "En el caso de que existe offline un reporte Z y no puede llegar al backend después, cuando haya Internet, se va a sincronizar ese reporte Z a la máquina fiscal ejemplo. Y ya abarca otros casos los otros modos de facturación."
   Se agrega **S15** y **T18**: el Z capturado sin red viaja en la cola con su lectura de maquina y se sube al reconectar en los tres origenes del backend (`maquina_fiscal`, `pos80`, `libro`), siempre despues de las ventas y antes del cierre.
+
+- **L8** (retoma de deudas, literal):
+  > "Estoy retomando el POS offline de Mara. Leé primero odd/tasks/pos-offline-desktop.md (specs S1-S15, tareas T1-T19, matriz de 60 casos borde, sección Entrega con el corte en 10 PRs) y docs/pos-offline-operacion.md (runbook). El diseño está en docs/planificacion-modo-offline-desktop.md. Estado: la rama feat/pos-offline-desktop (ERP, 37 commits, ~250 tests offline) y la rama feat/pos-offline-backend en el worktree /home/enzo/medizin/Backend-administrativo-worktrees/pos-offline (6 commits) están sin pushear y sin PR. Todo lo funcional está implementado; lo que queda es la lista de deudas de docs/handoff-pos-offline.md (§ Deudas). D1 (sync runner), D8 (terminal) y D10 (backup) ya están resueltas. Seguí por D2 (salidas legales de la bandeja), D3 (PIN offline), D5 (credenciales MQTT por terminal) y D7 (build Windows). Corré los tests con TMPDIR=/var/tmp (el /tmp de la máquina se llena). No pushees ni abras PR sin que te lo pida. Todo lo escrito se lee en español; los artefactos técnicos (código, commits) van en inglés. Si querés que la sesión nueva arranque directo por el .exe de Windows (D7), agregale al final: "Empezá por D7: tauri build --target x86_64-pc-windows-msvc --bundles nsis con cargo-xwin, y probá el sidecar en runtime.""
+
+- **L9** (decisiones del humano para D2 y D5, literal):
+  > "1. D2 — El backend no tiene rutas para 'Completar' ni 'Sustituir' (solo existe POST /admin/notas-credito para anular con devolución). ¿Qué debe hacer 'Completar' sobre una venta en conflicto? — Reintentar el envío de la misma orden
+  > 2. D2 — 'Sustituir producto' cambia una línea de una venta cuyo ticket ya se imprimió. ¿Cómo se resuelve? — Solo si no hay comprobante fiscal
+  > 3. D5 — ¿Qué permite tu broker MQTT hoy para emitir credenciales de solo lectura por farmacia/terminal? — EMQX con API REST de administración
+
+- **L10** (decisión MQTT, literal):
+  > "Las credenciales de M Q T debía estar en el accidente internamente"
+  Respuesta elegida: "Quedan en el .env del sidecar, como hoy". El POS sigue leyendo `MQTT_URL`, `MQTT_USERNAME` y `MQTT_PASSWORD` del entorno del sidecar en la máquina del POS; no se emiten credenciales por terminal. Se reescribe **S19**, **T22** queda descartada y D5 de `docs/handoff-pos-offline.md` sigue abierta por decisión, con criterio de cierre: emitir el usuario de solo lectura por farmacia al abrir turno el día que se deje la credencial compartida por entorno.
+
+- **L11** (evidencia del build Windows, D7): `tauri build --target x86_64-pc-windows-msvc --bundles nsis` con `cargo-xwin` produjo `mara-pos.exe`, `Mara POS_1.0.0_x64-setup.exe` (15 MB) y la firma del updater. El sidecar empaquetado arranca en loopback y responde la ruta local reservada (401 sin sesión); sin wine no se ejecutó el binario. Nota de build: exportar `TAURI_UPDATER_PUBKEY` antes del build (el hook `beforeBuildCommand` corre después de que Tauri leyó la config) o repetir el build. La pubkey real y el `.env` de R2 siguen siendo del humano."

@@ -29,6 +29,11 @@ Sin internet, una venta se guarda local y el aviso dice:
   derecha de la tabla: dice la operación y qué hacer.
 - **Bandeja de pendientes**: las ventas sin subir, los incidentes de stock y los
   conflictos, con la hora y el monto.
+- **Salidas legales de cada venta en conflicto**: *Completar*, *Sustituir
+  producto* y *Anular con devolución*, cada una con su condición y el motivo
+  cuando no está disponible.
+- **Pedido de PIN del supervisor** cuando la acción lo exige: resolver un
+  conflicto de la bandeja o levantar el tope de ventas en negativo.
 - **Cartel de cierre bloqueado**: dice el motivo exacto (sin red, pendientes,
   conflictos) y la salida.
 
@@ -64,6 +69,39 @@ Al superar 3 ventas con negativo o el 15 % del turno, la terminal **bloquea más
 ventas offline** y pide supervisor. Es la guarda anti venta fantasma.
 **Hacer**: supervisor revisa la bandeja; si hay que seguir vendiendo, primero
 cuadrar el conteo.
+
+### La bandeja me pide el PIN del supervisor
+Es el PIN del agente que abrió el turno, validado **sin internet** contra el
+verificador que vino firmado en el permiso del turno. Se pide para dos cosas:
+resolver un conflicto de la bandeja y levantar el tope de ventas en negativo.
+
+- 3 intentos fallidos seguidos **bloquean el PIN 5 minutos**. El bloqueo se
+guarda en la base local, así que sobrevive a cerrar y abrir la aplicación;
+durante el bloqueo ni el PIN correcto pasa (el aviso dice cuántos minutos
+faltan).
+- **Cada intento queda auditado** (correcto, incorrecto y bloqueado).
+- Si el agente no tiene verificador en el permiso del turno, la acción queda
+**bloqueada** con aviso explícito: nunca se autoriza en silencio.
+
+**Hacer**: esperar los minutos del aviso y reintentar, o pedir a un supervisor
+cuyo PIN esté configurado en esta terminal. No es una falla de red: el PIN se
+valida local.
+
+### Quiero sacar una venta en conflicto de la bandeja
+Hay tres salidas legales, cada una con su condición:
+
+- **Completar**: reintenta el envío de la misma orden al servidor (idempotente
+por la clave de la orden: no crea una venta nueva). Solo con red.
+- **Sustituir producto**: cambia un producto y su lote por otro del catálogo
+local, recalcula el total y reenvía. **Solo sin comprobante fiscal**; con
+comprobante emitido la única salida legal es anular.
+- **Anular con devolución**: emite la nota de crédito en el backend y encola la
+devolución como solicitud. **Solo con comprobante fiscal**. No toca la caja ni
+el stock local: los números los corrige la devolución en el sistema.
+
+Sin red las tres quedan deshabilitadas y la bandeja muestra el cartel
+*"necesita internet"*. Las tres piden PIN del supervisor. Una venta que todavía
+se está sincronizando no admite ninguna de las tres.
 
 ### Producto escaneado que no está en el catálogo local
 No se agrega a ciegas: la venta se corta y pide buscar el producto. Es a
@@ -152,6 +190,9 @@ actualizaciones. No significa que no haya versión nueva.
   separados.
 - La base se puede llevar a otra máquina, pero el permiso del turno está firmado
   y atado a terminal, farmacia y caja: no habilita ventas en otra caja.
+- Credenciales del broker MQTT: `MQTT_URL`, `MQTT_USERNAME` y `MQTT_PASSWORD`
+  viven en el entorno del sidecar en la máquina del POS. Si faltan o el broker
+  está caído, la caja opera igual: el refresco de inventario sigue por HTTP.
 
 ## 6. Qué no probar nunca en producción
 

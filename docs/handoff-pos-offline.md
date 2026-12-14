@@ -75,42 +75,70 @@ Falta:
 - encadenar `applyConfirmOutcome` (ya envuelto por el wrapper) al resultado;
 - test: venta encolada → ciclo → orden `synced` y movimiento `synced_at`.
 
-### D2 — Salidas legales de la bandeja deshabilitadas
-`modules/offline/components/OfflinePendingPanel.tsx`: los botones completar /
-sustituir / anular con devolución están apagados a propósito (T10). Falta el
-flujo real (backend + UI) para cada uno; anular con devolución requiere nota de
-crédito online.
+### D2 — Salidas legales de la bandeja — RESUELTA
+Las tres salidas son acciones locales del sidecar (`/offline/tray/complete`,
+`/offline/tray/substitute`, `/offline/tray/anular-devolucion`), exigen turno
+abierto, red y PIN de supervisor (S16, S17, S18):
+- **Completar** rearma la venta en conflicto y su fila del outbox para que el ciclo
+  empuje la misma orden (idempotente por `client_order_id`), sin ruta nueva en el
+  backend.
+- **Sustituir producto** solo en órdenes sin comprobante fiscal: reemplaza la línea
+  (producto + lote) en una transacción, recalcula el total, reescribe el payload y
+  rearma la venta. Con comprobante emitido queda deshabilitada y explica por qué.
+- **Anular con devolución** solo en órdenes con comprobante fiscal: busca la factura
+  en el backend, emite la nota de crédito (`POST /admin/notas-credito`) y encola
+  la devolución como solicitud (`transaccion`), sin tocar caja ni stock local.
+Sin red las tres responden 503 `NEEDS_INTERNET` y la bandeja muestra el motivo.
 
-### D3 — PIN offline sin cablear
-El lease trae `agent_pin_hash` (backend) y la tabla `agent_cache` tiene
-`pin_hash`, pero nada lo guarda ni lo compara. Falta: guardar el hash al emitir
-el lease y validar PIN en las acciones sensibles (`sellGate`/`OfflineNeedsInternetDialog`).
+### D3 — PIN offline — RESUELTA
+Al fijar el PIN, el backend guarda además del argon2id un verificador
+PBKDF2-HMAC-SHA256 (`agents.pin_offline_verifier`); el lease lo firma como
+`agent_pin_verifier`. El POS lo valida offline con `node:crypto`
+(`modules/offline/lib/pin-verifier.ts`), lo guarda en `agent_cache.pin_hash`,
+bloquea 3 intentos fallidos por 5 minutos y audita cada intento (`pin_attempt`,
+migración v3). El gate único es `requireOfflinePin` (`modules/offline/lib/pin.ts`):
+lo exigen las tres salidas de la bandeja y la aprobación de supervisor que levanta
+el tope de ventas en negativo.
+Pendiente de producto: el límite de descuento offline (caso D3 de la matriz) no
+existe todavía en el sistema; cuando exista, su gate es el mismo helper.
 
 ### D4 — `serie_fiscal` ausente en el lease
 El backend omite `serie_fiscal` porque no existe en `sesion_caja` ni en
 `pharmacies`. El POS lo modela como `serieFiscal: null`. Definir dónde vive la
 serie fiscal por farmacia/turno y agregarla al lease.
 
-### D5 — Credenciales MQTT por terminal
-El suscriptor (`modules/offline/server/delta-subscriber.ts`) usa `MQTT_URL`,
-`MQTT_USERNAME`, `MQTT_PASSWORD` de entorno. El broker exige autenticación y no
-hay emisión de credenciales por terminal con ACL de solo lectura por farmacia.
+### D5 — Credenciales MQTT — ABIERTA POR DECISIÓN
+Decisión del humano: **el POS sigue leyendo `MQTT_URL`, `MQTT_USERNAME` y
+`MQTT_PASSWORD` del entorno del sidecar**; no se emiten credenciales por
+terminal al POS. El broker (EMQX) tiene API REST de administración, así que la
+deuda queda con este criterio de cierre: crear el usuario de solo lectura por
+farmacia al abrir turno desde el backend y entregarlo en la apertura, el día que
+se deje de usar la credencial compartida por entorno. Hoy la credencial va en el
+entorno de la máquina del POS (ver `docs/pos-offline-operacion.md` §5).
 
 ### D6 — Integración real contra SurrealDB
 Los tests `#[ignore]` de `orders_actions` / `medications_agent` nunca corrieron.
 Falta una corrida con base real para idempotencia por `client_order_id`, stock
 negativo y estado de orden.
 
-### D7 — El `.exe` de Windows no se construyó
-Avance: `cargo check` del shell pasa; `next build` con
-`NEXT_PUBLIC_BUILD_TARGET=desktop` pasa; `tauri build --no-bundle` en Linux está
-en curso (último fallo, ya corregido: symlinks rotos de pnpm en `sidecar/`).
-Falta:
-- `tauri build --target x86_64-pc-windows-msvc --bundles nsis` con `cargo-xwin`;
-- provisión de `TAURI_UPDATER_PUBKEY`, `DESKTOP_UPDATE_BASE_URL`, `.env` de R2
-  (rotar el token que quedó expuesto) y dominio público para el bucket;
-- firma Authenticode del instalador;
-- prueba de humo real: abrir la app, abrir caja, vender sin red, reconectar.
+### D7 — El `.exe` de Windows — CONSTRUIDO
+`tauri build --target x86_64-pc-windows-msvc --bundles nsis` con `cargo-xwin`
+produce `mara-pos.exe`, `Mara POS_1.0.0_x64-setup.exe` (15 MB) y su firma de
+updater (build en unos 2 minutos con cargo cacheado). El sidecar empaquetado
+arranca en runtime en loopback y responde la ruta local reservada (probado en
+Linux; el binario no corre acá: no hay wine).
+Nota de build: `desktop-config.mjs` corre en `beforeBuildCommand`, DESPUÉS de que
+Tauri leyó `tauri.conf.json`, así que la pubkey tiene que estar ya en el archivo
+(exportar `TAURI_UPDATER_PUBKEY` y correr el script antes del build, o repetir el
+build una vez): con el placeholder en el archivo, el final del build falla con
+`failed to decode pubkey` al firmar el artefacto de updater.
+Falta del lado humano antes de publicar:
+- `TAURI_UPDATER_PUBKEY` real y `DESKTOP_UPDATE_BASE_URL`, `.env` de R2 (rotar el
+  token que quedó expuesto) y dominio público para el bucket;
+- firma Authenticode del instalador (`bundle.windows.sign_command`);
+- empaquetar el runtime de Node (hoy el shell busca `MARA_POS_NODE`, un
+  `node.exe` junto al sidecar o el `node` del PATH);
+- humo en Windows real: abrir la app, abrir caja, vender sin red, reconectar.
 
 ### D8 — Identificador de terminal — RESUELTA
 
