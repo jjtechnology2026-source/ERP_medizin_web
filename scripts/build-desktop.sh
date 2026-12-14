@@ -70,7 +70,15 @@ else
   log "== --skip-next: se reutiliza la salida existente de .next =="
 fi
 
-[ -f ".next/standalone/server.js" ] || die "falta .next/standalone/server.js: corre el build de Next (sin --skip-next)"
+# Next anida la salida bajo la ruta del monorepo cuando el tracing root no es este
+# repo: el server.js puede estar en la raiz o en un subdirectorio.
+STANDALONE_ROOT=".next/standalone"
+if [ ! -f "$STANDALONE_ROOT/server.js" ]; then
+  FOUND_SERVER="$(find "$STANDALONE_ROOT" -maxdepth 6 -name server.js -type f 2>/dev/null | head -1 || true)"
+  [ -n "$FOUND_SERVER" ] || die "falta server.js en .next/standalone: corre el build de Next (sin --skip-next)"
+  STANDALONE_ROOT="$(dirname "$FOUND_SERVER")"
+  log "AVISO: server.js anidado en $STANDALONE_ROOT (revisa outputFileTracingRoot)"
+fi
 [ -d ".next/static" ] || die "falta .next/static: corre el build de Next (sin --skip-next)"
 [ -d "public" ] || die "falta el directorio public/"
 
@@ -85,7 +93,7 @@ rm -rf -- "$SIDECAR_DIR"
 mkdir -p "$SIDECAR_DIR"
 
 # `server.js`, node_modules trazados y chunks del servidor de Next standalone.
-cp -R .next/standalone/. "$SIDECAR_DIR/"
+cp -R "$STANDALONE_ROOT/." "$SIDECAR_DIR/"
 # Assets estaticos y publicos que Next standalone no copia por si solo.
 mkdir -p "$SIDECAR_DIR/.next"
 cp -R .next/static "$SIDECAR_DIR/.next/static"

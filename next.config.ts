@@ -1,5 +1,6 @@
 import type { NextConfig } from "next";
 import { readFileSync } from "fs";
+import path from "node:path";
 
 function getAppVersion(): string {
   try {
@@ -28,6 +29,9 @@ const nextConfig: NextConfig = {
     ],
   },
   output: "standalone",
+  // El sidecar de escritorio copia `.next/standalone` tal cual: fijar la raiz de
+  // trazado en este repo evita que Next anide la salida bajo la ruta del monorepo.
+  outputFileTracingRoot: path.join(__dirname),
   // El cliente MQTT solo existe en el sidecar de escritorio: no se empaqueta en
   // el bundle web ni se intenta resolver en el build de Vercel.
   serverExternalPackages: ["mqtt"],
