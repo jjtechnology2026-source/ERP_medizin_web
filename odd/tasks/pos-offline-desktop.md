@@ -93,8 +93,8 @@ Plan de diseño: `docs/planificacion-modo-offline-desktop.md`.
 | T17 | Script de release a R2 (`scripts/release-desktop.sh`) | S14 | inline | b917d2e |
 | T18 | Transporte real de sincronización y Z offline para los tres modos de facturación | S15, S4 | writer | hecho |
 | T19 | Conteo físico del lote negativo antes del cierre (`uncountedNegatives`) | S11, S4 | inline | hecho |
-| T20 | Salidas legales de la bandeja: completar, sustituir y anular con devolución | S16, S17 | writer | 7bfbe57 |
-| T21 | PIN offline: verificador en el lease, gate de acciones sensibles y bloqueo por intentos | S18 | writer | 7bfbe57 + 59776fed (backend) |
+| T20 | Salidas legales de la bandeja: completar, sustituir y anular con devolución | S16, S17 | writer | cfb04ad + dfb330f (corrección de review) |
+| T21 | PIN offline: verificador en el lease, gate de acciones sensibles y bloqueo por intentos | S18 | writer | 6ea6813 + 7532709 + 59776fed (backend) |
 | T22 | Credenciales MQTT por terminal emitidas por el backend desde la API de EMQX | S19 | writer | descartada (el POS lee las credenciales MQTT del entorno del sidecar) |
 | T23 | Build Windows (NSIS) y prueba de humo del sidecar en runtime | S20 | inline | evidencia en L11 |
 
@@ -266,3 +266,5 @@ firmado); la documentación se suma al slice 10.
   Respuesta elegida: "Quedan en el .env del sidecar, como hoy". El POS sigue leyendo `MQTT_URL`, `MQTT_USERNAME` y `MQTT_PASSWORD` del entorno del sidecar en la máquina del POS; no se emiten credenciales por terminal. Se reescribe **S19**, **T22** queda descartada y D5 de `docs/handoff-pos-offline.md` sigue abierta por decisión, con criterio de cierre: emitir el usuario de solo lectura por farmacia al abrir turno el día que se deje la credencial compartida por entorno.
 
 - **L11** (evidencia del build Windows, D7): `tauri build --target x86_64-pc-windows-msvc --bundles nsis` con `cargo-xwin` produjo `mara-pos.exe`, `Mara POS_1.0.0_x64-setup.exe` (15 MB) y la firma del updater. El sidecar empaquetado arranca en loopback y responde la ruta local reservada (401 sin sesión); sin wine no se ejecutó el binario. Nota de build: exportar `TAURI_UPDATER_PUBKEY` antes del build (el hook `beforeBuildCommand` corre después de que Tauri leyó la config) o repetir el build. La pubkey real y el `.env` de R2 siguen siendo del humano."
+
+- **L12** (review nativa del slice T20, evidencia): la review nativa de `cfb04ad` (lineage `review-6005ce6b75996012`) devolvió 6 hallazgos severos: autorización de la bandeja sin verificar turno/permisos, idempotencia de la nota de crédito (marcador local escrito después del POST y `numero_control` por reloj), `payments` sin recalcular en la sustitución y la venta anulada que seguía ofreciendo `Completar`. Los cuatro se corrigieron en `dfb330f` (suite offline 302/302, `tsc` limpio); la corrección supera el presupuesto nativo de 200 líneas de diff, así que el lineage quedó en `correction_required` sin plan de corrección aceptable: hay que liberarlo (autorización humana) y revisar candidatos más chicos.

@@ -163,6 +163,15 @@ offline del indicador se apoya en los eventos del bus, no en una sonda activa.
 Definir una sonda periódica real (§3 del plan: histéresis con N fallos / M éxitos).
 
 ### D12 — Revisión y entrega
+
+Rama `feat/pos-offline-desktop` (commits nuevos): `cfb04ad` T20 salidas de la
+bandeja, `6ea6813` T21 PIN offline, `68dc12b` docs, `7532709` aprobación de
+supervisor verificada, `dfb330f` corrección de los hallazgos de la review. La
+review nativa de `cfb04ad` (lineage `review-6005ce6b75996012`) encontró 6
+hallazgos severos, todos corregidos en `dfb330f`; la corrección excede el
+presupuesto de 200 líneas de diff del lineage, que quedó en
+`correction_required` y sólo se libera con autorización del humano. Para
+revisar hay que partir en candidatos más chicos.
 35+ commits sin PR. El corte en 10 PRs encadenados está en la sección **Entrega**
 de `odd/tasks/pos-offline-desktop.md`. El switch de review está en on: corresponde
 `assess` + `inspect` cuando se publique.
