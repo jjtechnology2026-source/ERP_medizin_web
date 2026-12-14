@@ -28,7 +28,7 @@ export default function OfflineCloseGate({ onRetry }: OfflineCloseGateProps) {
   // cierre se bloquea por red, pendientes y conflictos, que son los casos vivos.
   const summary = {
     pending: status.counts.pending,
-    zPending: 0,
+    zPending: status.counts.zPending ?? 0,
     offline: status.offline,
   };
 

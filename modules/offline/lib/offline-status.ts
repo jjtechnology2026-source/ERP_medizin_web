@@ -39,6 +39,8 @@ export interface OfflineStatusCounts {
   conflicts: number;
   /** Ventas aplicadas con stock negativo auditado (S11, E2). */
   incidents: number;
+  /** Z impreso y no registrado (C9): tambien bloquea el cierre. */
+  zPending?: number;
 }
 
 /** Aviso que hay que mostrarle al cajero. */
@@ -329,6 +331,9 @@ export function mergeTraySnapshot(status: OfflineStatus, snapshot: OfflineTraySn
       pending: assertContador(snapshot.counts.pending, "pending"),
       conflicts: assertContador(snapshot.counts.conflicts, "conflicts"),
       incidents: assertContador(snapshot.counts.incidents, "incidents"),
+      ...(snapshot.counts.zPending !== undefined
+        ? { zPending: assertContador(snapshot.counts.zPending, "zPending") }
+        : {}),
     },
   };
 }

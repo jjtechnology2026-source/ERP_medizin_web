@@ -86,6 +86,7 @@ export function readTraySnapshot(driver: SqlDriver): OfflineTraySnapshot {
     pending: toNumber(pendientes?.total),
     conflicts: toNumber(conflictos?.total),
     incidents: toNumber(incidentes?.total),
+    zPending: countPendingZ(driver),
   };
 
   return { items, counts };

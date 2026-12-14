@@ -262,6 +262,14 @@ async function resolverLease(
     );
   }
 
+  // Con el turno abierto se engancha el cache al broker de deltas. Si el broker
+  // no esta configurado, sigue funcionando igual: el refresco va por HTTP (E4).
+  void import("@/modules/offline/server/delta-subscriber.ts")
+    .then(({ ensureDeltaSubscriber }) =>
+      ensureDeltaSubscriber(driver, resultado.lease.pharmacyId),
+    )
+    .catch(() => false);
+
   return NextResponse.json({ success: true, offline: true, data: resultado.lease });
 }
 

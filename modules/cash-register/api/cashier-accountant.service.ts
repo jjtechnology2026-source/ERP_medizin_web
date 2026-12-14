@@ -1,4 +1,5 @@
 import api from "@/modules/core/api/client";
+import { CAPABILITIES } from "@/modules/offline/lib/platform";
 import { getSession } from "next-auth/react";
 import axios from "axios";
 import type {
@@ -269,7 +270,24 @@ async fetchCurrentRate(): Promise<number> {
 },
 
   async openSession(cashBoxId: string): Promise<void> {
-    await api.post("/admin/sesiones/apertura", { caja_id: cashBoxId });
+    const { data } = await api.post("/admin/sesiones/apertura", { caja_id: cashBoxId });
+
+    // S3/S4: abrir caja exige internet y es el unico momento en que se emite el
+    // permiso offline del turno. Si el backend no lo firma, la caja abre igual
+    // pero sin venta offline: la apertura no se bloquea por esto.
+    if (CAPABILITIES.offline) {
+      const sesionCajaId = String(
+        data?.id ?? data?.sesion?.id ?? data?.sesion_caja_id ?? data?.sesionCaja?.id ?? "",
+      );
+
+      if (sesionCajaId !== "") {
+        try {
+          await api.post("/offline/lease", { sesionCajaId });
+        } catch {
+          // Sin permiso offline la terminal sigue operando online.
+        }
+      }
+    }
   },
 
   async requestCloseSession(payload: CloseSessionPayload): Promise<void> {

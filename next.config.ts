@@ -28,6 +28,9 @@ const nextConfig: NextConfig = {
     ],
   },
   output: "standalone",
+  // El cliente MQTT solo existe en el sidecar de escritorio: no se empaqueta en
+  // el bundle web ni se intenta resolver en el build de Vercel.
+  serverExternalPackages: ["mqtt"],
   env: {
     NEXT_PUBLIC_APP_VERSION: getAppVersion(),
   },

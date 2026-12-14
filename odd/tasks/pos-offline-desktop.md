@@ -64,8 +64,8 @@ Plan de diseño: `docs/planificacion-modo-offline-desktop.md`.
 | T9 | Backend: idempotencia, stock negativo para `offline_sync`, orden por cliente | S2, S11 | writer | 6b37880, 9ad00cc (backend) |
 | T10 | UI: aviso "guardada local", indicador, bandeja, bloqueo de cierre | S2, S9 | writer | a88b07d |
 | T11 | Tauri + sidecar + updater + release | S7 | writer | cc80a31 |
-| T12 | MQTT: deltas de inventario | S5 | writer | dbbee88 (emisión) + consumidor local; falta el cliente MQTT que conecte al broker |
-| T13 | Lease offline firmado y PIN del agente | S3, S4, S6 | writer | 98f5d8a + emisión/verificación/exigencia en la ruta; falta la UI que lo pida al abrir caja |
+| T12 | MQTT: deltas de inventario | S5 | writer | dbbee88 (emisión) + suscriptor en el sidecar; requiere `MQTT_URL` |
+| T13 | Lease offline firmado y PIN del agente | S3, S4, S6 | writer | 98f5d8a + emisión, verificación, exigencia y disparo en la apertura |
 | T14 | Runbook de incidentes y documentación de operación | S10 | inline | este commit |
 | T15 | Iconos Mara del ejecutable y del instalador | S12 | writer | cc80a31 |
 | T16 | Descarga del instalador debajo del login, solo en web | S13 | inline | cfb4082 |
