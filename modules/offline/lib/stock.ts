@@ -15,7 +15,10 @@
 // 2. Stock efectivo 0 o negativo sin red: se puede vender, pero solo con
 //    confirmacion explicita del cajero (E1, E7) y queda marcada de origen.
 // 3. Topes por terminal: el abuso tiene firma estadistica (muchos negativos, o un
-//    porcentaje alto del turno), no una sola venta (R12).
+//    porcentaje alto del turno), no una sola venta (R12). El tope solo lo levanta
+//    una aprobación de supervisor emitida por el gate de PIN (S18/D3).
+
+import { isSupervisorApproval, type SupervisorApproval } from "./pin.ts";
 
 /** Entrada de la puerta de venta. La calcula la ruta, no este modulo. */
 export interface SellGateInput {
@@ -103,13 +106,19 @@ export interface NegativeStockGuardInput {
   /**
    * Aprobacion de supervisor ya verificada con `requireOfflinePin` (T21/S18).
    * Solo levanta el tope anti abuso; un contador corrupto sigue lanzando.
+   * Un booleano, un objeto plano o undefined NO levantan el tope.
    */
-  supervisorApproved?: boolean;
+  supervisorApproved?: SupervisorApproval;
 }
+
+export const NEGATIVE_STOCK_LIMIT_MESSAGE =
+  "Se alcanzó el tope de ventas con stock negativo del turno: necesita PIN de supervisor para continuar.";
 
 export interface NegativeStockGuard {
   blocked: boolean;
   reason: "ok" | "max_negatives" | "max_ratio" | "supervisor_override";
+  /** Mensaje para el cajero cuando el tope bloquea. */
+  message?: string;
 }
 
 /**
@@ -146,13 +155,13 @@ export function negativeStockGuard(input: NegativeStockGuardInput): NegativeStoc
     return { blocked: false, reason: "ok" };
   }
 
-  // S18/D3: el tope se levanta solo con aprobacion de supervisor ya verificada
-  // por PIN offline (`requireOfflinePin`). El llamador es quien valida el PIN.
-  if (input.supervisorApproved === true) {
+  // S18/D3: el tope se levanta solo con una aprobación emitida por el gate de PIN
+  // offline (`requireOfflinePin`). Un booleano o un objeto plano no pasan.
+  if (isSupervisorApproval(input.supervisorApproved)) {
     return { blocked: false, reason: "supervisor_override" };
   }
 
-  return { blocked: true, reason: motivo };
+  return { blocked: true, reason: motivo, message: NEGATIVE_STOCK_LIMIT_MESSAGE };
 }
 
 /** Resultado de sincronizar una operacion (§6.2, §7.3). */

@@ -31,6 +31,21 @@ export type PinCheckCode =
   | "PIN_LOCKED"
   | "PIN_NOT_CONFIGURED";
 
+const APPROVAL_BRAND: unique symbol = Symbol("offline.supervisorApproval");
+const MINTED_APPROVALS = new WeakSet<object>();
+
+/**
+ * Aprobación de supervisor verificada por PIN offline. Solo la acuña el gate de
+ * PIN cuando el PIN es correcto; lleva una marca interna (símbolo no enumerable +
+ * registro en WeakSet + objeto congelado) que un booleano o un objeto plano no
+ * pueden reproducir.
+ */
+export interface SupervisorApproval {
+  readonly [APPROVAL_BRAND]: true;
+  readonly agentId: string;
+  readonly approvedAt: string;
+}
+
 export interface PinCheckResult {
   ok: boolean;
   code: PinCheckCode;
@@ -38,6 +53,42 @@ export interface PinCheckResult {
   attemptsLeft?: number;
   remainingMinutes?: number;
   lockedUntil?: string | null;
+  /** Presente solo cuando `ok` es true; es la única prueba que levanta topes. */
+  approval?: SupervisorApproval;
+}
+
+function mintSupervisorApproval(agentId: string, approvedAt: string): SupervisorApproval {
+  const approval = { agentId, approvedAt } as SupervisorApproval;
+
+  Object.defineProperty(approval, APPROVAL_BRAND, {
+    value: true,
+    enumerable: false,
+    configurable: false,
+    writable: false,
+  });
+  Object.freeze(approval);
+  MINTED_APPROVALS.add(approval);
+
+  return approval;
+}
+
+/** Verifica que el valor sea una aprobación emitida por este gate de PIN. */
+export function isSupervisorApproval(value: unknown): value is SupervisorApproval {
+  if (typeof value !== "object" || value === null) {
+    return false;
+  }
+
+  if (!MINTED_APPROVALS.has(value)) {
+    return false;
+  }
+
+  const approval = value as SupervisorApproval;
+
+  return (
+    approval[APPROVAL_BRAND] === true &&
+    typeof approval.agentId === "string" &&
+    typeof approval.approvedAt === "string"
+  );
 }
 
 /**
@@ -141,7 +192,7 @@ export function requireOfflinePin(
       lockedUntil: null,
     });
 
-    return { ok: true, code: "ok" };
+    return { ok: true, code: "ok", approval: mintSupervisorApproval(agentId, at) };
   }
 
   // 6. PIN incorrecto: suma a la racha y bloquea al llegar al tope.

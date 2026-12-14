@@ -12,6 +12,7 @@ import { listPinAttempts } from "./repos/pin-attempts.ts";
 import {
   MAX_PIN_ATTEMPTS,
   PIN_LOCK_MINUTES,
+  isSupervisorApproval,
   requireOfflinePin,
 } from "./pin.ts";
 
@@ -91,7 +92,8 @@ test("el PIN correcto autoriza la acción y queda auditado (S18)", async (t) => 
 
   const resultado = requireOfflinePin(driver, AGENT, PIN, T0);
 
-  assert.deepEqual(resultado, { ok: true, code: "ok" });
+  assert.equal(resultado.ok, true);
+  assert.equal(resultado.code, "ok");
 
   const auditoria = listPinAttempts(driver, AGENT);
   assert.equal(auditoria.length, 1);
@@ -147,7 +149,8 @@ test("3 PIN incorrectos bloquean 5 minutos y el bloqueo informa los minutos rest
 
   // Cumplidos los 5 minutos, el PIN correcto vuelve a autorizar.
   const despues = requireOfflinePin(driver, AGENT, PIN, masMinutos(T0, PIN_LOCK_MINUTES + 1));
-  assert.deepEqual(despues, { ok: true, code: "ok" });
+  assert.equal(despues.ok, true);
+  assert.equal(despues.code, "ok");
   assert.equal(listPinAttempts(driver, AGENT).length, 5);
 });
 
@@ -196,6 +199,52 @@ test("el bloqueo por intentos sobrevive a reiniciar la aplicación (H5)", async 
   assert.equal(trasReinicio.code, "PIN_LOCKED");
   assert.equal(trasReinicio.remainingMinutes, 4);
   assert.equal(listPinAttempts(segunda, AGENT).length, 4);
+});
+
+// S18/D3: el PIN correcto emite una aprobación de supervisor con marca interna
+// (no un booleano ni un objeto plano copiable).
+test("el PIN correcto emite una aprobación de supervisor con marca (S18, D3)", async (t) => {
+  const { driver } = await baseDePrueba(t, "pin-aprobacion");
+  cachearAgente(driver);
+
+  const resultado = requireOfflinePin(driver, AGENT, PIN, T0);
+
+  assert.equal(resultado.ok, true);
+  assert.equal(resultado.approval?.agentId, AGENT);
+  assert.equal(resultado.approval?.approvedAt, T0);
+  assert.equal(isSupervisorApproval(resultado.approval), true);
+  assert.equal(isSupervisorApproval({ agentId: AGENT, approvedAt: T0 }), false);
+  assert.equal(isSupervisorApproval(true), false);
+  assert.equal(isSupervisorApproval({ ...resultado.approval }), false);
+  assert.equal(Object.isFrozen(resultado.approval), true);
+});
+
+// S18/H5: un PIN incorrecto, un agente bloqueado o sin verificador nunca emiten
+// una aprobación de supervisor.
+test("un PIN incorrecto, bloqueado o sin verificador nunca emiten aprobación (S18, H5)", async (t) => {
+  const incorrecto = await baseDePrueba(t, "pin-aprobacion-incorrecto");
+  cachearAgente(incorrecto.driver);
+  const fallo = requireOfflinePin(incorrecto.driver, AGENT, "0000", T0);
+  assert.equal(fallo.ok, false);
+  assert.equal(fallo.approval, undefined);
+
+  const bloqueado = await baseDePrueba(t, "pin-aprobacion-bloqueado");
+  cachearAgente(bloqueado.driver);
+  requireOfflinePin(bloqueado.driver, AGENT, "0000", T0);
+  requireOfflinePin(bloqueado.driver, AGENT, "0000", T0);
+  const tercero = requireOfflinePin(bloqueado.driver, AGENT, "0000", T0);
+  assert.equal(tercero.code, "PIN_LOCKED");
+  assert.equal(tercero.approval, undefined);
+  const durante = requireOfflinePin(bloqueado.driver, AGENT, PIN, masMinutos(T0, 1));
+  assert.equal(durante.ok, false);
+  assert.equal(durante.code, "PIN_LOCKED");
+  assert.equal(durante.approval, undefined);
+
+  const sinVerificador = await baseDePrueba(t, "pin-aprobacion-sin-verificador");
+  cachearAgente(sinVerificador.driver, "");
+  const sin = requireOfflinePin(sinVerificador.driver, AGENT, PIN, T0);
+  assert.equal(sin.code, "PIN_NOT_CONFIGURED");
+  assert.equal(sin.approval, undefined);
 });
 
 // S18: sin verificador configurado (o con uno corrupto) la acción queda bloqueada

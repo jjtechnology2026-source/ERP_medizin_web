@@ -1,6 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { pbkdf2Sync } from "node:crypto";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
+import { openSqliteDriver } from "./db/driver.ts";
+import { migrate } from "./db/migrate.ts";
+import { saveAgent } from "./repos/agent-cache.ts";
+import { isSupervisorApproval, requireOfflinePin } from "./pin.ts";
 import { classifySyncOutcome, negativeStockGuard, sellGate } from "./stock.ts";
 
 // Dominio de stock efectivo, controlados y topes anti abuso (S5, S11 / casos D7,
@@ -129,6 +137,46 @@ test("sin datos de catalogo la venta se bloquea pidiendo busqueda, no confirmaci
 /* Topes anti abuso por terminal (§6.3, caso R12)                      */
 /* ------------------------------------------------------------------ */
 
+const MENSAJE_TOPE =
+  "Se alcanzó el tope de ventas con stock negativo del turno: necesita PIN de supervisor para continuar.";
+
+const AGENTE_PIN = "agente-1";
+const PIN = "1234";
+const PIN_T0 = "2026-01-01T10:00:00.000Z";
+const ITERATIONS = 210_000;
+const SALT = Buffer.from("sal-de-16-bytesX", "utf8");
+
+function verifierFor(pin = PIN) {
+  const hash = pbkdf2Sync(pin, SALT, ITERATIONS, 32, "sha256");
+  return `pbkdf2-sha256$${ITERATIONS}$${SALT.toString("base64")}$${hash.toString("base64")}`;
+}
+
+async function aprobacionDeSupervisor(t) {
+  const dir = await mkdtemp(join(tmpdir(), "pos-offline-stock-pin-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+
+  const driver = await openSqliteDriver(join(dir, "pos.db"));
+  migrate(driver);
+  t.after(() => {
+    try {
+      driver.close();
+    } catch {
+      // ya cerrada
+    }
+  });
+
+  saveAgent(driver, {
+    id: AGENTE_PIN,
+    name: "Marta Rojas",
+    role: "cajera",
+    permits: ["venta"],
+    pinHash: verifierFor(),
+    cachedAt: PIN_T0,
+  });
+
+  return requireOfflinePin(driver, AGENTE_PIN, PIN, PIN_T0);
+}
+
 // R12: el tope por defecto es 3 ventas con negativo en el turno. Tres entran, la
 // cuarta bloquea; el abuso tiene firma estadistica, no una sola venta.
 test("el tope de negativos por defecto es 3 ventas en el turno (R12)", () => {
@@ -140,6 +188,7 @@ test("el tope de negativos por defecto es 3 ventas en el turno (R12)", () => {
   assert.deepEqual(negativeStockGuard({ negativesInTurn: 4, totalSalesInTurn: 100 }), {
     blocked: true,
     reason: "max_negatives",
+    message: MENSAJE_TOPE,
   });
 });
 
@@ -155,6 +204,7 @@ test("el tope de proporcion por defecto es 15 % del turno (R12)", () => {
   assert.deepEqual(negativeStockGuard({ negativesInTurn: 3, totalSalesInTurn: 10 }), {
     blocked: true,
     reason: "max_ratio",
+    message: MENSAJE_TOPE,
   });
 });
 
@@ -171,7 +221,7 @@ test("un turno sin ventas no divide por cero ni bloquea por proporcion (R12)", (
 test("los topes son configurables por terminal (R12)", () => {
   assert.deepEqual(
     negativeStockGuard({ negativesInTurn: 2, totalSalesInTurn: 10, maxNegatives: 1 }),
-    { blocked: true, reason: "max_negatives" },
+    { blocked: true, reason: "max_negatives", message: MENSAJE_TOPE },
   );
 
   assert.deepEqual(
@@ -181,7 +231,7 @@ test("los topes son configurables por terminal (R12)", () => {
 
   assert.deepEqual(
     negativeStockGuard({ negativesInTurn: 6, totalSalesInTurn: 10, maxNegatives: 10, maxRatio: 0.5 }),
-    { blocked: true, reason: "max_ratio" },
+    { blocked: true, reason: "max_ratio", message: MENSAJE_TOPE },
   );
 });
 
@@ -191,6 +241,7 @@ test("si se cruzan los dos topes, el motivo es el de conteo (R12)", () => {
   assert.deepEqual(negativeStockGuard({ negativesInTurn: 9, totalSalesInTurn: 10 }), {
     blocked: true,
     reason: "max_negatives",
+    message: MENSAJE_TOPE,
   });
 });
 
@@ -209,22 +260,61 @@ test("cuentas invalidas en el guard fallan explicitamente (R12)", () => {
   );
 });
 
-// S18/D3: el tope anti abuso se levanta solo con aprobación de supervisor ya
-// verificada por PIN offline (`requireOfflinePin`). Sin aprobación sigue bloqueado.
-test("el tope anti abuso se levanta con aprobación de supervisor verificada (S18, D3)", () => {
-  assert.deepEqual(
-    negativeStockGuard({ negativesInTurn: 4, totalSalesInTurn: 100, supervisorApproved: true }),
-    { blocked: false, reason: "supervisor_override" },
-  );
+// S18/D3: el booleano suelto ya no levanta el tope. La aprobación solo vale si
+// sale del gate de PIN (`requireOfflinePin`) con su marca interna.
+test("el booleano supervisorApproved no levanta el tope anti abuso (S18, D3)", () => {
+  for (const supervisorApproved of [true, false, undefined]) {
+    assert.deepEqual(
+      negativeStockGuard({ negativesInTurn: 4, totalSalesInTurn: 100, supervisorApproved }),
+      { blocked: true, reason: "max_negatives", message: MENSAJE_TOPE },
+    );
+  }
+});
+
+// S18/D3: un objeto plano que imita la forma de la aprobación no sirve: no
+// tiene la marca interna que solo puede crear el gate de PIN.
+test("un objeto plano que imita la aprobación no levanta el tope anti abuso (S18, D3)", () => {
+  const falsa = Object.freeze({
+    agentId: AGENTE_PIN,
+    approvedAt: PIN_T0,
+    ok: true,
+    code: "ok",
+    supervisorApproval: true,
+  });
 
   assert.deepEqual(
-    negativeStockGuard({ negativesInTurn: 4, totalSalesInTurn: 100, supervisorApproved: false }),
-    { blocked: true, reason: "max_negatives" },
+    negativeStockGuard({
+      negativesInTurn: 4,
+      totalSalesInTurn: 100,
+      supervisorApproved: falsa,
+    }),
+    { blocked: true, reason: "max_negatives", message: MENSAJE_TOPE },
+  );
+});
+
+// S18/D3: la aprobación que emite un PIN correcto sí levanta el tope anti abuso.
+test("la aprobación emitida por requireOfflinePin levanta el tope anti abuso (S18, D3)", async (t) => {
+  const check = await aprobacionDeSupervisor(t);
+
+  assert.equal(check.ok, true);
+  assert.equal(isSupervisorApproval(check.approval), true);
+
+  assert.deepEqual(
+    negativeStockGuard({
+      negativesInTurn: 4,
+      totalSalesInTurn: 100,
+      supervisorApproved: check.approval,
+    }),
+    { blocked: false, reason: "supervisor_override" },
   );
 
   // Un guard que no estaba bloqueado no cambia por la aprobación.
   assert.deepEqual(
-    negativeStockGuard({ negativesInTurn: 1, totalSalesInTurn: 100, supervisorApproved: true }),
+    negativeStockGuard({
+      negativesInTurn: 1,
+      totalSalesInTurn: 100,
+      supervisorApproved: check.approval,
+    }),
     { blocked: false, reason: "ok" },
   );
 });
