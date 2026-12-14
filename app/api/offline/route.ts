@@ -21,7 +21,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getToken } from "next-auth/jwt";
 
-import { decideRoute, LOCAL_STATUS_PATH, localHandlerFor } from "@/modules/offline/lib/gate.ts";
+import { decideRoute, LEASE_PATH, LOCAL_STATUS_PATH, localHandlerFor } from "@/modules/offline/lib/gate.ts";
 import { CAPABILITIES } from "@/modules/offline/lib/platform.ts";
 
 /** G1: la web no tiene modo offline. Ni siquiera revela que la ruta existe. */
@@ -113,6 +113,15 @@ export async function POST(req: NextRequest) {
       return await resolverEstadoLocal();
     }
 
+    // Abrir turno offline: el backend firma el permiso y la terminal lo verifica
+    // y lo guarda. Es la unica operacion que crea autoridad para vender sin red.
+    if (url === LEASE_PATH) {
+      return await resolverLease(
+        payload.data,
+        cabecerasHaciaElBackend(token, headersDelCliente, req),
+      );
+    }
+
     const baseUrl = process.env.NEXT_PUBLIC_API_URL;
 
     if (!baseUrl) {
@@ -194,13 +203,78 @@ async function resolverEstadoLocal(): Promise<NextResponse> {
 }
 
 /**
+ * Emite (o renueva) el permiso offline del turno contra el backend.
+ *
+ * El backend responde el lease firmado; la terminal verifica la firma con la
+ * clave publica que el mismo backend publica, lo guarda en SQLite y recien
+ * entonces lo usa como autorizacion para vender sin red.
+ */
+async function resolverLease(
+  data: unknown,
+  headers: Record<string, string>,
+): Promise<NextResponse> {
+  const baseUrl = process.env.NEXT_PUBLIC_API_URL;
+
+  if (!baseUrl) {
+    return NextResponse.json(
+      { success: false, message: "API_URL no configurada" },
+      { status: 500 },
+    );
+  }
+
+  const [{ getOfflineDriver }, { issueLease }, { createAxiosForwarder }] = await Promise.all([
+    import("@/modules/offline/server/store.ts"),
+    import("@/modules/offline/server/lease.ts"),
+    import("@/modules/offline/server/forward.ts"),
+  ]);
+
+  const cuerpo = (typeof data === "object" && data !== null ? data : {}) as {
+    sesionCajaId?: unknown;
+    terminalId?: unknown;
+    maxOfflineHours?: unknown;
+  };
+
+  const sesionCajaId = typeof cuerpo.sesionCajaId === "string" ? cuerpo.sesionCajaId.trim() : "";
+
+  if (sesionCajaId === "") {
+    return NextResponse.json(
+      { success: false, offline: true, message: "falta la sesion de caja" },
+      { status: 400 },
+    );
+  }
+
+  const driver = await getOfflineDriver();
+  const forwarder = createAxiosForwarder(baseUrl);
+
+  const resultado = await issueLease(driver, forwarder, {
+    sesionCajaId,
+    terminalId: typeof cuerpo.terminalId === "string" ? cuerpo.terminalId : undefined,
+    maxOfflineHours:
+      typeof cuerpo.maxOfflineHours === "number" ? cuerpo.maxOfflineHours : undefined,
+    now: new Date().toISOString(),
+    headers,
+  });
+
+  if (!resultado.ok) {
+    return NextResponse.json(
+      { success: false, offline: true, code: resultado.code, message: resultado.message },
+      { status: resultado.code === "BACKEND" ? 502 : 409 },
+    );
+  }
+
+  return NextResponse.json({ success: true, offline: true, data: resultado.lease });
+}
+
+/**
  * Resuelve el request contra la base local.
  *
  * La base se abre recien aca y con `import()` dinamico: en web este camino no se
  * ejecuta nunca (G4).
  */
 async function resolverLocal(request: LocalRequest): Promise<NextResponse> {
-  if (localHandlerFor(request.url) === null) {
+  const handler = localHandlerFor(request.url);
+
+  if (handler === null) {
     return NextResponse.json(NEEDS_INTERNET_BODY, { status: 503 });
   }
 
@@ -210,6 +284,25 @@ async function resolverLocal(request: LocalRequest): Promise<NextResponse> {
   ]);
 
   const driver = await getOfflineDriver();
+
+  // A1/A4: sin permiso de turno vigente y firmado no se vende sin red. Abrir caja
+  // exige internet, y ese es el unico momento en que se emite el permiso.
+  if (handler.write === true) {
+    const { leaseAllowsOffline } = await import("@/modules/offline/server/lease.ts");
+
+    if (!leaseAllowsOffline(driver, new Date().toISOString())) {
+      return NextResponse.json(
+        {
+          success: false,
+          offline: true,
+          code: "NO_SESSION",
+          message: "No hay turno offline vigente: se necesita internet para abrir caja",
+        },
+        { status: 409 },
+      );
+    }
+  }
+
   const resultado = await handleOfflineRequest({
     driver,
     path: request.url,

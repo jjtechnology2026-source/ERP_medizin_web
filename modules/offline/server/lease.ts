@@ -1,0 +1,166 @@
+// Emision y exigencia del permiso de turno (S3, S4, S6 / casos A1, A4, H1, H2
+// de `odd/tasks/pos-offline-desktop.md`).
+//
+// Abrir caja exige internet: ahi el backend firma el lease con ed25519. El POS
+// verifica la firma y lo guarda; desde ese momento puede vender sin red hasta
+// que el lease venza. Sin lease verificable no hay venta offline: es la guarda
+// que impide un turno sin dueno.
+
+import type { SqlDriver } from "../lib/db/driver.ts";
+import type { Forwarder } from "./forward.ts";
+import { getMeta, setMeta } from "../lib/repos/meta.ts";
+import {
+  isLeaseUsable,
+  loadLease,
+  recordServerTimeSeen,
+  saveLease,
+  type OfflineLease,
+} from "../lib/repos/lease.ts";
+import { verifyLeaseSignature } from "./lease-verify.ts";
+
+const PUBKEY_KEY = "lease_pubkey";
+const PAYLOAD_KEY = "lease_payload";
+
+export interface IssueLeaseInput {
+  sesionCajaId: string;
+  terminalId?: string;
+  maxOfflineHours?: number;
+  now: string;
+  /** Cabeceras hacia el backend (el token de la sesion ya resuelto). */
+  headers: Record<string, string>;
+}
+
+export type IssueLeaseResult =
+  | { ok: true; lease: OfflineLease }
+  | { ok: false; code: "BACKEND" | "NOT_CONFIGURED" | "BAD_LEASE"; message: string };
+
+interface LeasePayload {
+  sesion_caja_id?: string;
+  caja_id?: string;
+  agent_id?: string;
+  pharmacy_id?: string;
+  issued_at?: string;
+  expires_at?: string;
+  max_offline_hours?: number;
+  signature?: string;
+}
+
+function s(value: unknown): string {
+  return typeof value === "string" ? value : "";
+}
+
+/**
+ * Pide la clave publica (una vez, queda en `meta`), pide el lease al backend,
+ * verifica la firma y lo guarda.
+ */
+export async function issueLease(
+  driver: SqlDriver,
+  forwarder: Forwarder,
+  input: IssueLeaseInput,
+): Promise<IssueLeaseResult> {
+  let pubkey = getMeta(driver, PUBKEY_KEY);
+
+  if (!pubkey) {
+    const respuesta = await forwarder.forward({
+      url: "/admin/sesiones/lease-pubkey",
+      method: "GET",
+      headers: input.headers,
+    });
+
+    if (!respuesta.ok) {
+      return { ok: false, code: "BACKEND", message: respuesta.message };
+    }
+
+    if (respuesta.status !== 200) {
+      return { ok: false, code: "NOT_CONFIGURED", message: `el backend respondio ${respuesta.status}` };
+    }
+
+    const cuerpo = respuesta.body as { publicKey?: unknown } | null;
+    pubkey = s(cuerpo?.publicKey);
+
+    if (pubkey === "") {
+      return { ok: false, code: "NOT_CONFIGURED", message: "el backend no devolvio clave publica" };
+    }
+
+    setMeta(driver, PUBKEY_KEY, pubkey);
+  }
+
+  const creado = await forwarder.forward({
+    url: `/admin/sesiones/${encodeURIComponent(input.sesionCajaId)}/lease`,
+    method: "POST",
+    data: {
+      terminal_id: input.terminalId ?? null,
+      max_offline_hours: input.maxOfflineHours ?? null,
+    },
+    headers: input.headers,
+  });
+
+  if (!creado.ok) {
+    return { ok: false, code: "BACKEND", message: creado.message };
+  }
+
+  if (creado.status !== 200) {
+    return { ok: false, code: "BACKEND", message: `el backend respondio ${creado.status}` };
+  }
+
+  const payload = (creado.body ?? {}) as LeasePayload;
+
+  // La firma cubre el objeto completo tal como lo devolvio el backend.
+  if (!verifyLeaseSignature(payload as Record<string, unknown>, pubkey)) {
+    return { ok: false, code: "BAD_LEASE", message: "la firma del permiso no verifica" };
+  }
+
+  const sesionCajaId = s(payload.sesion_caja_id) || input.sesionCajaId;
+  const issuedAt = s(payload.issued_at) || input.now;
+
+  const lease: OfflineLease = {
+    sesionCajaId,
+    cajaId: s(payload.caja_id),
+    agentId: s(payload.agent_id),
+    pharmacyId: s(payload.pharmacy_id),
+    serieFiscal: null,
+    openedAt: issuedAt,
+    expiresAt: s(payload.expires_at),
+    maxOfflineHours:
+      typeof payload.max_offline_hours === "number" ? payload.max_offline_hours : 0,
+    signature: s(payload.signature),
+    status: "open",
+    saldoTeoricoApertura: 0,
+    serverTimeSeen: issuedAt,
+  };
+
+  saveLease(driver, lease);
+  setMeta(driver, PAYLOAD_KEY, JSON.stringify(payload));
+  recordServerTimeSeen(driver, issuedAt);
+
+  return { ok: true, lease };
+}
+
+/**
+ * `true` solo si el turno tiene un permiso vigente, con firma valida y sin
+ * vencer. Cualquier duda devuelve `false`: sin lease verificado no se vende
+ * offline (A1, A4, H2).
+ */
+export function leaseAllowsOffline(
+  driver: SqlDriver,
+  nowIso: string,
+  sesionCajaId?: string,
+): boolean {
+  const lease = loadLease(driver, sesionCajaId);
+
+  if (lease === null || !isLeaseUsable(lease, nowIso)) return false;
+
+  const pubkey = getMeta(driver, PUBKEY_KEY);
+  const payload = getMeta(driver, PAYLOAD_KEY);
+
+  if (!pubkey || !payload) return false;
+
+  try {
+    return verifyLeaseSignature(
+      JSON.parse(payload) as Record<string, unknown>,
+      pubkey,
+    );
+  } catch {
+    return false;
+  }
+}

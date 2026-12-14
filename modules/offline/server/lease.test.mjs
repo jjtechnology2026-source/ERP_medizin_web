@@ -1,0 +1,170 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { generateKeyPairSync, sign } from "node:crypto";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { openSqliteDriver } from "../lib/db/driver.ts";
+import { migrate } from "../lib/db/migrate.ts";
+import { canonicalLeasePayload } from "./lease-verify.ts";
+import { issueLease, leaseAllowsOffline } from "./lease.ts";
+
+// Reglas S3, S4, S6 y casos A1, A4, H1, H2 de `odd/tasks/pos-offline-desktop.md`:
+// abrir caja exige internet y el lease firmado habilita el turno offline. Sin
+// lease vigente y verificado no se vende sin red.
+
+function parDeClaves() {
+  const { publicKey, privateKey } = generateKeyPairSync("ed25519");
+  const spki = publicKey.export({ format: "der", type: "spki" });
+
+  return { privateKey, publicKeyBase64: spki.subarray(spki.length - 32).toString("base64") };
+}
+
+function leaseFirmado(privateKey, overrides = {}) {
+  const lease = {
+    sesion_caja_id: "SES-1",
+    caja_id: "CAJA-1",
+    agent_id: "AGT-1",
+    pharmacy_id: "F-1",
+    group_id: "G-1",
+    issued_at: "2026-12-14T10:00:00Z",
+    expires_at: "2026-12-14T22:00:00Z",
+    max_offline_hours: 12,
+    min_app_version: "1.0.0",
+    allowed_offline_ops: ["venta", "cobro", "arqueo"],
+    ...overrides,
+  };
+
+  const firma = sign(null, Buffer.from(canonicalLeasePayload(lease), "utf8"), privateKey);
+
+  return { ...lease, signature: `ed25519:${firma.toString("base64")}` };
+}
+
+function forwarderFalso(pubkey, lease) {
+  return {
+    async forward(req) {
+      if (req.url === "/admin/sesiones/lease-pubkey") {
+        return { ok: true, status: 200, body: { algorithm: "ed25519", publicKey: pubkey } };
+      }
+
+      if (req.url.endsWith("/lease")) {
+        return { ok: true, status: 200, body: lease };
+      }
+
+      return { ok: false, reason: "network", message: "sin red" };
+    },
+  };
+}
+
+async function base() {
+  const dir = mkdtempSync(join(tmpdir(), "offline-lease-"));
+  const driver = await openSqliteDriver(join(dir, "pos.db"));
+  migrate(driver);
+
+  return {
+    driver,
+    cerrar: () => {
+      driver.close();
+      rmSync(dir, { recursive: true, force: true });
+    },
+  };
+}
+
+test("abrir turno pide el lease, verifica la firma y lo guarda", async () => {
+  const { driver, cerrar } = await base();
+
+  try {
+    const { privateKey, publicKeyBase64 } = parDeClaves();
+    const lease = leaseFirmado(privateKey);
+
+    const resultado = await issueLease(driver, forwarderFalso(publicKeyBase64, lease), {
+      sesionCajaId: "SES-1",
+      now: "2026-12-14T10:00:00Z",
+      headers: {},
+    });
+
+    assert.equal(resultado.ok, true);
+    assert.equal(resultado.lease.sesionCajaId, "SES-1");
+    assert.equal(resultado.lease.expiresAt, "2026-12-14T22:00:00Z");
+    assert.equal(leaseAllowsOffline(driver, "2026-12-14T11:00:00Z"), true);
+  } finally {
+    cerrar();
+  }
+});
+
+test("un lease manipulado no habilita ventas offline (H2)", async () => {
+  const { driver, cerrar } = await base();
+
+  try {
+    const { privateKey, publicKeyBase64 } = parDeClaves();
+    const lease = leaseFirmado(privateKey);
+    const manipulado = { ...lease, max_offline_hours: 999 };
+
+    const resultado = await issueLease(driver, forwarderFalso(publicKeyBase64, manipulado), {
+      sesionCajaId: "SES-1",
+      now: "2026-12-14T10:00:00Z",
+      headers: {},
+    });
+
+    assert.equal(resultado.ok, false);
+    assert.equal(resultado.code, "BAD_LEASE");
+    assert.equal(leaseAllowsOffline(driver, "2026-12-14T11:00:00Z"), false);
+  } finally {
+    cerrar();
+  }
+});
+
+test("sin lease no hay venta offline (A1)", async () => {
+  const { driver, cerrar } = await base();
+
+  try {
+    assert.equal(leaseAllowsOffline(driver, "2026-12-14T11:00:00Z"), false);
+  } finally {
+    cerrar();
+  }
+});
+
+test("un lease vencido corta las ventas offline (A4)", async () => {
+  const { driver, cerrar } = await base();
+
+  try {
+    const { privateKey, publicKeyBase64 } = parDeClaves();
+    const lease = leaseFirmado(privateKey);
+
+    const resultado = await issueLease(driver, forwarderFalso(publicKeyBase64, lease), {
+      sesionCajaId: "SES-1",
+      now: "2026-12-14T10:00:00Z",
+      headers: {},
+    });
+
+    assert.equal(resultado.ok, true);
+    // Despues del vencimiento, ya no habilita.
+    assert.equal(leaseAllowsOffline(driver, "2026-12-15T00:00:00Z"), false);
+  } finally {
+    cerrar();
+  }
+});
+
+test("si el backend no responde no se emite ningun permiso", async () => {
+  const { driver, cerrar } = await base();
+
+  try {
+    const caido = {
+      async forward() {
+        return { ok: false, reason: "network", message: "sin red" };
+      },
+    };
+
+    const resultado = await issueLease(driver, caido, {
+      sesionCajaId: "SES-1",
+      now: "2026-12-14T10:00:00Z",
+      headers: {},
+    });
+
+    assert.equal(resultado.ok, false);
+    assert.equal(resultado.code, "BACKEND");
+  } finally {
+    cerrar();
+  }
+});
