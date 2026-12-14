@@ -1,0 +1,127 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { openSqliteDriver } from "../lib/db/driver.ts";
+import { migrate } from "../lib/db/migrate.ts";
+import { saveLease } from "../lib/repos/lease.ts";
+import { runOfflineSync, saveAgentToken, loadAgentToken, resetSyncLoopForTests } from "./sync-runner.ts";
+
+// D1 del traspaso: el motor de sync existia pero nadie lo llamaba. Este es el
+// orquestador: una venta encolada sale hacia el backend y vuelve confirmada.
+
+async function base() {
+  const dir = mkdtempSync(join(tmpdir(), "offline-runner-"));
+  const driver = await openSqliteDriver(join(dir, "pos.db"));
+  migrate(driver);
+
+  saveLease(driver, {
+    sesionCajaId: "SES-1",
+    cajaId: "CAJA-1",
+    agentId: "AGT-1",
+    pharmacyId: "F-1",
+    serieFiscal: null,
+    openedAt: "2026-12-14T09:00:00Z",
+    expiresAt: "2026-12-14T21:00:00Z",
+    maxOfflineHours: 12,
+    signature: "ed25519:firma",
+    status: "open",
+    saldoTeoricoApertura: 0,
+    serverTimeSeen: "2026-12-14T09:00:00Z",
+  });
+
+  driver.run(
+    `INSERT INTO order_local
+       (id, sesion_caja_id, agent_id, total, currency, rate, device_time, status, payload_json, created_at)
+     VALUES ('ORD-1', 'SES-1', 'AGT-1', 1250, 'USD', '36.50', '2026-12-14T10:00:00Z', 'pending', '{}', '2026-12-14T10:00:00Z')`,
+  );
+
+  driver.run(
+    `INSERT INTO outbox (kind, entity_id, payload_json, idempotency_key, state, attempts, created_at)
+     VALUES ('order.created', 'ORD-1', '{"id":"ORD-1"}', 'ORD-1', 'pending', 0, '2026-12-14T10:00:00Z')`,
+  );
+
+  return {
+    driver,
+    cerrar: () => {
+      driver.close();
+      rmSync(dir, { recursive: true, force: true });
+    },
+  };
+}
+
+function forwarderFalso(urls = []) {
+  return {
+    async forward(req) {
+      urls.push(`${req.method} ${req.url}`);
+
+      if (req.url.startsWith("/admin/Orders/insertorder")) {
+        return { ok: true, status: 200, body: [{ id: "ORD-1" }] };
+      }
+
+      if (req.url.startsWith("/admin/Orders/por-cliente/")) {
+        return { ok: true, status: 200, body: { orderId: "ORD-1", saleStatus: "Completed" } };
+      }
+
+      return { ok: false, reason: "network", message: "sin red" };
+    },
+  };
+}
+
+test("sin token guardado no se sincroniza nada: la cola espera", async () => {
+  const { driver, cerrar } = await base();
+
+  try {
+    const resumen = await runOfflineSync(driver, { forwarder: forwarderFalso() });
+
+    assert.equal(resumen, null);
+    const fila = driver.get("SELECT state FROM outbox WHERE entity_id = 'ORD-1'");
+    assert.equal(fila.state, "pending");
+  } finally {
+    resetSyncLoopForTests();
+    cerrar();
+  }
+});
+
+test("una venta encolada sale al backend y vuelve confirmada", async () => {
+  const { driver, cerrar } = await base();
+
+  try {
+    saveAgentToken(driver, "token-de-prueba");
+    const urls = [];
+
+    const resumen = await runOfflineSync(driver, { forwarder: forwarderFalso(urls) });
+
+    assert.equal(resumen.done, 1);
+    assert.equal(resumen.stoppedBy, "empty");
+
+    const fila = driver.get("SELECT state FROM outbox WHERE entity_id = 'ORD-1'");
+    assert.equal(fila.state, "done");
+
+    const orden = driver.get("SELECT status FROM order_local WHERE id = 'ORD-1'");
+    assert.equal(orden.status, "synced");
+
+    // Primero el push, despues la confirmacion (nunca solo el 200 del push).
+    assert.match(urls[0], /^POST \/admin\/Orders\/insertorder/);
+    assert.match(urls[1], /^GET \/admin\/Orders\/por-cliente\/ORD-1/);
+  } finally {
+    resetSyncLoopForTests();
+    cerrar();
+  }
+});
+
+test("el token del agente se guarda y se lee", async () => {
+  const { driver, cerrar } = await base();
+
+  try {
+    assert.equal(loadAgentToken(driver), null);
+    saveAgentToken(driver, "abc");
+    assert.equal(loadAgentToken(driver), "abc");
+    saveAgentToken(driver, "   ");
+    assert.equal(loadAgentToken(driver), "abc");
+  } finally {
+    cerrar();
+  }
+});

@@ -21,7 +21,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getToken } from "next-auth/jwt";
 
-import { decideRoute, COUNT_PATH, LEASE_PATH, LOCAL_STATUS_PATH, localHandlerFor } from "@/modules/offline/lib/gate.ts";
+import { decideRoute, COUNT_PATH, LEASE_PATH, LOCAL_STATUS_PATH, SYNC_PATH, localHandlerFor } from "@/modules/offline/lib/gate.ts";
 import { CAPABILITIES } from "@/modules/offline/lib/platform.ts";
 
 /** G1: la web no tiene modo offline. Ni siquiera revela que la ruta existe. */
@@ -118,6 +118,11 @@ export async function POST(req: NextRequest) {
       return await resolverConteo(payload.data);
     }
 
+    // Ciclo de sincronizacion a pedido (D1): la UI o el loop lo disparan.
+    if (url === SYNC_PATH) {
+      return await resolverSync(process.env.NEXT_PUBLIC_API_URL ?? "");
+    }
+
     // Abrir turno offline: el backend firma el permiso y la terminal lo verifica
     // y lo guarda. Es la unica operacion que crea autoridad para vender sin red.
     if (url === LEASE_PATH) {
@@ -135,6 +140,19 @@ export async function POST(req: NextRequest) {
         { success: false, message: "API_URL no configurada" },
         { status: 500 },
       );
+    }
+
+    // El ciclo de sync corre en el sidecar, sin request de por medio: necesita su
+    // propio token. Se guarda el que trae esta request autenticada.
+    const accessToken = (token as { accessToken?: unknown }).accessToken;
+
+    if (typeof accessToken === "string" && accessToken.trim() !== "") {
+      void import("@/modules/offline/server/sync-runner.ts")
+        .then(async ({ saveAgentToken }) => {
+          const { getOfflineDriver } = await import("@/modules/offline/server/store.ts");
+          saveAgentToken(await getOfflineDriver(), accessToken);
+        })
+        .catch(() => undefined);
     }
 
     const { createAxiosForwarder } = await import("@/modules/offline/server/forward.ts");
@@ -298,15 +316,43 @@ async function resolverLease(
     );
   }
 
-  // Con el turno abierto se engancha el cache al broker de deltas. Si el broker
-  // no esta configurado, sigue funcionando igual: el refresco va por HTTP (E4).
+  // Con el turno abierto se engancha el cache al broker de deltas y arranca el
+  // loop de sincronizacion. Si el broker no esta configurado, sigue funcionando
+  // igual: el refresco va por HTTP (E4).
   void import("@/modules/offline/server/delta-subscriber.ts")
     .then(({ ensureDeltaSubscriber }) =>
       ensureDeltaSubscriber(driver, resultado.lease.pharmacyId),
     )
     .catch(() => false);
 
+  void import("@/modules/offline/server/sync-runner.ts")
+    .then(({ ensureSyncLoop }) => ensureSyncLoop(driver, forwarder))
+    .catch(() => false);
+
   return NextResponse.json({ success: true, offline: true, data: resultado.lease });
+}
+
+/**
+ * Fuerza un ciclo de sincronizacion y devuelve el resumen (D1).
+ */
+async function resolverSync(baseUrl: string): Promise<NextResponse> {
+  if (baseUrl.trim() === "") {
+    return NextResponse.json(
+      { success: false, message: "API_URL no configurada" },
+      { status: 500 },
+    );
+  }
+
+  const [{ getOfflineDriver }, { createAxiosForwarder }, { runOfflineSync }] = await Promise.all([
+    import("@/modules/offline/server/store.ts"),
+    import("@/modules/offline/server/forward.ts"),
+    import("@/modules/offline/server/sync-runner.ts"),
+  ]);
+
+  const driver = await getOfflineDriver();
+  const summary = await runOfflineSync(driver, { forwarder: createAxiosForwarder(baseUrl) });
+
+  return NextResponse.json({ success: true, offline: true, data: summary });
 }
 
 /**

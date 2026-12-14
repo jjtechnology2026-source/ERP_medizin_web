@@ -6,6 +6,7 @@
 // que el lease venza. Sin lease verificable no hay venta offline: es la guarda
 // que impide un turno sin dueno.
 
+import { hostname } from "node:os";
 import type { SqlDriver } from "../lib/db/driver.ts";
 import type { Forwarder } from "./forward.ts";
 import { getMeta, setMeta } from "../lib/repos/meta.ts";
@@ -89,7 +90,9 @@ export async function issueLease(
     url: `/admin/sesiones/${encodeURIComponent(input.sesionCajaId)}/lease`,
     method: "POST",
     data: {
-      terminal_id: input.terminalId ?? null,
+      // D8: si el POS no manda terminal, se usa el nombre del equipo: el lease
+      // tiene que quedar atado a algo concreto para poder auditar despues.
+      terminal_id: input.terminalId ?? hostname(),
       max_offline_hours: input.maxOfflineHours ?? null,
     },
     headers: input.headers,

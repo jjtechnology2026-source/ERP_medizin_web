@@ -24,6 +24,9 @@ export const LEASE_PATH = "/offline/lease";
 /** Ruta local reservada: marca un lote como contado fisicamente (§6.3). */
 export const COUNT_PATH = "/offline/count";
 
+/** Ruta local reservada: fuerza un ciclo de sincronizacion (D1). */
+export const SYNC_PATH = "/offline/sync";
+
 export type GateRoute = "backend" | "local" | "queue" | "unsupported";
 
 export interface GateInput {

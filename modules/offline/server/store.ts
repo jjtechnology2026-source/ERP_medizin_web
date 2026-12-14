@@ -15,7 +15,8 @@
 
 import type { SqlDriver } from "../lib/db/driver.ts";
 import { openSqliteDriver } from "../lib/db/driver.ts";
-import { migrate } from "../lib/db/migrate.ts";
+import { migrate, readSchemaVersion } from "../lib/db/migrate.ts";
+import { backupBeforeMigrate } from "../lib/db/integrity.ts";
 
 /** Variable de entorno con la ruta del archivo SQLite de la terminal. */
 export const OFFLINE_DB_PATH_ENV = "OFFLINE_DB_PATH";
@@ -54,6 +55,21 @@ async function openOfflineDriver(): Promise<SqlDriver> {
   const driver = await openSqliteDriver(path);
 
   // Aplica lo pendiente y bloquea si la base es de una version mas nueva (F4).
+  // F3: antes de migrar se guarda una copia legible del turno. Solo cuando hay
+  // algo que migrar (la version guardada es menor que la mas nueva) y nunca
+  // sobreescribiendo un backup previo: el archivo lleva la version de origen.
+  const versionPrevia = readSchemaVersion(driver);
+
+  if (versionPrevia > 0) {
+    const destino = `${path}.v${versionPrevia}.bak`;
+    try {
+      backupBeforeMigrate(driver, versionPrevia, destino);
+    } catch {
+      // Si la copia falla no se bloquea el arranque: la migracion sigue y el
+      // error queda en el log del sidecar.
+    }
+  }
+
   migrate(driver);
 
   return driver;

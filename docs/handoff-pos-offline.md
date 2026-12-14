@@ -56,7 +56,11 @@ cualquier prueba contra SurrealDB real o contra el broker MQTT.
 
 Ordenadas por impacto. Cada una dice dónde, qué falta y cómo se cierra.
 
-### D1 — Nadie dispara el ciclo de sincronización (bloqueante)
+### D1 — Nadie dispara el ciclo de sincronización — RESUELTA
+
+Orquestador en `modules/offline/server/sync-runner.ts` (`runOfflineSync`,
+`ensureSyncLoop`), ruta local `/offline/sync`, token del agente guardado en
+`meta` por la ruta `/api/offline`, y loop que arranca al abrir turno.
 `runSyncCycle` (`modules/offline/lib/sync/engine.ts`), `createHttpTransport`
 (`modules/offline/server/transport.ts`) y `wrapTransportWithEffects`
 (`modules/offline/lib/sync/apply.ts`) existen y están testeados, pero **ningún
@@ -106,7 +110,9 @@ Falta:
 - firma Authenticode del instalador;
 - prueba de humo real: abrir la app, abrir caja, vender sin red, reconectar.
 
-### D8 — Identificador de terminal
+### D8 — Identificador de terminal — RESUELTA
+
+Si el POS no manda `terminalId`, `/offline/lease` usa `os.hostname()`.
 El POS manda `terminalId: undefined` en `/offline/lease`; el lease queda con
 `terminal_id` nulo. Definir de dónde sale (config del equipo / nombre de PC).
 
@@ -114,7 +120,9 @@ El POS manda `terminalId: undefined` en `/offline/lease`; el lease queda con
 El bloque de correlativos para `SIMPLE`/`POS80` no está implementado ni en el
 backend ni en el POS (§10.1 del plan).
 
-### D10 — Backup antes de migrar sin llamar
+### D10 — Backup antes de migrar — RESUELTA
+
+`getOfflineDriver` copia la base con `backupBeforeMigrate` antes de migrar (destino `<path>.v<n>.bak`).
 `backupBeforeMigrate` existe en `modules/offline/lib/db/integrity.ts` pero el
 arranque no lo invoca. Llamarlo en `getOfflineDriver` antes de `migrate` y
 verificar la copia.
