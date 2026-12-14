@@ -1,0 +1,101 @@
+// Estado local del turno para la UI (S2, S6, S11 / casos A3, A4, C1, C9, H4 de
+// `odd/tasks/pos-offline-desktop.md`).
+//
+// El indicador, la bandeja y el bloqueo de cierre necesitan numeros EXACTOS de la
+// cola local. Antes los deducian del bus de eventos, que es una aproximacion: una
+// venta guardada por otra pestana o un rearme tras un corte de luz no aparecia.
+//
+// Esta lectura es local y barata: no toca el backend y la usa solo el sidecar.
+
+import type { SqlDriver } from "../lib/db/driver.ts";
+import type {
+  OfflineStatusCounts,
+  OfflineTrayItem,
+  OfflineTrayItemState,
+  OfflineTraySnapshot,
+} from "../lib/offline-status.ts";
+
+/**
+ * Estados de `order_local` que la bandeja muestra.
+ *
+ * `synced_incident` NO entra: la venta ya volvio al backend, solo quedo marcada
+ * por stock negativo. Eso se cuenta como incidente (para el conteo obligatorio
+ * antes del cierre), no se muestra como fila pendiente.
+ */
+const TRAY_STATUSES = "('pending','syncing','conflict','rejected')";
+
+/** Tope de filas: la bandeja es para resolver el turno, no para auditar el ano. */
+const TRAY_LIMIT = 50;
+
+interface OrderRow {
+  id: string;
+  status: string;
+  total: number | bigint | null;
+  created_at: string | null;
+}
+
+interface CountRow {
+  total: number | bigint;
+}
+
+function toNumber(value: number | bigint | null | undefined): number {
+  if (typeof value === "bigint") return Number(value);
+  if (typeof value === "number" && Number.isFinite(value)) return value;
+  return 0;
+}
+
+/** Traduce el estado local a lo que la UI sabe pintar. */
+function trayState(status: string): OfflineTrayItemState {
+  return status === "conflict" || status === "rejected" ? "conflict" : "pending";
+}
+
+/**
+ * Lee la cola y los contadores del turno.
+ *
+ * `counts.pending` sale del outbox (es lo que bloquea el cierre, C1); los
+ * conflictos e incidentes salen de las ventas locales, que es donde el humano
+ * tiene que decidir.
+ */
+export function readTraySnapshot(driver: SqlDriver): OfflineTraySnapshot {
+  const filas = driver.all<OrderRow>(
+    `SELECT id, status, total, created_at
+       FROM order_local
+      WHERE status IN ${TRAY_STATUSES}
+      ORDER BY created_at ASC
+      LIMIT ${TRAY_LIMIT}`,
+  );
+
+  const items: OfflineTrayItem[] = filas.map((fila) => ({
+    orderId: fila.id,
+    total: toNumber(fila.total),
+    at: fila.created_at ?? "",
+    state: trayState(fila.status),
+  }));
+
+  const pendientes = driver.get<CountRow>(
+    "SELECT COUNT(*) AS total FROM outbox WHERE state NOT IN ('done','conflict')",
+  );
+  const conflictos = driver.get<CountRow>(
+    "SELECT COUNT(*) AS total FROM order_local WHERE status IN ('conflict','rejected')",
+  );
+  const incidentes = driver.get<CountRow>(
+    "SELECT COUNT(*) AS total FROM order_local WHERE status = 'synced_incident'",
+  );
+
+  const counts: OfflineStatusCounts = {
+    pending: toNumber(pendientes?.total),
+    conflicts: toNumber(conflictos?.total),
+    incidents: toNumber(incidentes?.total),
+  };
+
+  return { items, counts };
+}
+
+/** Z impreso y no registrado en el backend (C9): tambien bloquea el cierre. */
+export function countPendingZ(driver: SqlDriver): number {
+  const fila = driver.get<CountRow>(
+    "SELECT COUNT(*) AS total FROM outbox WHERE kind = 'z.report' AND state NOT IN ('done','conflict')",
+  );
+
+  return toNumber(fila?.total);
+}

@@ -1,0 +1,131 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { openSqliteDriver } from "../lib/db/driver.ts";
+import { migrate } from "../lib/db/migrate.ts";
+import { countPendingZ, readTraySnapshot } from "./status.ts";
+
+// Reglas S2/S6/S11 y casos A3, A4, C1, C9 de `odd/tasks/pos-offline-desktop.md`:
+// la bandeja y el bloqueo de cierre se alimentan de numeros EXACTOS de la cola
+// local, no de lo que la pestana alcanzo a ver.
+
+async function base() {
+  const dir = mkdtempSync(join(tmpdir(), "offline-status-"));
+  const driver = await openSqliteDriver(join(dir, "pos.db"));
+  migrate(driver);
+
+  return {
+    driver,
+    cerrar: () => {
+      driver.close();
+      rmSync(dir, { recursive: true, force: true });
+    },
+  };
+}
+
+function venta(driver, id, status, total, creada) {
+  driver.run(
+    `INSERT INTO order_local
+       (id, sesion_caja_id, agent_id, total, currency, rate, device_time, status, payload_json, created_at)
+     VALUES (?, 'SES-1', 'AGT-1', ?, 'USD', '36.50', ?, ?, '{}', ?)`,
+    [id, total, creada, status, creada],
+  );
+}
+
+function cola(driver, key, kind, state, entityId) {
+  driver.run(
+    `INSERT INTO outbox (kind, entity_id, payload_json, idempotency_key, state, attempts, created_at)
+     VALUES (?, ?, '{}', ?, ?, 0, '2026-12-14T10:00:00Z')`,
+    [kind, entityId, key, state],
+  );
+}
+
+test("la bandeja lista solo lo que no volvio al backend (C1)", async () => {
+  const { driver, cerrar } = await base();
+
+  try {
+    venta(driver, "ORD-1", "pending", 1250, "2026-12-14T10:00:00Z");
+    venta(driver, "ORD-2", "conflict", 900, "2026-12-14T10:05:00Z");
+    venta(driver, "ORD-3", "synced", 700, "2026-12-14T10:06:00Z");
+    venta(driver, "ORD-4", "synced_incident", 300, "2026-12-14T10:07:00Z");
+
+    const snapshot = readTraySnapshot(driver);
+
+    assert.deepEqual(
+      snapshot.items.map((item) => item.orderId),
+      ["ORD-1", "ORD-2"],
+    );
+    assert.deepEqual(
+      snapshot.items.map((item) => item.state),
+      ["pending", "conflict"],
+    );
+    assert.equal(snapshot.items[0].total, 1250);
+    assert.equal(snapshot.items[1].total, 900);
+  } finally {
+    cerrar();
+  }
+});
+
+test("los incidentes de stock negativo se cuentan aunque ya esten sincronizados (S11)", async () => {
+  const { driver, cerrar } = await base();
+
+  try {
+    venta(driver, "ORD-1", "synced_incident", 300, "2026-12-14T10:00:00Z");
+    venta(driver, "ORD-2", "synced_incident", 500, "2026-12-14T10:01:00Z");
+
+    const snapshot = readTraySnapshot(driver);
+
+    assert.equal(snapshot.counts.incidents, 2);
+    assert.deepEqual(snapshot.items, []);
+  } finally {
+    cerrar();
+  }
+});
+
+test("el pendiente que bloquea el cierre es el de la cola, no el de las filas (C1)", async () => {
+  const { driver, cerrar } = await base();
+
+  try {
+    cola(driver, "K1", "order.created", "pending", "ORD-1");
+    cola(driver, "K2", "order.created", "failed", "ORD-2");
+    cola(driver, "K3", "order.created", "done", "ORD-3");
+    cola(driver, "K4", "arqueo", "conflict", "SES-1");
+
+    const snapshot = readTraySnapshot(driver);
+
+    // pending + failed cuentan; done y conflict no cuentan como pendientes.
+    assert.equal(snapshot.counts.pending, 2);
+  } finally {
+    cerrar();
+  }
+});
+
+test("un turno sin novedades da todo en cero", async () => {
+  const { driver, cerrar } = await base();
+
+  try {
+    const snapshot = readTraySnapshot(driver);
+
+    assert.deepEqual(snapshot.items, []);
+    assert.deepEqual(snapshot.counts, { pending: 0, conflicts: 0, incidents: 0 });
+  } finally {
+    cerrar();
+  }
+});
+
+test("el Z sin registrar se cuenta aparte porque tambien frena el cierre (C9)", async () => {
+  const { driver, cerrar } = await base();
+
+  try {
+    cola(driver, "Z1", "z.report", "pending", "SES-1");
+    cola(driver, "Z2", "z.report", "done", "SES-0");
+    cola(driver, "O1", "order.created", "pending", "ORD-1");
+
+    assert.equal(countPendingZ(driver), 1);
+  } finally {
+    cerrar();
+  }
+});

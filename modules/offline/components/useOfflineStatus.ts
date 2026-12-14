@@ -18,13 +18,16 @@
 import { useEffect, useState } from "react";
 
 import { CAPABILITIES } from "../lib/platform.ts";
+import { LOCAL_STATUS_PATH } from "../lib/gate.ts";
 import { subscribeOffline } from "../lib/offline-events.ts";
 import {
   applyOfflineEvent,
   emptyOfflineStatus,
   mergeTraySnapshot,
   readOfflineTraySnapshot,
+  registerOfflineTrayReader,
   type OfflineStatus,
+  type OfflineTraySnapshot,
 } from "../lib/offline-status.ts";
 
 /**
@@ -32,6 +35,38 @@ import {
  * volver a mirar el indicador; mas seguido solo gasta ciclos del WebView.
  */
 export const OFFLINE_STATUS_POLL_MS = 5_000;
+
+/**
+ * Lee la cola real desde el sidecar (`/api/offline`, ruta local de estado).
+ *
+ * Es una lectura al propio sidecar por loopback, no a internet: la terminal
+ * sigue funcionando sin red. Cualquier fallo devuelve `null` y el indicador se
+ * queda con lo que ya sabe, en vez de mostrar numeros inventados.
+ */
+async function leerEstadoLocal(): Promise<OfflineTraySnapshot | null> {
+  try {
+    const respuesta = await fetch("/api/offline", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ url: LOCAL_STATUS_PATH, method: "GET" }),
+    });
+
+    if (!respuesta.ok) return null;
+
+    const cuerpo: unknown = await respuesta.json();
+    const datos = (cuerpo as { data?: unknown } | null)?.data;
+
+    if (typeof datos !== "object" || datos === null) return null;
+
+    const { items, counts } = datos as Partial<OfflineTraySnapshot>;
+
+    if (!Array.isArray(items) || typeof counts !== "object" || counts === null) return null;
+
+    return { items, counts };
+  } catch {
+    return null;
+  }
+}
 
 export function useOfflineStatus(): OfflineStatus | null {
   const [status, setStatus] = useState<OfflineStatus>(emptyOfflineStatus);
@@ -50,6 +85,16 @@ export function useOfflineStatus(): OfflineStatus | null {
         }
       });
     });
+  }, []);
+
+  // El lector de la cola lo sirve el sidecar. Se registra una sola vez y se
+  // quita al desmontar: sin esto el sondeo no lee nada (el puerto devuelve null).
+  useEffect(() => {
+    if (!CAPABILITIES.offline) return;
+
+    registerOfflineTrayReader(leerEstadoLocal);
+
+    return () => registerOfflineTrayReader(null);
   }, []);
 
   useEffect(() => {

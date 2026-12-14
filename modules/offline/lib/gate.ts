@@ -15,6 +15,9 @@
 // Que existan los globals de Tauri no cambia nada aca: la capacidad la decide el
 // build/sidecar (`platform.ts`), nunca el WebView (G3).
 
+/** Ruta local reservada: estado de la cola del turno, sin salir a la red. */
+export const LOCAL_STATUS_PATH = "/offline/status";
+
 export type GateRoute = "backend" | "local" | "queue" | "unsupported";
 
 export interface GateInput {

@@ -21,7 +21,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getToken } from "next-auth/jwt";
 
-import { decideRoute, localHandlerFor } from "@/modules/offline/lib/gate.ts";
+import { decideRoute, LOCAL_STATUS_PATH, localHandlerFor } from "@/modules/offline/lib/gate.ts";
 import { CAPABILITIES } from "@/modules/offline/lib/platform.ts";
 
 /** G1: la web no tiene modo offline. Ni siquiera revela que la ruta existe. */
@@ -107,6 +107,12 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    // Estado de la cola del turno: lo consumen el indicador, la bandeja y el
+    // bloqueo de cierre. Es lectura local, no necesita sonda ni backend (A3, C1).
+    if (url === LOCAL_STATUS_PATH) {
+      return await resolverEstadoLocal();
+    }
+
     const baseUrl = process.env.NEXT_PUBLIC_API_URL;
 
     if (!baseUrl) {
@@ -168,6 +174,23 @@ interface LocalRequest {
   data: unknown;
   params: Record<string, unknown>;
   agent: { id: string; pharmacyId: string };
+}
+
+/**
+ * Estado exacto del turno desde SQLite (A3, C1).
+ *
+ * Barato a proposito: la UI lo sondea cada pocos segundos, asi que no abre nada
+ * nuevo (el driver esta memoizado por proceso) ni toca la red.
+ */
+async function resolverEstadoLocal(): Promise<NextResponse> {
+  const [{ getOfflineDriver }, { readTraySnapshot }] = await Promise.all([
+    import("@/modules/offline/server/store.ts"),
+    import("@/modules/offline/server/status.ts"),
+  ]);
+
+  const driver = await getOfflineDriver();
+
+  return NextResponse.json({ success: true, offline: true, data: readTraySnapshot(driver) });
 }
 
 /**
