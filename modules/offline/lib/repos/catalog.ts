@@ -1,0 +1,329 @@
+// Cache de catalogo e inventario local (S5, S11 / casos D7, D8, E1, E2, E7 de
+// `odd/tasks/pos-offline-desktop.md`).
+//
+// §6.1: "breve periodo" no es eterno, es un TTL explicito. Al abrir turno con red
+// se guarda el snapshot del servidor (`stock_server`) con su `ttl_at`; desde ahi
+// el POS vende contra el cache.
+//
+// STOCK EFECTIVO = `stock_server` - ventas locales pendientes.
+// Las ventas locales pendientes NO son una columna: son la suma de los
+// `stock_movement_local` del producto/lote que todavia no volvieron al backend
+// (`synced_at IS NULL`). Es el mismo libro que alimenta la reconciliacion de §6.2,
+// asi que no hay un segundo contador que se pueda desincronizar.
+//
+// DINERO: `price` y `base_price` son INTEGER en unidades menores. Se rechaza un
+// precio fraccionario en lugar de redondearlo: un centimo inventado descuadra el
+// turno.
+
+import type { SqlDriver } from "../db/driver.ts";
+
+/** §6.1: refresco cada 5 minutos mientras haya red. */
+export const DEFAULT_CATALOG_TTL_MS = 5 * 60 * 1000;
+
+export interface CatalogProduct {
+  productId: string;
+  pharmacyId: string;
+  /** `''` para productos sin lote. Forma parte de la clave primaria. */
+  lote: string;
+  barCode: string | null;
+  name: string;
+  price: number;
+  basePrice: number;
+  stockServer: number;
+  stockServerAt: string | null;
+  syncedAt: string;
+  ttlAt: string;
+}
+
+export interface ProductUpsert {
+  productId: string;
+  pharmacyId: string;
+  lote?: string;
+  barCode?: string | null;
+  name: string;
+  price: number;
+  basePrice: number;
+  stockServer?: number;
+  stockServerAt?: string | null;
+  syncedAt?: string;
+  /** Si no viene, se calcula `synced_at + DEFAULT_CATALOG_TTL_MS`. */
+  ttlAt?: string;
+}
+
+export interface LocalSaleInput {
+  productId: string;
+  lote?: string;
+  /** Unidades vendidas, entero positivo. */
+  qty: number;
+  /**
+   * Orden que origina el movimiento. Con `orderId` el movimiento es idempotente
+   * (el id se deriva de orden+producto+lote), asi que reintentar la misma venta no
+   * resta dos veces. Sin `orderId` cada llamada es un movimiento nuevo.
+   */
+  orderId?: string | null;
+  reason?: string;
+  /** Id explicito del movimiento, para reimportaciones controladas. */
+  movementId?: string;
+  now?: string;
+}
+
+const SELECT_COLUMNS = `
+  product_id AS productId,
+  pharmacy_id AS pharmacyId,
+  lote,
+  bar_code AS barCode,
+  name,
+  price,
+  base_price AS basePrice,
+  stock_server AS stockServer,
+  stock_server_at AS stockServerAt,
+  synced_at AS syncedAt,
+  ttl_at AS ttlAt
+`;
+
+/**
+ * Guarda un lote de catalogo en UNA transaccion: o entra el snapshot completo o no
+ * entra nada (un catalogo a medias es peor que un catalogo viejo).
+ *
+ * Devuelve cuantas filas se escribieron.
+ */
+export function upsertProducts(
+  driver: SqlDriver,
+  products: readonly ProductUpsert[],
+  options: { now?: string } = {},
+): number {
+  return driver.transaction(() => {
+    for (const product of products) {
+      const lote = product.lote ?? "";
+      const syncedAt = canonical(product.syncedAt ?? options.now ?? new Date().toISOString());
+      const ttlAt = canonical(
+        product.ttlAt ?? new Date(Date.parse(syncedAt) + DEFAULT_CATALOG_TTL_MS).toISOString(),
+      );
+
+      assertEntero(product.price, `price de ${product.productId}`);
+      assertEntero(product.basePrice, `basePrice de ${product.productId}`);
+      assertEntero(product.stockServer ?? 0, `stockServer de ${product.productId}`);
+
+      driver.run(
+        `INSERT INTO product_cache (product_id, pharmacy_id, lote, bar_code, name, price,
+           base_price, stock_server, stock_server_at, synced_at, ttl_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(product_id, lote) DO UPDATE SET
+           pharmacy_id = excluded.pharmacy_id,
+           bar_code = excluded.bar_code,
+           name = excluded.name,
+           price = excluded.price,
+           base_price = excluded.base_price,
+           stock_server = excluded.stock_server,
+           stock_server_at = excluded.stock_server_at,
+           synced_at = excluded.synced_at,
+           ttl_at = excluded.ttl_at`,
+        [
+          product.productId,
+          product.pharmacyId,
+          lote,
+          product.barCode ?? null,
+          product.name,
+          product.price,
+          product.basePrice,
+          product.stockServer ?? 0,
+          product.stockServerAt ?? null,
+          syncedAt,
+          ttlAt,
+        ],
+      );
+    }
+
+    return products.length;
+  });
+}
+
+/**
+ * Lotes con ese codigo de barras, ordenados por lote.
+ *
+ * Devuelve arreglo porque la clave del cache es `(product_id, lote)`: un mismo
+ * codigo puede tener varios lotes con stock distinto y el POS necesita verlos
+ * todos (E6: lote vencido, E3: otro lote se agota).
+ */
+export function findByBarcode(driver: SqlDriver, barCode: string): CatalogProduct[] {
+  const code = typeof barCode === "string" ? barCode.trim() : "";
+
+  if (code === "") {
+    return [];
+  }
+
+  return driver.all<CatalogProduct>(
+    `SELECT ${SELECT_COLUMNS} FROM product_cache WHERE bar_code = ? ORDER BY lote ASC`,
+    [code],
+  );
+}
+
+/** Lotes cacheados de un producto, ordenados por lote. Vacio = no esta en cache (D8). */
+export function findByProductId(driver: SqlDriver, productId: string): CatalogProduct[] {
+  return driver.all<CatalogProduct>(
+    `SELECT ${SELECT_COLUMNS} FROM product_cache WHERE product_id = ? ORDER BY lote ASC`,
+    [productId],
+  );
+}
+
+/**
+ * Registra una venta local: un `stock_movement_local` con `delta = -qty`.
+ *
+ * Escribir el movimiento (y no un contador aparte) es lo que hace que el stock
+ * efectivo y la reconciliacion del backend hablen del mismo libro.
+ */
+export function applyLocalSale(driver: SqlDriver, input: LocalSaleInput): string {
+  assertEntero(input.qty, `qty de ${input.productId}`);
+
+  if (input.qty <= 0) {
+    throw new Error(`applyLocalSale necesita una cantidad positiva, llego ${input.qty}`);
+  }
+
+  const lote = input.lote ?? "";
+  const now = input.now ?? new Date().toISOString();
+  const orderId = input.orderId ?? null;
+  const id =
+    input.movementId ??
+    (orderId === null
+      ? `mov:${nuevoId()}`
+      : `mov:${orderId}:${input.productId}:${lote}`);
+
+  driver.run(
+    `INSERT INTO stock_movement_local (id, product_id, lote, delta, reason, order_id, created_at, synced_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, NULL)
+     ON CONFLICT(id) DO NOTHING`,
+    [id, input.productId, lote, -input.qty, input.reason ?? "sale", orderId, now],
+  );
+
+  return id;
+}
+
+/**
+ * Stock efectivo del producto/lote: `stock_server - ventas locales pendientes`.
+ *
+ * Reglas exactas:
+ * - Devuelve NEGATIVO cuando las ventas locales pendientes superan el snapshot.
+ *   No se recorta a 0: el negativo auditado es el dato que el cierre necesita ver
+ *   (S11) y esconderlo es lo que rompe el conteo (E2).
+ * - Un producto que no esta en el cache local devuelve 0. El POS distingue
+ *   "no existe" de "hay 0" con `findByProductId`, porque no son la misma decision
+ *   (D8 vs D7/E1).
+ * - Un `stock_movement_local` con `synced_at` puesto ya volvio al backend y no se
+ *   resta: el snapshot nuevo ya lo incluye.
+ */
+export function effectiveStock(driver: SqlDriver, productId: string, lote = ""): number {
+  const row = driver.get<{ stockServer: number }>(
+    "SELECT stock_server AS stockServer FROM product_cache WHERE product_id = ? AND lote = ?",
+    [productId, lote],
+  );
+
+  if (row === undefined) {
+    return 0;
+  }
+
+  const pending = driver.get<{ total: number | null }>(
+    `SELECT sum(delta) AS total FROM stock_movement_local
+      WHERE product_id = ? AND lote = ? AND synced_at IS NULL`,
+    [productId, lote],
+  );
+
+  // `sum(delta)` es el saldo local: las ventas entran negativas.
+  return row.stockServer + (pending?.total ?? 0);
+}
+
+/**
+ * §6.1: el cache sigue fresco hasta que vence `ttl_at` O la ventana pedida
+ * (`ttlMs` desde `synced_at`), lo que llegue primero. Dos relojes, dos motivos:
+ * `ttl_at` lo fija quien descargo el snapshot y `ttlMs` la politica de refresco
+ * del turno.
+ */
+export function isCatalogFresh(
+  row: CatalogProduct | null | undefined,
+  nowIso: string,
+  ttlMs: number,
+): boolean {
+  if (!row) {
+    return false;
+  }
+
+  const now = Date.parse(nowIso);
+  const syncedAt = Date.parse(row.syncedAt);
+  const ttlAt = Date.parse(row.ttlAt);
+  const ventana = Number.isFinite(ttlMs) && ttlMs > 0 ? ttlMs : DEFAULT_CATALOG_TTL_MS;
+
+  if (Number.isNaN(now) || Number.isNaN(syncedAt)) {
+    return false;
+  }
+
+  const porVentana = syncedAt + ventana;
+  const limite = Number.isNaN(ttlAt) ? porVentana : Math.min(ttlAt, porVentana);
+
+  return now < limite;
+}
+
+/**
+ * Marca como sincronizados los movimientos locales pendientes de un
+ * producto/lote: el backend ya los tiene, asi que dejan de restar del stock
+ * efectivo (§6.2).
+ *
+ * `orderId` acota el marcado a una sola orden. Devuelve cuantos movimientos se
+ * marcaron.
+ *
+ * Ojo: esto NO refresca el snapshot. El `stock_server` nuevo entra por
+ * `upsertProducts` y la frescura del cache la dice `isCatalogFresh`.
+ */
+export function markSynced(
+  driver: SqlDriver,
+  productId: string,
+  lote = "",
+  options: { now?: string; orderId?: string } = {},
+): number {
+  const now = options.now ?? new Date().toISOString();
+
+  return driver.transaction(() => {
+    const where =
+      options.orderId === undefined
+        ? { sql: "product_id = ? AND lote = ? AND synced_at IS NULL", params: [productId, lote] }
+        : {
+            sql: "product_id = ? AND lote = ? AND order_id = ? AND synced_at IS NULL",
+            params: [productId, lote, options.orderId],
+          };
+
+    const pending = driver.get<{ total: number }>(
+      `SELECT count(*) AS total FROM stock_movement_local WHERE ${where.sql}`,
+      where.params,
+    );
+    const total = pending === undefined ? 0 : pending.total;
+
+    if (total === 0) {
+      return 0;
+    }
+
+    driver.run(`UPDATE stock_movement_local SET synced_at = ? WHERE ${where.sql}`, [
+      now,
+      ...where.params,
+    ]);
+
+    return total;
+  });
+}
+
+function assertEntero(value: number, label: string): void {
+  if (!Number.isInteger(value)) {
+    throw new Error(`${label} tiene que ser un entero en unidades menores, llego ${value}`);
+  }
+}
+
+function canonical(value: string): string {
+  const parsed = Date.parse(value);
+
+  if (Number.isNaN(parsed)) {
+    throw new Error(`fecha invalida en el catalogo: ${JSON.stringify(value)}`);
+  }
+
+  return new Date(parsed).toISOString();
+}
+
+function nuevoId(): string {
+  return globalThis.crypto.randomUUID();
+}
