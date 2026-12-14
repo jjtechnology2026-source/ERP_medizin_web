@@ -19,7 +19,9 @@ pegar y el inventario de deudas con archivo, causa y criterio de cierre.
 > están **sin pushear y sin PR**. Todo lo funcional está implementado; lo que
 > queda es la lista de deudas de `docs/handoff-pos-offline.md` (§ Deudas).
 >
-> Empezá por D1 (nadie llama al motor de sync) y seguí en orden. Corré los tests
+> D1 (sync runner), D8 (terminal) y D10 (backup) ya están resueltas. Seguí por D2
+> (salidas legales de la bandeja), D3 (PIN offline), D5 (credenciales MQTT por
+> terminal) y D7 (build Windows). Corré los tests
 > con `TMPDIR=/var/tmp` (el `/tmp` de la máquina se llena). No pushees ni abras
 > PR sin que te lo pida. Todo lo escrito se lee en español; los artefactos
 > técnicos (código, commits) van en inglés.
