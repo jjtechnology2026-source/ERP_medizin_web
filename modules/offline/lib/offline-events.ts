@@ -34,7 +34,8 @@ export type OfflineEvent =
     }
   | { /** A1: no hay turno abierto en esta terminal. */ type: "no-session" }
   | { type: "sync-result"; summary: SyncCycleSummary }
-  | { /** H4: una venta necesita a una persona (bandeja). */ type: "conflict"; orderId: string };
+  | { /** H4: una venta necesita a una persona (bandeja). */ type: "conflict"; orderId: string }
+  | { /** T20: una salida legal de la bandeja cambio la cola local. */ type: "tray-refresh" };
 
 export type OfflineListener = (event: OfflineEvent) => void;
 

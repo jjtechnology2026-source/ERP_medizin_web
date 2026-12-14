@@ -22,6 +22,15 @@ import type { SyncCycleSummary } from "./sync/engine.ts";
 /** Estado de una fila de la bandeja. */
 export type OfflineTrayItemState = "pending" | "conflict";
 
+/** Linea de una venta local tal como la necesita la bandeja. */
+export interface OfflineTrayLine {
+  productId: string;
+  lote: string;
+  qty: number;
+  price: number;
+  total: number;
+}
+
 /** Una venta del turno que todavia no volvio al backend. */
 export interface OfflineTrayItem {
   orderId: string;
@@ -30,6 +39,11 @@ export interface OfflineTrayItem {
   /** ISO-8601 de cuando se guardo local. */
   at: string;
   state: OfflineTrayItemState;
+  /** Estado real de `order_local` (las salidas legales dependen de el). */
+  status?: string;
+  fiscalNumeroControl?: string | null;
+  fiscalSerie?: string | null;
+  lines?: OfflineTrayLine[];
 }
 
 export interface OfflineStatusCounts {
@@ -146,6 +160,10 @@ export function applyOfflineEvent(
   now: string = new Date().toISOString(),
 ): OfflineStatus {
   switch (event.type) {
+    case "tray-refresh":
+      // La accion ya escribio en SQLite; el hook vuelve a leer la cola local.
+      return status;
+
     case "order-saved-local": {
       const at = canonical(now);
       const offline = true;

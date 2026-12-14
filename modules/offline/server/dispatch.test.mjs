@@ -22,7 +22,6 @@ import { handleOfflineRequest } from "./dispatch.ts";
 
 const NOW = "2026-01-01T10:00:00.000Z";
 const AGENT = { id: "agente-1", pharmacyId: "farm-1" };
-
 /** Request offline contra la base de la prueba. */
 function pedido(driver, overrides = {}) {
   return {
@@ -445,4 +444,451 @@ test("una ruta sin handler local responde 503 NEEDS_INTERNET (§8)", async (t) =
     message: "Esta operación necesita internet",
   });
   assert.equal(driver.get("SELECT count(*) AS total FROM outbox").total, 0);
+});
+
+/* ------------------------------------------------------------------ */
+/* Salidas legales de la bandeja (S16, S17)                            */
+/* ------------------------------------------------------------------ */
+
+import { claim, markConflict, markFailed } from "../lib/outbox/engine.ts";
+import { setOrderStatus } from "../lib/repos/orders.ts";
+import {
+  TRAY_COMPLETE_PATH,
+  TRAY_REFUND_PATH,
+  TRAY_SUBSTITUTE_PATH,
+} from "../lib/gate.ts";
+
+function forwarderFalso(handler) {
+  const calls = [];
+  return {
+    calls,
+    async forward(req) {
+      calls.push(req);
+      return await handler(req, calls.length);
+    },
+  };
+}
+
+function ok(body = {}, status = 200) {
+  return { ok: true, status, body };
+}
+
+function sinRed() {
+  return { ok: false, reason: "network", message: "sin red" };
+}
+
+async function ventaEnConflicto(driver, overrides = {}) {
+  upsertProducts(driver, [
+    producto("prod-1", "7590001", "L1", 10),
+    producto("prod-2", "7590002", "L2", 5),
+  ]);
+  driver.run(
+    "UPDATE product_cache SET price = 900, name = 'Ibuprofeno 400 mg' WHERE product_id = 'prod-2'",
+  );
+
+  const alta = await handleOfflineRequest(
+    pedido(driver, {
+      path: "/admin/Orders/insertorder",
+      body: cuerpoVenta(overrides),
+      params: { sesion_caja_id: "ses-1" },
+    }),
+  );
+  assert.equal(alta.status, 201);
+
+  const fila = driver.get("SELECT seq FROM outbox WHERE entity_id = 'ORD-0001'");
+  claim(driver, fila.seq, NOW);
+  markFailed(driver, fila.seq, "timeout", NOW);
+  claim(driver, fila.seq, "2026-01-01T10:06:00.000Z");
+  markConflict(driver, fila.seq, "producto desactivado en el servidor");
+  setOrderStatus(driver, "ORD-0001", "conflict", {
+    lastError: "producto desactivado en el servidor",
+  });
+  driver.run("UPDATE outbox SET attempts = 1 WHERE seq = ?", [fila.seq]);
+
+  return fila.seq;
+}
+
+test("las salidas de la bandeja sin forwarder responden 503 NEEDS_INTERNET (S16, S17, §8)", async (t) => {
+  const driver = await openBaseDePrueba(t, "dispatch-tray-sin-red");
+  const seq = await ventaEnConflicto(driver);
+
+  for (const [path, body] of [
+    [TRAY_COMPLETE_PATH, { orderId: "ORD-0001" }],
+    [
+      TRAY_SUBSTITUTE_PATH,
+      {
+        orderId: "ORD-0001",
+        from: { productId: "prod-1", lote: "L1" },
+        to: { productId: "prod-2", lote: "L2", qty: 1 },
+      },
+    ],
+    [TRAY_REFUND_PATH, { orderId: "ORD-0001" }],
+  ]) {
+    const res = await handleOfflineRequest(pedido(driver, { path, body }));
+
+    assert.equal(res.status, 503, path);
+    assert.deepEqual(res.body, {
+      success: false,
+      offline: true,
+      code: "NEEDS_INTERNET",
+      message: "Esta operación necesita internet",
+    });
+  }
+
+  assert.equal(getLocalOrder(driver, "ORD-0001").status, "conflict");
+  const fila = driver.get("SELECT state, attempts FROM outbox WHERE seq = ?", [seq]);
+  assert.equal(fila.state, "conflict");
+  assert.equal(fila.attempts, 1);
+});
+
+test("la ruta local de Completar rearma la venta y su outbox (S16)", async (t) => {
+  const driver = await openBaseDePrueba(t, "dispatch-tray-completar");
+  const seq = await ventaEnConflicto(driver);
+  const forwarder = forwarderFalso(() => ok({}));
+
+  const res = await handleOfflineRequest(
+    pedido(driver, {
+      path: TRAY_COMPLETE_PATH,
+      body: { orderId: "ORD-0001" },
+      forwarder,
+    }),
+  );
+
+  assert.equal(res.status, 200);
+  assert.equal(res.body.success, true);
+  assert.equal(res.body.data.orderId, "ORD-0001");
+  assert.equal(res.body.data.status, "pending");
+
+  assert.equal(getLocalOrder(driver, "ORD-0001").status, "pending");
+  const fila = driver.get(
+    "SELECT state, attempts, next_attempt_at AS nextAttemptAt FROM outbox WHERE seq = ?",
+    [seq],
+  );
+  assert.equal(fila.state, "pending");
+  assert.equal(fila.attempts, 0);
+  assert.equal(fila.nextAttemptAt, null);
+});
+
+test("la ruta local de Sustituir cambia la linea y rearma la venta (S17)", async (t) => {
+  const driver = await openBaseDePrueba(t, "dispatch-tray-sustituir");
+  const seq = await ventaEnConflicto(driver);
+  const forwarder = forwarderFalso(() => ok({}));
+
+  const res = await handleOfflineRequest(
+    pedido(driver, {
+      path: TRAY_SUBSTITUTE_PATH,
+      body: {
+        orderId: "ORD-0001",
+        from: { productId: "prod-1", lote: "L1" },
+        to: { productId: "prod-2", lote: "L2", qty: 3 },
+      },
+      forwarder,
+    }),
+  );
+
+  assert.equal(res.status, 200);
+  assert.equal(res.body.success, true);
+
+  const orden = getLocalOrder(driver, "ORD-0001");
+  assert.equal(orden.status, "pending");
+  assert.equal(orden.total, 2700);
+  assert.deepEqual(
+    orden.items.map((linea) => [linea.productId, linea.lote, linea.qty, linea.price]),
+    [["prod-2", "L2", 3, 900]],
+  );
+
+  const fila = driver.get("SELECT state, attempts FROM outbox WHERE seq = ?", [seq]);
+  assert.equal(fila.state, "pending");
+  assert.equal(fila.attempts, 0);
+});
+
+test("Sustituir rechaza una venta con comprobante fiscal con motivo explicito (S17)", async (t) => {
+  const driver = await openBaseDePrueba(t, "dispatch-tray-sustituir-fiscal");
+  const seq = await ventaEnConflicto(driver, {
+    numeroControlInterno: "001-001",
+    serieFiscal: "SER-1",
+  });
+  const forwarder = forwarderFalso(() => ok({}));
+
+  const res = await handleOfflineRequest(
+    pedido(driver, {
+      path: TRAY_SUBSTITUTE_PATH,
+      body: {
+        orderId: "ORD-0001",
+        from: { productId: "prod-1", lote: "L1" },
+        to: { productId: "prod-2", lote: "L2", qty: 1 },
+      },
+      forwarder,
+    }),
+  );
+
+  assert.equal(res.status, 409);
+  assert.equal(res.body.success, false);
+  assert.match(res.body.message, /comprobante fiscal/i);
+  assert.equal(getLocalOrder(driver, "ORD-0001").status, "conflict");
+  assert.equal(driver.get("SELECT state FROM outbox WHERE seq = ?", [seq]).state, "conflict");
+});
+
+test("Anular con devolución sin comprobante fiscal se rechaza con motivo explicito (D5)", async (t) => {
+  const driver = await openBaseDePrueba(t, "dispatch-tray-anular-sin-fiscal");
+  await ventaEnConflicto(driver);
+  const forwarder = forwarderFalso(() => ok({}));
+
+  const res = await handleOfflineRequest(
+    pedido(driver, {
+      path: TRAY_REFUND_PATH,
+      body: { orderId: "ORD-0001" },
+      forwarder,
+    }),
+  );
+
+  assert.equal(res.status, 409);
+  assert.match(res.body.message, /comprobante fiscal/i);
+  assert.equal(driver.get("SELECT count(*) AS total FROM outbox WHERE kind = 'transaccion'").total, 0);
+  assert.equal(forwarder.calls.length, 0);
+});
+
+test("Anular con devolución emite la nota de crédito y encola la devolución como solicitud (D5, D6)", async (t) => {
+  const driver = await openBaseDePrueba(t, "dispatch-tray-anular");
+  await ventaEnConflicto(driver, {
+    numeroControlInterno: "001-001",
+    serieFiscal: "SER-1",
+  });
+
+  const antesCaja = driver.get("SELECT count(*) AS total FROM cash_movement_local").total;
+  const antesStock = driver
+    .all("SELECT id, product_id AS productId, delta FROM stock_movement_local ORDER BY id")
+    .map((fila) => ({ ...fila }));
+  const forwarder = forwarderFalso((req) => {
+    if (req.method === "GET" && req.url === "/admin/facturas") {
+      return ok({
+        success: true,
+        data: [
+          {
+            id: "FAC-1",
+            numero_control: "001-001",
+            sesion_caja_id: "ses-1",
+            total_ves: 123.4,
+            tasa_cambio: 36.5,
+          },
+        ],
+      });
+    }
+
+    if (req.method === "GET" && req.url === "/admin/facturas/FAC-1") {
+      return ok({
+        success: true,
+        data: {
+          factura: {
+            id: "FAC-1",
+            numero_control: "001-001",
+            sesion_caja_id: "ses-1",
+            total_ves: 123.4,
+            tasa_cambio: 36.5,
+          },
+          detalles: [
+            {
+              id: "DET-1",
+              descripcion: "Amoxicilina 500 mg",
+              cantidad: 2,
+              precio_unitario_ves: 52.29,
+              iva_porcentaje: 16,
+            },
+          ],
+          transacciones: [
+            { metodo_pago: "Efectivo", moneda: "VES", monto_ves: 123.4 },
+          ],
+        },
+      });
+    }
+
+    if (req.method === "POST" && req.url === "/admin/notas-credito") {
+      return ok({ success: true, data: { id: "NC-1" } }, 201);
+    }
+
+    throw new Error(`llamada inesperada: ${req.method} ${req.url}`);
+  });
+
+  const res = await handleOfflineRequest(
+    pedido(driver, {
+      path: TRAY_REFUND_PATH,
+      body: { orderId: "ORD-0001" },
+      forwarder,
+      headers: { Authorization: "Bearer token-1" },
+    }),
+  );
+
+  assert.equal(res.status, 200);
+  assert.equal(res.body.success, true);
+  assert.equal(res.body.data.orderId, "ORD-0001");
+  assert.equal(res.body.data.facturaId, "FAC-1");
+
+  // El backend recibe la nota de crédito con el DTO exacto.
+  assert.equal(forwarder.calls.length, 3);
+  assert.equal(forwarder.calls[0].method, "GET");
+  assert.equal(forwarder.calls[0].url, "/admin/facturas");
+  assert.deepEqual(forwarder.calls[0].params, {
+    numero_control: "001-001",
+    pharmacy_id: "farm-1",
+  });
+  assert.equal(forwarder.calls[1].method, "GET");
+  assert.equal(forwarder.calls[1].url, "/admin/facturas/FAC-1");
+
+  const nc = forwarder.calls[2];
+  assert.equal(nc.method, "POST");
+  assert.equal(nc.url, "/admin/notas-credito");
+  assert.equal(nc.headers.Authorization, "Bearer token-1");
+  assert.deepEqual(nc.data, {
+    factura_id: "FAC-1",
+    sesion_caja_id: "ses-1",
+    numero_control: `NC-${Date.parse(NOW)}`,
+    motivo: "devolucion",
+    tasa_cambio: 36.5,
+    observaciones: "Anulación de venta offline ORD-0001",
+    detalles: [
+      {
+        detalle_factura_id: "DET-1",
+        descripcion: "Amoxicilina 500 mg",
+        cantidad: 2,
+        precio_unitario_ves: 52.29,
+        iva_porcentaje: 16,
+      },
+    ],
+    movimientos_caja: [
+      {
+        moneda: "VES",
+        monto_original: 123.4,
+        tasa_cambio: 36.5,
+        metodo_pago: "Efectivo",
+      },
+    ],
+  });
+
+  // La devolución queda encolada como solicitud, no aplicada en local.
+  const filas = filasOutbox(driver).filter((fila) => fila.kind === "transaccion");
+  assert.equal(filas.length, 1);
+  assert.equal(filas[0].entityId, "devolucion:ORD-0001");
+  assert.equal(filas[0].idempotencyKey, "devolucion:ORD-0001");
+  assert.equal(filas[0].state, "pending");
+  assert.deepEqual(JSON.parse(filas[0].payloadJson), {
+    sesion_caja_id: "ses-1",
+    tipo: "devolucion",
+    metodo: "Efectivo",
+    moneda: "VES",
+    monto_original: 123.4,
+    monto_ves: 123.4,
+    tasa: "36.5",
+    order_id: "ORD-0001",
+    device_time: NOW,
+  });
+
+  assert.equal(driver.get("SELECT count(*) AS total FROM cash_movement_local").total, antesCaja);
+  assert.deepEqual(
+    driver
+      .all("SELECT id, product_id AS productId, delta FROM stock_movement_local ORDER BY id")
+      .map((fila) => ({ ...fila })),
+    antesStock,
+  );
+  assert.equal(getLocalOrder(driver, "ORD-0001").status, "conflict");
+
+  // Un segundo clic no emite otra nota de crédito ni duplica la solicitud.
+  const repetida = await handleOfflineRequest(
+    pedido(driver, {
+      path: TRAY_REFUND_PATH,
+      body: { orderId: "ORD-0001" },
+      forwarder,
+      headers: { Authorization: "Bearer token-1" },
+    }),
+  );
+  assert.equal(repetida.status, 200);
+  assert.equal(repetida.body.data.alreadyRequested, true);
+  assert.equal(forwarder.calls.length, 3);
+  assert.equal(driver.get("SELECT count(*) AS total FROM outbox WHERE kind = 'transaccion'").total, 1);
+});
+
+test("Anular con devolución sin red responde 503 NEEDS_INTERNET y no encola nada (D5, §8)", async (t) => {
+  const driver = await openBaseDePrueba(t, "dispatch-tray-anular-sin-red");
+  await ventaEnConflicto(driver, {
+    numeroControlInterno: "001-001",
+    serieFiscal: "SER-1",
+  });
+  const forwarder = forwarderFalso(() => sinRed());
+
+  const res = await handleOfflineRequest(
+    pedido(driver, {
+      path: TRAY_REFUND_PATH,
+      body: { orderId: "ORD-0001" },
+      forwarder,
+    }),
+  );
+
+  assert.equal(res.status, 503);
+  assert.deepEqual(res.body, {
+    success: false,
+    offline: true,
+    code: "NEEDS_INTERNET",
+    message: "Esta operación necesita internet",
+  });
+  assert.equal(driver.get("SELECT count(*) AS total FROM outbox WHERE kind = 'transaccion'").total, 0);
+});
+
+test("Anular con devolución avisa cuando la factura no existe en el servidor (D5)", async (t) => {
+  const driver = await openBaseDePrueba(t, "dispatch-tray-anular-sin-factura");
+  await ventaEnConflicto(driver, {
+    numeroControlInterno: "001-001",
+    serieFiscal: "SER-1",
+  });
+  const forwarder = forwarderFalso(() => ok({ success: true, data: [] }));
+
+  const res = await handleOfflineRequest(
+    pedido(driver, {
+      path: TRAY_REFUND_PATH,
+      body: { orderId: "ORD-0001" },
+      forwarder,
+    }),
+  );
+
+  assert.equal(res.status, 409);
+  assert.match(res.body.message, /no se encontró la factura/i);
+  assert.equal(driver.get("SELECT count(*) AS total FROM outbox WHERE kind = 'transaccion'").total, 0);
+});
+
+test("Anular con devolución propaga el rechazo de la nota de crédito sin encolar (D5)", async (t) => {
+  const driver = await openBaseDePrueba(t, "dispatch-tray-anular-rechazo");
+  await ventaEnConflicto(driver, {
+    numeroControlInterno: "001-001",
+    serieFiscal: "SER-1",
+  });
+  const forwarder = forwarderFalso((req) => {
+    if (req.url === "/admin/facturas") {
+      return ok({
+        success: true,
+        data: [{ id: "FAC-1", numero_control: "001-001", sesion_caja_id: "ses-1", total_ves: 100, tasa_cambio: 36.5 }],
+      });
+    }
+    if (req.url === "/admin/facturas/FAC-1") {
+      return ok({
+        success: true,
+        data: {
+          factura: { id: "FAC-1", total_ves: 100, tasa_cambio: 36.5 },
+          detalles: [{ id: "D1", descripcion: "x", cantidad: 1, precio_unitario_ves: 100 }],
+          transacciones: [{ metodo_pago: "Efectivo", moneda: "VES", monto_ves: 100 }],
+        },
+      });
+    }
+    return ok({ success: false, message: "La factura ya tiene una nota de crédito vigente" }, 400);
+  });
+
+  const res = await handleOfflineRequest(
+    pedido(driver, {
+      path: TRAY_REFUND_PATH,
+      body: { orderId: "ORD-0001" },
+      forwarder,
+    }),
+  );
+
+  assert.equal(res.status, 409);
+  assert.equal(res.body.success, false);
+  assert.match(res.body.message, /nota de crédito/i);
+  assert.equal(driver.get("SELECT count(*) AS total FROM outbox WHERE kind = 'transaccion'").total, 0);
 });

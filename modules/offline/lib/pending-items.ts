@@ -9,7 +9,11 @@
 // centimo inventado descuadra el arqueo, por eso `formatAmount` no acepta
 // fracciones ni `NaN`.
 
-import type { OfflineTrayItem, OfflineTrayItemState } from "./offline-status.ts";
+import type {
+  OfflineTrayItem,
+  OfflineTrayItemState,
+  OfflineTrayLine,
+} from "./offline-status.ts";
 
 export interface PendingRow {
   orderId: string;
@@ -19,6 +23,12 @@ export interface PendingRow {
   time: string;
   state: OfflineTrayItemState;
   stateLabel: string;
+  /** Estado real de la venta local: la matriz de salidas depende de el. */
+  orderStatus: string;
+  fiscalNumeroControl: string | null;
+  fiscalSerie: string | null;
+  /** Lineas locales de la venta, para elegir que sustituir. */
+  lines: OfflineTrayLine[];
 }
 
 const STATE_LABELS: Record<OfflineTrayItemState, string> = {
@@ -79,6 +89,11 @@ export function toPendingRows(items: readonly OfflineTrayItem[]): PendingRow[] {
       time: formatLocalTime(item?.at ?? ""),
       state,
       stateLabel: STATE_LABELS[state],
+      orderStatus: typeof item?.status === "string" ? item.status : state,
+      fiscalNumeroControl:
+        typeof item?.fiscalNumeroControl === "string" ? item.fiscalNumeroControl : null,
+      fiscalSerie: typeof item?.fiscalSerie === "string" ? item.fiscalSerie : null,
+      lines: Array.isArray(item?.lines) ? item.lines : [],
     };
   });
 }
@@ -89,37 +104,19 @@ export type LegalExitId = "completar" | "sustituir" | "anular-devolucion";
 export interface LegalExit {
   id: LegalExitId;
   label: string;
-  /** T9 es quien las ejecuta: mientras no exista, se muestran y no se pueden usar. */
-  enabled: false;
-  disabledReason: string;
 }
 
 /**
- * Las tres salidas de §6.3, deshabilitadas con su motivo.
+ * Las tres salidas de §6.3 con su etiqueta.
  *
- * No se habilitan desde la UI: la resolucion del conflicto es del backend (T9), y
- * un boton que no hace nada es peor que uno apagado que explica por que.
+ * La disponibilidad de cada una (habilitada o con su motivo) sale de
+ * `exitAvailability` en `tray-exits.ts`: depende del estado de la venta, de si
+ * tiene comprobante fiscal y de si hay red.
  */
 export const LEGAL_EXITS: readonly LegalExit[] = [
-  {
-    id: "completar",
-    label: "Completar",
-    enabled: false,
-    disabledReason: "Completar la venta se resuelve en el backend: todavía no está disponible sin internet.",
-  },
-  {
-    id: "sustituir",
-    label: "Sustituir producto",
-    enabled: false,
-    disabledReason: "Sustituir exige reenviar la venta con otro producto: todavía no está disponible sin internet.",
-  },
-  {
-    id: "anular-devolucion",
-    label: "Anular con devolución",
-    enabled: false,
-    disabledReason:
-      "Anular es nota de crédito y la devolución se encola como solicitud: todavía no está disponible sin internet.",
-  },
+  { id: "completar", label: "Completar" },
+  { id: "sustituir", label: "Sustituir producto" },
+  { id: "anular-devolucion", label: "Anular con devolución" },
 ];
 
 /**

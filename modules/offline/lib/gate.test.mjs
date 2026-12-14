@@ -140,6 +140,9 @@ test("localHandlerFor mapea cada ruta local con su tipo y su escritura", () => {
     ["/admin/sesiones/activa", "session", false],
     ["/admin/Pharmacy/farm-1/medications/cursor", "catalog", false],
     ["/Rate", "rate", false],
+    ["/offline/tray/complete", "tray.complete", true],
+    ["/offline/tray/substitute", "tray.substitute", true],
+    ["/offline/tray/anular-devolucion", "tray.refund", true],
   ];
 
   for (const [path, kind, write] of tabla) {

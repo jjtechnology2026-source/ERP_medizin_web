@@ -70,11 +70,18 @@ async function leerEstadoLocal(): Promise<OfflineTraySnapshot | null> {
 
 export function useOfflineStatus(): OfflineStatus | null {
   const [status, setStatus] = useState<OfflineStatus>(emptyOfflineStatus);
+  const [refreshTick, setRefreshTick] = useState(0);
 
   useEffect(() => {
     if (!CAPABILITIES.offline) return;
 
     return subscribeOffline((event) => {
+      if (event.type === "tray-refresh") {
+        // Una salida legal escribio en la cola local: se relee ya mismo.
+        setRefreshTick((previo) => previo + 1);
+        return;
+      }
+
       setStatus((previo) => {
         try {
           return applyOfflineEvent(previo, event);
@@ -125,7 +132,7 @@ export function useOfflineStatus(): OfflineStatus | null {
       vivo = false;
       clearInterval(timer);
     };
-  }, []);
+  }, [refreshTick]);
 
   return CAPABILITIES.offline ? status : null;
 }

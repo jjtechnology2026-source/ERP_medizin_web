@@ -11,6 +11,7 @@ import {
   markFailed,
   nextRunnable,
   pendingCount,
+  rearmConflict,
   rearmStale,
 } from "./engine.ts";
 
@@ -226,4 +227,54 @@ test("markConflict saca la fila de la cola automatica y la cuenta como pendiente
   const fila = driver.get("SELECT state, last_error FROM outbox WHERE seq = ?", [enConflicto.seq]);
   assert.equal(fila.state, "conflict");
   assert.match(fila.last_error, /desactivado/);
+});
+
+// S16: Completar rearma la fila en conflicto de ESA entidad. Vuelve a pending,
+// con los intentos en cero y sin espera, para que el ciclo la tome ya mismo.
+test("rearmConflict devuelve a pending la fila en conflicto de la entidad (S16)", async (t) => {
+  const driver = await openBaseDePrueba(t, "outbox-rearm-conflict");
+
+  const objetivo = enqueue(driver, venta("ORD-0001"));
+  const otra = enqueue(driver, venta("ORD-0002"));
+
+  claim(driver, objetivo.seq, T0);
+  markFailed(driver, objetivo.seq, "timeout", T0);
+  claim(driver, objetivo.seq, UNA_HORA);
+  markConflict(driver, objetivo.seq, "producto desactivado");
+  claim(driver, otra.seq, T0);
+  markConflict(driver, otra.seq, "otro conflicto");
+
+  rearmConflict(driver, "ORD-0001", UNA_HORA);
+
+  const fila = driver.get(
+    `SELECT state, attempts, next_attempt_at AS nextAttemptAt, last_error AS lastError
+       FROM outbox WHERE seq = ?`,
+    [objetivo.seq],
+  );
+  assert.equal(fila.state, "pending");
+  assert.equal(fila.attempts, 0);
+  assert.equal(fila.nextAttemptAt, null);
+  assert.equal(fila.lastError, "producto desactivado");
+
+  // La otra entidad sigue en conflicto y la fila ya se puede reclamar.
+  assert.equal(driver.get("SELECT state FROM outbox WHERE seq = ?", [otra.seq]).state, "conflict");
+  assert.equal(nextRunnable(driver, UNA_HORA).entityId, "ORD-0001");
+});
+
+// S16: nunca se rearma una fila que ya termino ni una que no existe, y un
+// intento fallido no deja nada cambiado.
+test("rearmConflict falla si la entidad no existe o no esta en conflict (S16)", async (t) => {
+  const driver = await openBaseDePrueba(t, "outbox-rearm-conflict-rechazos");
+  const hecha = enqueue(driver, venta("ORD-0001"));
+  const pendiente = enqueue(driver, venta("ORD-0002"));
+
+  markDone(driver, hecha.seq);
+
+  assert.throws(() => rearmConflict(driver, "ORD-0001", UNA_HORA), /no est.*conflict/i);
+  assert.throws(() => rearmConflict(driver, "ORD-0002", UNA_HORA), /no est.*conflict/i);
+  assert.throws(() => rearmConflict(driver, "ORD-9999", UNA_HORA), /no existe/i);
+
+  assert.equal(driver.get("SELECT state FROM outbox WHERE seq = ?", [hecha.seq]).state, "done");
+  assert.equal(driver.get("SELECT state FROM outbox WHERE seq = ?", [pendiente.seq]).state, "pending");
+  assert.equal(driver.get("SELECT count(*) AS total FROM outbox").total, 2);
 });

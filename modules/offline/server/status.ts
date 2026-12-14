@@ -32,6 +32,16 @@ interface OrderRow {
   status: string;
   total: number | bigint | null;
   created_at: string | null;
+  fiscal_numero_control: string | null;
+  fiscal_serie: string | null;
+}
+
+interface OrderLineRow {
+  product_id: string;
+  lote: string;
+  qty: number | bigint | null;
+  price: number | bigint | null;
+  total: number | bigint | null;
 }
 
 interface CountRow {
@@ -58,7 +68,8 @@ function trayState(status: string): OfflineTrayItemState {
  */
 export function readTraySnapshot(driver: SqlDriver): OfflineTraySnapshot {
   const filas = driver.all<OrderRow>(
-    `SELECT id, status, total, created_at
+    `SELECT id, status, total, created_at,
+            fiscal_numero_control, fiscal_serie
        FROM order_local
       WHERE status IN ${TRAY_STATUSES}
       ORDER BY created_at ASC
@@ -70,6 +81,21 @@ export function readTraySnapshot(driver: SqlDriver): OfflineTraySnapshot {
     total: toNumber(fila.total),
     at: fila.created_at ?? "",
     state: trayState(fila.status),
+    status: fila.status,
+    fiscalNumeroControl: fila.fiscal_numero_control,
+    fiscalSerie: fila.fiscal_serie,
+    lines: driver.all<OrderLineRow>(
+      `SELECT product_id, lote, qty, price, total
+         FROM order_item_local WHERE order_id = ?
+        ORDER BY product_id ASC, lote ASC`,
+      [fila.id],
+    ).map((linea) => ({
+      productId: linea.product_id,
+      lote: linea.lote,
+      qty: toNumber(linea.qty),
+      price: toNumber(linea.price),
+      total: toNumber(linea.total),
+    })),
   }));
 
   const pendientes = driver.get<CountRow>(

@@ -339,6 +339,50 @@ export function markConflict(driver: SqlDriver, seq: number, reason: string): vo
 }
 
 /**
+ * Rearma la fila en `conflict` de una entidad para que el ciclo la vuelva a
+ * intentar (S16: Completar reenvia la MISMA orden, sin ruta nueva en el backend).
+ *
+ * Vuelve a `pending` con `attempts = 0` y `next_attempt_at = NULL`. El ultimo
+ * error se conserva como rastro de por que habia quedado en conflicto.
+ *
+ * Solo mueve filas en `conflict`: una fila `done` ya esta confirmada por el
+ * backend y rearmarla duplicaria una operacion cerrada. Si no existe la fila o
+ * no esta en conflicto, lanza: el llamador no puede creer que rearmo algo que no
+ * paso.
+ */
+export function rearmConflict(driver: SqlDriver, entityId: string, now: string): void {
+  canonical(now);
+
+  if (typeof entityId !== "string" || entityId.trim() === "") {
+    throw new Error("rearmConflict necesita un entityId no vacio");
+  }
+
+  driver.transaction(() => {
+    const filas = driver.all<{ seq: number; state: string }>(
+      "SELECT seq, state FROM outbox WHERE entity_id = ? ORDER BY seq ASC",
+      [entityId],
+    );
+
+    if (filas.length === 0) {
+      throw new Error(`rearmConflict: no existe una fila del outbox para ${entityId}`);
+    }
+
+    if (!filas.some((fila) => fila.state === "conflict")) {
+      throw new Error(
+        `rearmConflict: la fila de ${entityId} no esta en conflict (estado: ${filas
+          .map((fila) => fila.state)
+          .join(", ")})`,
+      );
+    }
+
+    driver.run(
+      "UPDATE outbox SET state = 'pending', attempts = 0, next_attempt_at = NULL WHERE entity_id = ? AND state = 'conflict'",
+      [entityId],
+    );
+  });
+}
+
+/**
  * Rearma las filas que quedaron en `syncing`: un corte de luz, un kill desde el
  * administrador de tareas o un reinicio de Windows las deja ahi (B3, B4, B6).
  *

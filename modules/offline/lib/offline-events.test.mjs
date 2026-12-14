@@ -257,3 +257,26 @@ test("con la capacidad activa la guarda deja pasar el evento normal (S2, G1)", (
     { type: "order-saved-local", orderId: "ORD-01JABC", total: 0 },
   );
 });
+
+
+// T20: la accion de la bandeja no cambia por si sola los contadores; pide releer
+// la cola local por el mismo bus.
+test("tray-refresh conserva el estado y el bus lo entrega (S16, S17)", async () => {
+  const { applyOfflineEvent, emptyOfflineStatus } = await import("./offline-status.ts");
+  const antes = applyOfflineEvent(
+    emptyOfflineStatus(),
+    { type: "order-saved-local", orderId: "ORD-1", total: 100 },
+    "2026-03-10T14:05:00.000Z",
+  );
+
+  assert.deepEqual(
+    applyOfflineEvent(antes, { type: "tray-refresh" }, "2026-03-10T14:06:00.000Z"),
+    antes,
+  );
+
+  const recibidos = [];
+  const desuscribir = subscribeOffline((evento) => recibidos.push(evento));
+  emitOffline({ type: "tray-refresh" });
+  desuscribir();
+  assert.deepEqual(recibidos, [{ type: "tray-refresh" }]);
+});

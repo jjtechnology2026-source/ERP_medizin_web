@@ -73,9 +73,9 @@ test("un estado desconocido en la cola no se inventa: queda pendiente (§7.4)", 
 /* Salidas legales (§6.3)                                              */
 /* ------------------------------------------------------------------ */
 
-// §6.3: las tres salidas legales existen, estan y NO se pueden ejecutar todavia
-// (el backend lo resuelve en T9). Una salida sin motivo sería un boton muerto.
-test("las tres salidas legales de §6.3 estan deshabilitadas con su motivo (§6.3)", () => {
+// §6.3: las tres salidas legales existen con su etiqueta; la disponibilidad y
+// el motivo de cada una viven en la matriz de `tray-exits.test.mjs`.
+test("las tres salidas legales de §6.3 estan con su etiqueta (§6.3)", () => {
   assert.deepEqual(
     LEGAL_EXITS.map((salida) => salida.id),
     ["completar", "sustituir", "anular-devolucion"],
@@ -83,16 +83,34 @@ test("las tres salidas legales de §6.3 estan deshabilitadas con su motivo (§6.
   assert.equal(LEGAL_EXITS.length, 3);
 
   for (const salida of LEGAL_EXITS) {
-    assert.equal(salida.enabled, false, `salida habilitada por error: ${salida.id}`);
-    assert.equal(typeof salida.disabledReason, "string");
-    assert.ok(salida.disabledReason.length > 10, `motivo demasiado corto: ${salida.id}`);
+    assert.equal(typeof salida.label, "string");
+    assert.ok(salida.label.length > 3, `etiqueta demasiado corta: ${salida.id}`);
   }
 
-  // La anulacion es nota de credito (D5) y la devolucion se encola (D6): como el
-  // backend todavia no las recibe offline, el motivo lo dice.
   const anular = LEGAL_EXITS[2];
   assert.match(anular.label, /anular/i);
-  assert.match(anular.disabledReason, /nota de crédito|devolución/i);
+});
+
+// T20: las filas llevan el estado real, el comprobante y las lineas para que la
+// bandeja calcule la disponibilidad sin abrir SQLite.
+test("las filas conservan estado, comprobante y lineas para las salidas legales (S16, S17)", () => {
+  const filas = toPendingRows([
+    {
+      ...ITEM,
+      state: "conflict",
+      status: "conflict",
+      fiscalNumeroControl: "001-001",
+      fiscalSerie: "SER-1",
+      lines: [{ productId: "prod-1", lote: "L1", qty: 2, price: 617, total: 1234 }],
+    },
+  ]);
+
+  assert.equal(filas[0].orderStatus, "conflict");
+  assert.equal(filas[0].fiscalNumeroControl, "001-001");
+  assert.equal(filas[0].fiscalSerie, "SER-1");
+  assert.deepEqual(filas[0].lines, [
+    { productId: "prod-1", lote: "L1", qty: 2, price: 617, total: 1234 },
+  ]);
 });
 
 /* ------------------------------------------------------------------ */

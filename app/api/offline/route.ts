@@ -21,7 +21,17 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getToken } from "next-auth/jwt";
 
-import { decideRoute, COUNT_PATH, LEASE_PATH, LOCAL_STATUS_PATH, SYNC_PATH, localHandlerFor } from "@/modules/offline/lib/gate.ts";
+import {
+  decideRoute,
+  COUNT_PATH,
+  LEASE_PATH,
+  LOCAL_STATUS_PATH,
+  SYNC_PATH,
+  TRAY_COMPLETE_PATH,
+  TRAY_REFUND_PATH,
+  TRAY_SUBSTITUTE_PATH,
+  localHandlerFor,
+} from "@/modules/offline/lib/gate.ts";
 import { CAPABILITIES } from "@/modules/offline/lib/platform.ts";
 
 /** G1: la web no tiene modo offline. Ni siquiera revela que la ruta existe. */
@@ -130,6 +140,24 @@ export async function POST(req: NextRequest) {
         payload.data,
         cabecerasHaciaElBackend(token, headersDelCliente, req),
       );
+    }
+
+    // Salidas legales de la bandeja (S16, S17): exigen turno abierto y red.
+    // Completar y Sustituir rearman la venta local; Anular con devolucion emite
+    // la nota de credito online y encola la devolucion como solicitud.
+    if (
+      url === TRAY_COMPLETE_PATH ||
+      url === TRAY_SUBSTITUTE_PATH ||
+      url === TRAY_REFUND_PATH
+    ) {
+      return await resolverSalidaBandeja({
+        url,
+        method,
+        data: payload.data,
+        params,
+        agent,
+        headers: cabecerasHaciaElBackend(token, headersDelCliente, req),
+      });
     }
 
     const baseUrl = process.env.NEXT_PUBLIC_API_URL;
@@ -353,6 +381,75 @@ async function resolverSync(baseUrl: string): Promise<NextResponse> {
   const summary = await runOfflineSync(driver, { forwarder: createAxiosForwarder(baseUrl) });
 
   return NextResponse.json({ success: true, offline: true, data: summary });
+}
+
+interface SalidaBandejaRequest {
+  url: string;
+  method: string;
+  data: unknown;
+  params: Record<string, unknown>;
+  agent: { id: string; pharmacyId: string };
+  headers: Record<string, string>;
+}
+
+/**
+ * Ejecuta una salida legal de la bandeja en el sidecar.
+ *
+ * Mantiene la misma guarda que las escrituras locales: sin lease vigente no se
+ * opera. Ademas las tres salidas necesitan red (la UI lo explica con el motivo
+ * y el backend confirma la operacion); si no hay forwarder o el backend no
+ * responde, se devuelve 503 NEEDS_INTERNET sin tocar SQLite.
+ */
+async function resolverSalidaBandeja(request: SalidaBandejaRequest): Promise<NextResponse> {
+  const baseUrl = (process.env.NEXT_PUBLIC_API_URL ?? "").trim();
+
+  const [{ getOfflineDriver }, { handleOfflineRequest }, { leaseAllowsOffline }, { createAxiosForwarder }] =
+    await Promise.all([
+      import("@/modules/offline/server/store.ts"),
+      import("@/modules/offline/server/dispatch.ts"),
+      import("@/modules/offline/server/lease.ts"),
+      import("@/modules/offline/server/forward.ts"),
+    ]);
+
+  const driver = await getOfflineDriver();
+  const now = new Date().toISOString();
+
+  if (!leaseAllowsOffline(driver, now)) {
+    return NextResponse.json(
+      {
+        success: false,
+        offline: true,
+        code: "NO_SESSION",
+        message: "No hay turno offline vigente: se necesita internet para abrir caja",
+      },
+      { status: 409 },
+    );
+  }
+
+  if (baseUrl === "") {
+    return NextResponse.json(NEEDS_INTERNET_BODY, { status: 503 });
+  }
+
+  const forwarder = createAxiosForwarder(baseUrl);
+
+  if (!(await backendResponde(forwarder))) {
+    return NextResponse.json(NEEDS_INTERNET_BODY, { status: 503 });
+  }
+
+  const resultado = await handleOfflineRequest({
+    driver,
+    path: request.url,
+    method: request.method,
+    body: request.data,
+    params: request.params,
+    agent: request.agent,
+    now,
+    forwarder,
+    headers: request.headers,
+    online: true,
+  });
+
+  return NextResponse.json(resultado.body, { status: resultado.status });
 }
 
 /**

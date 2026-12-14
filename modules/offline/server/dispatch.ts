@@ -20,6 +20,7 @@
 // cierre de caja, traspasos, aprobaciones y notas de credito no se inventan local.
 
 import { normalizeBarcode } from "../../cash-register/lib/barcode.ts";
+import { resolveNotaCreditoPaymentMethod } from "../../facturas/lib/nota-credito-flow.ts";
 import type { SqlDriver } from "../lib/db/driver.ts";
 import { localHandlerFor } from "../lib/gate.ts";
 import { enqueue } from "../lib/outbox/engine.ts";
@@ -28,6 +29,8 @@ import { addCashMovement, saveArqueo } from "../lib/repos/cash-ledger.ts";
 import { loadLease } from "../lib/repos/lease.ts";
 import { getNumberMeta } from "../lib/repos/meta.ts";
 import { createLocalOrder, getLocalOrder, type LocalOrderInput } from "../lib/repos/orders.ts";
+import { completarVenta, hasFiscalReceipt, sustituirLinea } from "../lib/tray-exits.ts";
+import type { Forwarder, ForwardRequest, ForwardResult } from "./forward.ts";
 
 /** Respuesta exacta de §8 para lo que exige backend. */
 export const NEEDS_INTERNET_BODY = {
@@ -64,6 +67,16 @@ export interface OfflineRequestContext {
   agent: { id: string; pharmacyId: string };
   /** Hora canonica ISO-8601 del request. */
   now: string;
+  /**
+   * Salida HTTP al backend para las salidas legales de la bandeja (S16, S17).
+   * Solo llega cuando la ruta verifico que hay red; sin esto las acciones que
+   * necesitan internet responden 503 NEEDS_INTERNET sin tocar la base.
+   */
+  forwarder?: Forwarder;
+  /** Cabeceras del agente (token) para reenviar la nota de credito. */
+  headers?: Record<string, string>;
+  /** La ruta ya sondeo el backend; false corta las salidas online. */
+  online?: boolean;
 }
 
 export interface OfflineResponse {
@@ -101,6 +114,28 @@ export async function handleOfflineRequest(ctx: OfflineRequestContext): Promise<
       return leerCatalogo(ctx);
     case "rate":
       return leerTasa(ctx);
+    case "tray.complete":
+    case "tray.substitute":
+    case "tray.refund":
+      return await ejecutarSalidaBandeja(ctx, now, handler.kind);
+  }
+}
+
+/**
+ * Unico punto de entrada de las tres salidas legales de la bandeja (T20).
+ */
+async function ejecutarSalidaBandeja(
+  ctx: OfflineRequestContext,
+  now: string,
+  kind: "tray.complete" | "tray.substitute" | "tray.refund",
+): Promise<OfflineResponse> {
+  switch (kind) {
+    case "tray.complete":
+      return completarEnBandeja(ctx, now);
+    case "tray.substitute":
+      return sustituirEnBandeja(ctx, now);
+    case "tray.refund":
+      return await anularConDevolucion(ctx, now);
   }
 }
 
@@ -318,6 +353,465 @@ function leerPagos(modelo: Record<string, unknown>, tasa: string): LocalOrderInp
       tasa,
     };
   });
+}
+
+/* ------------------------------------------------------------------ */
+/* Salidas legales de la bandeja (S16, S17, D5, D6)                    */
+/* ------------------------------------------------------------------ */
+
+/** Las tres salidas exigen red: reenviar la orden o emitir la nota de credito. */
+function sinRedParaSalida(ctx: OfflineRequestContext): OfflineResponse | null {
+  if (ctx.forwarder === undefined || ctx.online === false) {
+    return { status: 503, body: NEEDS_INTERNET_BODY };
+  }
+
+  return null;
+}
+
+function respuestaDeSalida(
+  status: number,
+  body: Record<string, unknown>,
+): OfflineResponse {
+  return { status, body: { success: status >= 200 && status < 300, offline: true, ...body } };
+}
+
+function mensajeDeError(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+/** `tray.complete`: rearma la orden en conflicto para reenviar la MISMA venta (S16). */
+function completarEnBandeja(ctx: OfflineRequestContext, now: string): OfflineResponse {
+  const faltaRed = sinRedParaSalida(ctx);
+
+  if (faltaRed !== null) {
+    return faltaRed;
+  }
+
+  const cuerpo = registro(primerElemento(ctx.body));
+  const orderId = cuerpo === null ? null : texto(cuerpo.orderId ?? cuerpo.order_id);
+
+  if (orderId === null) {
+    return respuestaDeSalida(400, { message: "Falta el id de la orden a completar" });
+  }
+
+  try {
+    const orden = completarVenta(ctx.driver, orderId, now);
+    return respuestaDeSalida(200, {
+      data: { orderId: orden.id, status: orden.status },
+      message: "La venta quedó lista para reenviarse",
+    });
+  } catch (error) {
+    return respuestaDeSalida(409, { message: mensajeDeError(error) });
+  }
+}
+
+/** `tray.substitute`: cambia una linea por otra del cache y rearma la venta (S17). */
+function sustituirEnBandeja(ctx: OfflineRequestContext, now: string): OfflineResponse {
+  const faltaRed = sinRedParaSalida(ctx);
+
+  if (faltaRed !== null) {
+    return faltaRed;
+  }
+
+  const cuerpo = registro(primerElemento(ctx.body));
+  const orderId = cuerpo === null ? null : texto(cuerpo.orderId ?? cuerpo.order_id);
+  const from = cuerpo === null ? null : registro(cuerpo.from ?? cuerpo.original ?? cuerpo.reemplazar);
+  const to = cuerpo === null ? null : registro(cuerpo.to ?? cuerpo.nueva ?? cuerpo.reemplazo);
+
+  if (orderId === null || from === null || to === null) {
+    return respuestaDeSalida(400, {
+      message: "Falta la orden, la línea original o el producto de reemplazo",
+    });
+  }
+
+  const fromProductId = texto(from.productId ?? from.product_id);
+  const toProductId = texto(to.productId ?? to.product_id);
+  const qty = to.qty ?? to.quantity;
+
+  if (fromProductId === null || toProductId === null || typeof qty !== "number") {
+    return respuestaDeSalida(400, {
+      message: "La sustitución necesita producto original, producto nuevo y cantidad",
+    });
+  }
+
+  try {
+    const orden = sustituirLinea(ctx.driver, {
+      orderId,
+      from: { productId: fromProductId, lote: texto(from.lote) ?? "" },
+      to: { productId: toProductId, lote: texto(to.lote) ?? "", qty },
+      now,
+    });
+
+    return respuestaDeSalida(200, {
+      data: { orderId: orden.id, status: orden.status, total: orden.total },
+      message: "La venta quedó sustituida y lista para reenviarse",
+    });
+  } catch (error) {
+    return respuestaDeSalida(409, { message: mensajeDeError(error) });
+  }
+}
+
+/**
+ * `tray.refund`: emite la nota de credito contra el backend y encola la
+ * devolucion como solicitud (D5, D6). Nunca aplica la devolucion en local.
+ *
+ * La factura se busca por el numero de control que trajo el comprobante fisico:
+ * el id de la factura lo asigna el backend al sincronizar la venta, asi que el
+ * POS no lo puede conocer de antemano. Con el id se lee el detalle (lineas,
+ * pagos) para armar el DTO exacto de `POST /admin/notas-credito`.
+ */
+async function anularConDevolucion(
+  ctx: OfflineRequestContext,
+  now: string,
+): Promise<OfflineResponse> {
+  const faltaRed = sinRedParaSalida(ctx);
+
+  if (faltaRed !== null) {
+    return faltaRed;
+  }
+
+  const cuerpo = registro(primerElemento(ctx.body));
+  const orderId = cuerpo === null ? null : texto(cuerpo.orderId ?? cuerpo.order_id);
+
+  if (orderId === null) {
+    return respuestaDeSalida(400, { message: "Falta el id de la orden a anular" });
+  }
+
+  const orden = getLocalOrder(ctx.driver, orderId);
+
+  if (orden === null) {
+    return respuestaDeSalida(404, { message: `la venta ${orderId} no existe` });
+  }
+
+  if (!hasFiscalReceipt(orden)) {
+    return respuestaDeSalida(409, {
+      message:
+        "La venta no tiene comprobante fiscal: no hay factura que anular; usa Completar o Sustituir.",
+    });
+  }
+
+  if (orden.status !== "conflict" && orden.status !== "rejected") {
+    return respuestaDeSalida(409, {
+      message: `Solo se puede anular una venta en conflicto o rechazada (estado actual: ${orden.status})`,
+    });
+  }
+
+  const clave = `devolucion:${orderId}`;
+  const yaEncolada = ctx.driver.get<{ seq: number }>(
+    "SELECT seq FROM outbox WHERE idempotency_key = ?",
+    [clave],
+  );
+
+  if (yaEncolada !== undefined) {
+    return respuestaDeSalida(200, {
+      data: { orderId, outboxSeq: yaEncolada.seq, alreadyRequested: true },
+      message: "La devolución ya estaba encolada",
+    });
+  }
+
+  const lease = loadLease(ctx.driver);
+  const pharmacyId = texto(lease?.pharmacyId) ?? texto(ctx.agent.pharmacyId) ?? "";
+  const numeroControl = texto(orden.fiscalNumeroControl);
+  const serieFiscal = texto(orden.fiscalSerie);
+
+  const paramsFacturas: Record<string, unknown> = { pharmacy_id: pharmacyId };
+
+  if (numeroControl !== null) {
+    paramsFacturas.numero_control = numeroControl;
+  }
+
+  const listado = await reenviarAlBackend(ctx, {
+    url: "/admin/facturas",
+    method: "GET",
+    params: paramsFacturas,
+  });
+
+  if (!listado.ok) {
+    return { status: 503, body: NEEDS_INTERNET_BODY };
+  }
+
+  if (listado.status < 200 || listado.status >= 300) {
+    return respuestaDeSalida(listado.status >= 500 ? 502 : 409, {
+      message:
+        mensajeDelBackend(listado.body) ??
+        `El servidor rechazó la búsqueda de la factura (HTTP ${listado.status})`,
+    });
+  }
+
+  const factura = buscarFactura(listado.body, {
+    numeroControl,
+    serieFiscal,
+    sesionCajaId: orden.sesionCajaId,
+  });
+
+  if (factura === null) {
+    return respuestaDeSalida(409, {
+      message: `No se encontró la factura de la venta ${orderId} en el servidor: primero completa la venta y vuelve a intentar.`,
+    });
+  }
+
+  const facturaId = texto(factura.id ?? factura._id);
+
+  if (facturaId === null) {
+    return respuestaDeSalida(409, {
+      message: "La factura encontrada no trae id: no se puede emitir la nota de crédito",
+    });
+  }
+
+  const detalleRes = await reenviarAlBackend(ctx, {
+    url: `/admin/facturas/${encodeURIComponent(facturaId)}`,
+    method: "GET",
+  });
+
+  if (!detalleRes.ok) {
+    return { status: 503, body: NEEDS_INTERNET_BODY };
+  }
+
+  if (detalleRes.status < 200 || detalleRes.status >= 300) {
+    return respuestaDeSalida(detalleRes.status >= 500 ? 502 : 409, {
+      message:
+        mensajeDelBackend(detalleRes.body) ??
+        `El servidor rechazó el detalle de la factura (HTTP ${detalleRes.status})`,
+    });
+  }
+
+  const detalle = cuerpoDeDetalle(detalleRes.body);
+  const facturaDetalle = detalle === null ? null : registro(detalle.factura);
+  const datosFactura = facturaDetalle ?? factura;
+  const detallesFactura = detalle === null || !Array.isArray(detalle.detalles) ? [] : detalle.detalles;
+  const transacciones = detalle === null || !Array.isArray(detalle.transacciones) ? [] : detalle.transacciones;
+  const detallesNc = construirDetallesNc(detallesFactura);
+
+  if (detallesNc === null) {
+    return respuestaDeSalida(409, {
+      message: "La factura no tiene líneas válidas para emitir la nota de crédito",
+    });
+  }
+
+  const metodoPago = resolveNotaCreditoPaymentMethod(transacciones as Array<Record<string, unknown>>);
+
+  if (metodoPago === null) {
+    return respuestaDeSalida(409, {
+      message:
+        "No se pudo determinar el método de pago de la factura: no se emitió la nota de crédito para no descuadrar la caja.",
+    });
+  }
+
+  const totalVes = numeroFinito(
+    datosFactura.total_ves ?? datosFactura.totalVes ?? factura.total_ves,
+  );
+  const tasa = numeroFinito(
+    datosFactura.tasa_cambio ?? datosFactura.tasaCambio ?? factura.tasa_cambio,
+  ) ?? numeroFinito(orden.rate);
+
+  if (totalVes === null || totalVes <= 0) {
+    return respuestaDeSalida(409, {
+      message: "La factura no trae un total válido para emitir la nota de crédito",
+    });
+  }
+
+  if (tasa === null || tasa <= 0) {
+    return respuestaDeSalida(409, {
+      message: "La factura no trae una tasa de cambio válida para emitir la nota de crédito",
+    });
+  }
+
+  const motivo = texto(cuerpo?.motivo) ?? "devolucion";
+  const observaciones = texto(cuerpo?.observaciones) ?? `Anulación de venta offline ${orderId}`;
+  const dtoNotaCredito = {
+    factura_id: facturaId,
+    sesion_caja_id: orden.sesionCajaId,
+    numero_control: `NC-${Date.parse(now)}`,
+    motivo,
+    tasa_cambio: tasa,
+    observaciones,
+    detalles: detallesNc,
+    movimientos_caja: [
+      {
+        moneda: "VES",
+        monto_original: totalVes,
+        tasa_cambio: tasa,
+        metodo_pago: metodoPago,
+      },
+    ],
+  };
+
+  const nota = await reenviarAlBackend(ctx, {
+    url: "/admin/notas-credito",
+    method: "POST",
+    data: dtoNotaCredito,
+  });
+
+  if (!nota.ok) {
+    return { status: 503, body: NEEDS_INTERNET_BODY };
+  }
+
+  if (nota.status < 200 || nota.status >= 300) {
+    return respuestaDeSalida(nota.status >= 500 ? 502 : 409, {
+      message:
+        mensajeDelBackend(nota.body) ??
+        `El servidor rechazó la nota de crédito (HTTP ${nota.status})`,
+    });
+  }
+
+  // D6: la devolucion se encola como solicitud; nunca se aplica en local.
+  const fila = ctx.driver.transaction(() =>
+    enqueue(ctx.driver, {
+      kind: "transaccion",
+      entityId: clave,
+      idempotencyKey: clave,
+      payload: {
+        sesion_caja_id: orden.sesionCajaId,
+        tipo: "devolucion",
+        metodo: metodoPago,
+        moneda: "VES",
+        monto_original: totalVes,
+        monto_ves: totalVes,
+        tasa: String(tasa),
+        order_id: orderId,
+        device_time: now,
+      },
+      now,
+    }),
+  );
+
+  const notaId = idDeRespuesta(nota.body);
+
+  return respuestaDeSalida(200, {
+    data: {
+      orderId,
+      facturaId,
+      outboxSeq: fila.seq,
+      alreadyRequested: false,
+      ...(notaId === null ? {} : { notaCreditoId: notaId }),
+    },
+    message: "Nota de crédito emitida y devolución encolada",
+  });
+}
+
+async function reenviarAlBackend(
+  ctx: OfflineRequestContext,
+  req: Omit<ForwardRequest, "headers"> & { headers?: Record<string, string> },
+): Promise<ForwardResult> {
+  if (ctx.forwarder === undefined) {
+    return { ok: false, reason: "network", message: "sin forwarder" };
+  }
+
+  try {
+    return await ctx.forwarder.forward({
+      ...req,
+      headers: { ...(ctx.headers ?? {}), ...(req.headers ?? {}) },
+    });
+  } catch (error) {
+    return { ok: false, reason: "network", message: mensajeDeError(error) };
+  }
+}
+
+function buscarFactura(
+  body: unknown,
+  filtro: { numeroControl: string | null; serieFiscal: string | null; sesionCajaId: string },
+): Record<string, unknown> | null {
+  const lista = Array.isArray(body)
+    ? body
+    : esRegistro(body) && Array.isArray(body.data)
+      ? body.data
+      : [];
+  const facturas = lista.filter((fila): fila is Record<string, unknown> => esRegistro(fila));
+
+  const coincide = (factura: Record<string, unknown>): boolean => {
+    const nc = texto(factura.numero_control ?? factura.numeroControl);
+    const serie = texto(factura.serie_fiscal ?? factura.serieFiscal);
+    const sesion = texto(factura.sesion_caja_id ?? factura.sesionCajaId);
+
+    if (filtro.numeroControl !== null && nc !== filtro.numeroControl) {
+      return false;
+    }
+
+    if (filtro.numeroControl === null && filtro.serieFiscal !== null && serie !== filtro.serieFiscal) {
+      return false;
+    }
+
+    return sesion === null || sesion === filtro.sesionCajaId;
+  };
+
+  return facturas.find(coincide) ?? null;
+}
+
+function cuerpoDeDetalle(body: unknown): Record<string, unknown> | null {
+  if (!esRegistro(body)) {
+    return null;
+  }
+
+  return esRegistro(body.data) ? body.data : body;
+}
+
+function construirDetallesNc(lineas: unknown[]): Array<Record<string, unknown>> | null {
+  const detalles: Array<Record<string, unknown>> = [];
+
+  for (const cruda of lineas) {
+    const linea = registro(cruda);
+
+    if (linea === null) {
+      return null;
+    }
+
+    const descripcion = texto(linea.descripcion);
+    const cantidad = numeroFinito(linea.cantidad);
+    const precio = numeroFinito(linea.precio_unitario_ves ?? linea.precioUnitarioVes);
+
+    if (descripcion === null || cantidad === null || cantidad <= 0 || precio === null || precio < 0) {
+      return null;
+    }
+
+    const detalleId = texto(linea.id ?? linea.detalle_factura_id ?? linea.detalleFacturaId);
+    const iva = numeroFinito(linea.iva_porcentaje ?? linea.ivaPorcentaje);
+
+    detalles.push({
+      ...(detalleId === null ? {} : { detalle_factura_id: detalleId }),
+      descripcion,
+      cantidad,
+      precio_unitario_ves: precio,
+      ...(iva === null ? {} : { iva_porcentaje: iva }),
+    });
+  }
+
+  return detalles.length === 0 ? null : detalles;
+}
+
+function idDeRespuesta(body: unknown): string | null {
+  if (!esRegistro(body)) {
+    return null;
+  }
+
+  const data = esRegistro(body.data) ? body.data : esRegistro(body.nota) ? body.nota : null;
+
+  if (data === null) {
+    return null;
+  }
+
+  return texto(data.id ?? data._id);
+}
+
+function mensajeDelBackend(body: unknown): string | null {
+  if (typeof body === "string" && body.trim() !== "") {
+    return body.trim();
+  }
+
+  if (!esRegistro(body)) {
+    return null;
+  }
+
+  return texto(body.message ?? body.error);
+}
+
+function numeroFinito(valor: unknown): number | null {
+  const numero = typeof valor === "string" ? Number(valor.trim() || Number.NaN) : valor;
+
+  return typeof numero === "number" && Number.isFinite(numero) ? numero : null;
+}
+
+function esRegistro(valor: unknown): valor is Record<string, unknown> {
+  return typeof valor === "object" && valor !== null && !Array.isArray(valor);
 }
 
 /* ------------------------------------------------------------------ */

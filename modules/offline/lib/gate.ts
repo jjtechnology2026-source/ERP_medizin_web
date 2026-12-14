@@ -27,6 +27,15 @@ export const COUNT_PATH = "/offline/count";
 /** Ruta local reservada: fuerza un ciclo de sincronizacion (D1). */
 export const SYNC_PATH = "/offline/sync";
 
+/** Ruta local reservada: Completar una venta en conflicto (S16). */
+export const TRAY_COMPLETE_PATH = "/offline/tray/complete";
+
+/** Ruta local reservada: Sustituir producto en una venta sin comprobante (S17). */
+export const TRAY_SUBSTITUTE_PATH = "/offline/tray/substitute";
+
+/** Ruta local reservada: Anular con devolucion (nota de credito online, D5/D6). */
+export const TRAY_REFUND_PATH = "/offline/tray/anular-devolucion";
+
 export type GateRoute = "backend" | "local" | "queue" | "unsupported";
 
 export interface GateInput {
@@ -48,7 +57,16 @@ export interface GateInput {
  * perderia en silencio, asi que el flag se prueba ruta por ruta.
  */
 export type LocalHandler =
-  | { kind: "order.created" | "transaccion" | "arqueo"; write: boolean }
+  | {
+      kind:
+        | "order.created"
+        | "transaccion"
+        | "arqueo"
+        | "tray.complete"
+        | "tray.substitute"
+        | "tray.refund";
+      write: boolean;
+    }
   | { kind: "catalog" | "session" | "rate"; write: false };
 
 /**
@@ -121,6 +139,12 @@ export function localHandlerFor(path: string): LocalHandler | null {
     case "/rate":
       // D1/D2: se vende con la tasa congelada al abrir turno.
       return { kind: "rate", write: false };
+    case "/offline/tray/complete":
+      return { kind: "tray.complete", write: true };
+    case "/offline/tray/substitute":
+      return { kind: "tray.substitute", write: true };
+    case "/offline/tray/anular-devolucion":
+      return { kind: "tray.refund", write: true };
     default:
       return CATALOG_PATH.test(normalizePath(path)) ? { kind: "catalog", write: false } : null;
   }
