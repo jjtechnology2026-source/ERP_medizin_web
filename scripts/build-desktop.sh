@@ -1,0 +1,165 @@
+#!/usr/bin/env bash
+#
+# Build de escritorio de Mara POS (T11 de `odd/tasks/pos-offline-desktop.md`).
+#
+# En una sola pasada:
+#   1. compila Next con `NEXT_PUBLIC_BUILD_TARGET=desktop`;
+#   2. copia `.next/standalone`, `.next/static` y `public` a `src-tauri/sidecar/`;
+#   3. escribe el contrato de arranque del sidecar en
+#      `src-tauri/sidecar/launcher-config.json` (sin `.env` y sin secretos);
+#   4. sincroniza la config del updater (`scripts/desktop-config.mjs`);
+#   5. llama a `tauri build`.
+#
+# Uso:
+#   scripts/build-desktop.sh                 # todo
+#   scripts/build-desktop.sh --skip-next     # reutiliza .next ya compilado
+#   scripts/build-desktop.sh --skip-tauri    # solo prepara el sidecar (lo usa
+#                                            # `beforeBuildCommand` de Tauri)
+#
+# `beforeBuildCommand` invoca este script con `--skip-tauri`. Cuando el build
+# completo lanza `tauri build`, exporta `MARA_POS_SIDECAR_READY=1` para que ese
+# hook no vuelva a correr Next ni a copiar el sidecar (evita recursion y doble
+# compilacion).
+#
+# Requisitos: pnpm + Node 22, rustup/cargo, `@tauri-apps/cli` (local o npx) y,
+# en Linux, `cargo-xwin` para el target x86_64-pc-windows-msvc. Detalle en
+# `docs/desktop-build.md`.
+
+set -euo pipefail
+
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$ROOT_DIR"
+
+SIDECAR_DIR="src-tauri/sidecar"
+CONF="src-tauri/tauri.conf.json"
+SKIP_NEXT=false
+SKIP_TAURI=false
+
+log() { printf '%s\n' "$*"; }
+die() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
+
+usage() {
+  sed -n '3,27p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+  exit 0
+}
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -h|--help)    usage ;;
+    --skip-next)  SKIP_NEXT=true ;;
+    --skip-tauri) SKIP_TAURI=true ;;
+    *)            die "opcion desconocida: $1 (ver --help)" ;;
+  esac
+  shift
+done
+
+# Hook `beforeBuildCommand`: el build completo ya preparo el sidecar.
+if [ "${MARA_POS_SIDECAR_READY:-0}" = "1" ]; then
+  log "sidecar ya preparado por scripts/build-desktop.sh; se omite el hook beforeBuildCommand"
+  exit 0
+fi
+
+command -v node >/dev/null || die "falta node (20.9+ / 22 LTS)"
+
+# --------------------------------------------------------------- 1. Next build
+if [ "$SKIP_NEXT" = false ]; then
+  command -v pnpm >/dev/null || die "falta pnpm (corepack enable / instala pnpm)"
+  log "== Compilando Next en modo desktop (NEXT_PUBLIC_BUILD_TARGET=desktop) =="
+  NEXT_PUBLIC_BUILD_TARGET=desktop pnpm run build
+else
+  log "== --skip-next: se reutiliza la salida existente de .next =="
+fi
+
+[ -f ".next/standalone/server.js" ] || die "falta .next/standalone/server.js: corre el build de Next (sin --skip-next)"
+[ -d ".next/static" ] || die "falta .next/static: corre el build de Next (sin --skip-next)"
+[ -d "public" ] || die "falta el directorio public/"
+
+# ------------------------------------------------------------- 2. Copiar sidecar
+log "== Copiando sidecar Next standalone a $SIDECAR_DIR =="
+# Verja barata: el rm -rf solo puede apuntar al directorio de build esperado.
+case "$SIDECAR_DIR" in
+  src-tauri/sidecar) ;;
+  *) die "ruta de sidecar inesperada: $SIDECAR_DIR" ;;
+esac
+rm -rf -- "$SIDECAR_DIR"
+mkdir -p "$SIDECAR_DIR"
+
+# `server.js`, node_modules trazados y chunks del servidor de Next standalone.
+cp -R .next/standalone/. "$SIDECAR_DIR/"
+# Assets estaticos y publicos que Next standalone no copia por si solo.
+mkdir -p "$SIDECAR_DIR/.next"
+cp -R .next/static "$SIDECAR_DIR/.next/static"
+cp -R public "$SIDECAR_DIR/public"
+
+# Sin secretos en el bundle: ningun .env* viaja dentro del sidecar.
+find "$SIDECAR_DIR" -maxdepth 3 -type f -name '.env*' -delete
+
+# ------------------------------------------- 3. Contrato de arranque del sidecar
+log "== Escribiendo contrato de arranque ($SIDECAR_DIR/launcher-config.json) =="
+cat > "$SIDECAR_DIR/launcher-config.json" <<'JSON'
+{
+  "generatedBy": "scripts/build-desktop.sh",
+  "note": "Contrato de arranque del sidecar. No contiene secretos ni depende de un .env; Rust exporta estas variables al hijo.",
+  "entry": "server.js",
+  "nodeFlags": ["--experimental-sqlite"],
+  "nodeFlagsNote": "--experimental-strip-types NO hace falta en runtime: Next compila TypeScript a JavaScript en el build.",
+  "runtime": {
+    "node": "MARA_POS_NODE, o node(.exe) junto al sidecar, o node del PATH (el scaffold no empaqueta Node todavia)",
+    "hostname": "127.0.0.1",
+    "port": "libre, asignado por el shell de Tauri y exportado como PORT"
+  },
+  "env": {
+    "NEXT_PUBLIC_BUILD_TARGET": "desktop",
+    "NODE_ENV": "production",
+    "PORT": "<puerto libre>",
+    "HOSTNAME": "127.0.0.1"
+  },
+  "offlineDb": {
+    "envVar": "OFFLINE_DB_PATH",
+    "source": "app_data_dir() de Tauri para el identificador com.mara.pos",
+    "windows": "%APPDATA%\\com.mara.pos\\pos.db",
+    "linux": "$XDG_DATA_HOME/com.mara.pos/pos.db",
+    "survivesUpdateAndUninstall": true
+  }
+}
+JSON
+
+# ------------------------------------------------ 4. Config del updater (T11)
+node scripts/desktop-config.mjs
+node -e "JSON.parse(require('fs').readFileSync('$CONF', 'utf8'))" \
+  || die "$CONF no es JSON valido"
+log "config Tauri validada: $CONF"
+
+# --------------------------------------------------------- 5. Tauri build
+if [ "$SKIP_TAURI" = true ]; then
+  log "== --skip-tauri: sidecar listo; no se compila el binario Tauri =="
+  exit 0
+fi
+
+command -v cargo >/dev/null || die "falta cargo/rustup: instala Rust (ver docs/desktop-build.md)"
+command -v npx >/dev/null || die "falta npx (node)"
+
+TAURI_ARGS=()
+TARGET_SUBDIR="release"
+BUILD_LABEL="host"
+if [ "$(uname -s)" = "Linux" ]; then
+  command -v rustup >/dev/null || die "falta rustup"
+  command -v cargo-xwin >/dev/null || die "falta cargo-xwin (cargo install cargo-xwin; ver docs/desktop-build.md)"
+  rustup target add x86_64-pc-windows-msvc >/dev/null 2>&1 || true
+  eval "$(cd src-tauri && cargo xwin env --target x86_64-pc-windows-msvc)"
+  TAURI_ARGS+=(--target x86_64-pc-windows-msvc)
+  TARGET_SUBDIR="x86_64-pc-windows-msvc/release"
+  BUILD_LABEL="x86_64-pc-windows-msvc (cargo-xwin)"
+fi
+
+if [ -x node_modules/.bin/tauri ]; then
+  TAURI_BIN=(node_modules/.bin/tauri)
+else
+  TAURI_BIN=(npx --yes @tauri-apps/cli)
+fi
+
+log "== Compilando aplicacion Tauri ($BUILD_LABEL) =="
+MARA_POS_SIDECAR_READY=1 "${TAURI_BIN[@]}" build "${TAURI_ARGS[@]}"
+
+log ""
+log "Listo. Instaladores en src-tauri/target/$TARGET_SUBDIR/bundle/nsis/"

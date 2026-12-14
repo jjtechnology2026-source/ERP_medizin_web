@@ -55,7 +55,11 @@
     "test:offline-stock": "node --experimental-sqlite --experimental-strip-types --test modules/offline/lib/stock.test.mjs",
     "test:offline-sync": "node --experimental-sqlite --experimental-strip-types --test modules/offline/lib/sync/*.test.mjs",
     "test:offline-apply": "node --experimental-sqlite --experimental-strip-types --test modules/offline/lib/sync/apply.test.mjs",
-    "test:offline-dispatch": "node --experimental-sqlite --experimental-strip-types --test modules/offline/server/dispatch.test.mjs modules/offline/server/forward.test.mjs modules/offline/server/store.test.mjs"
+    "test:offline-dispatch": "node --experimental-sqlite --experimental-strip-types --test modules/offline/server/dispatch.test.mjs modules/offline/server/forward.test.mjs modules/offline/server/store.test.mjs",
+    "test:desktop-config": "node --test scripts/desktop-config.test.mjs",
+    "desktop:config": "node scripts/desktop-config.mjs",
+    "desktop:icons": "npx @tauri-apps/cli icon public/mara-icon.svg",
+    "desktop:build": "bash scripts/build-desktop.sh"
   },
   "dependencies": {
     "@bufbuild/protobuf": "^2.12.0",

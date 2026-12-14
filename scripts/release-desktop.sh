@@ -231,6 +231,16 @@ if [ "$VERSION" != "$CURRENT_VERSION" ]; then
   fi
 fi
 
+# ------------------------------------------------- config del updater (T11)
+# Endpoints y pubkey desde DESKTOP_UPDATE_BASE_URL / TAURI_UPDATER_PUBKEY.
+# En release, una pubkey placeholder aborta antes de compilar y firmar.
+if [ "$DRY_RUN" = true ]; then
+  log "  [dry-run] node scripts/desktop-config.mjs --release"
+else
+  [ -f "scripts/desktop-config.mjs" ] || die "falta scripts/desktop-config.mjs"
+  node scripts/desktop-config.mjs --release || die "no se pudo configurar el updater (ver mensaje arriba)"
+fi
+
 # ------------------------------------------------------------------- compilar
 case "$(uname -s)" in
   Linux)       BUNDLE_DIR="src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis" ;;
