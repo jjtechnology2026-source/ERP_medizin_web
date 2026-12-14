@@ -57,11 +57,10 @@ Plan de diseño: `docs/planificacion-modo-offline-desktop.md`.
 | T2 | Capa de plataforma y capacidades (`modules/offline/lib/capabilities.ts`) | S1, S9 | inline | pendiente |
 | T3 | Núcleo de persistencia: driver `node:sqlite`, esquema, migraciones | S7, S8 | inline | pendiente |
 | T4 | Repositorios locales: meta, lease, agente, catálogo, orden, caja, outbox, inbox | S2, S6, S7 | inline | pendiente |
-| T5 | Dominio de stock efectivo, controlados y topes anti abuso | S5, S11 | inline | pendiente |
-| T6 | Motor de outbox: FIFO, backoff, estados, rearme tras crash | S2, S6, S8 | inline | pendiente |
-| T7 | Motor de sincronización push + confirmación de estado real | S2, S11 | inline | pendiente |
-| T8 | Decisión offline en el proxy y su glue en la ruta | S1, S2, S9 | inline | pendiente |
-| T9 | Backend: idempotencia, stock negativo para `offline_sync`, reserva fiscal | S2, S11 | writer | pendiente |
+| T5 | Dominio de stock efectivo, controlados y topes anti abuso | S5, S11 | inline | hecho |
+| T6 | Motor de outbox: FIFO, backoff, estados, rearme tras crash | S2, S6, S8 | inline | hecho |
+| T7 | Motor de sincronización push + confirmación de estado real | S2, S11 | inline | hecho |
+| T8 | Decisión offline en el proxy y su glue en la ruta | S1, S2, S9 | inline | pendiente || T9 | Backend: idempotencia, stock negativo para `offline_sync`, reserva fiscal | S2, S11 | writer | pendiente |
 | T10 | UI: aviso "guardada local", indicador de estado, bandeja, bloqueo de cierre | S2, S9 | writer | pendiente |
 | T11 | Tauri + sidecar + updater + release | S7 | writer | pendiente |
 | T12 | MQTT: deltas de inventario y reconciliación | S5 | writer | pendiente |

@@ -48,7 +48,9 @@
     "test:offline": "node --experimental-strip-types --test modules/offline/lib/*.test.mjs",
     "test:offline-db": "node --experimental-sqlite --experimental-strip-types --test modules/offline/lib/db/*.test.mjs",
     "test:offline-repos": "node --experimental-sqlite --experimental-strip-types --test modules/offline/lib/repos/*.test.mjs",
-    "test:offline-outbox": "node --experimental-sqlite --experimental-strip-types --test modules/offline/lib/outbox/*.test.mjs"
+    "test:offline-outbox": "node --experimental-sqlite --experimental-strip-types --test modules/offline/lib/outbox/*.test.mjs",
+    "test:offline-stock": "node --experimental-sqlite --experimental-strip-types --test modules/offline/lib/stock.test.mjs",
+    "test:offline-sync": "node --experimental-sqlite --experimental-strip-types --test modules/offline/lib/sync/*.test.mjs"
   },
   "dependencies": {
     "@bufbuild/protobuf": "^2.12.0",
