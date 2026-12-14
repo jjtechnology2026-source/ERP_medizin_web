@@ -17,6 +17,7 @@ import {
   saveLease,
   type OfflineLease,
 } from "../lib/repos/lease.ts";
+import { setAgentPinVerifier } from "../lib/repos/agent-cache.ts";
 import { verifyLeaseSignature } from "./lease-verify.ts";
 
 const PUBKEY_KEY = "lease_pubkey";
@@ -40,6 +41,7 @@ interface LeasePayload {
   caja_id?: string;
   agent_id?: string;
   pharmacy_id?: string;
+  agent_pin_verifier?: unknown;
   issued_at?: string;
   expires_at?: string;
   max_offline_hours?: number;
@@ -134,6 +136,21 @@ export async function issueLease(
 
   saveLease(driver, lease);
   setMeta(driver, PAYLOAD_KEY, JSON.stringify(payload));
+
+  // S18: el verificador PBKDF2 del PIN viene dentro del payload firmado. Se
+  // guarda en el agente del lease (o se limpia si el agente no tiene PIN) para
+  // que `requireOfflinePin` lo use sin red.
+  if (lease.agentId !== "") {
+    const verifier = s(payload.agent_pin_verifier);
+    const cachedAtMs = Date.parse(issuedAt);
+    setAgentPinVerifier(
+      driver,
+      lease.agentId,
+      verifier === "" ? null : verifier,
+      Number.isNaN(cachedAtMs) ? undefined : new Date(cachedAtMs).toISOString(),
+    );
+  }
+
   recordServerTimeSeen(driver, issuedAt);
 
   return { ok: true, lease };

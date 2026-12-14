@@ -64,7 +64,7 @@ test("cerrar y reabrir la app conserva la orden guardada (B9, S7)", async (t) =>
   assert.equal(guardada.total, 1234);
 
   const segundaCorrida = migrate(segunda);
-  assert.deepEqual(segundaCorrida, { from: 2, to: 2, applied: [] });
+  assert.deepEqual(segundaCorrida, { from: 3, to: 3, applied: [] });
 });
 
 // F4: rollback a una version mas vieja que la base local. Se bloquea y la base
@@ -96,7 +96,7 @@ test("una base mas nueva que la aplicacion se bloquea sin tocarse (F4)", async (
     `se esperaba SchemaDowngradeError y llego ${error}`,
   );
   assert.match(error.message, /99/);
-  assert.match(error.message, /2/);
+  assert.match(error.message, /3/);
 
   const version = driver.get("SELECT value FROM meta WHERE key = 'schema_version'");
   assert.equal(version.value, "99");

@@ -6,6 +6,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { openSqliteDriver } from "../lib/db/driver.ts";
+import { loadAgent } from "../lib/repos/agent-cache.ts";
+import { clearLease } from "../lib/repos/lease.ts";
 import { migrate } from "../lib/db/migrate.ts";
 import { canonicalLeasePayload } from "./lease-verify.ts";
 import { issueLease, leaseAllowsOffline } from "./lease.ts";
@@ -164,6 +166,45 @@ test("si el backend no responde no se emite ningun permiso", async () => {
 
     assert.equal(resultado.ok, false);
     assert.equal(resultado.code, "BACKEND");
+  } finally {
+    cerrar();
+  }
+});
+
+// S18: el verificador PBKDF2 viaja firmado en el lease, se guarda en
+// agent_cache.pin_hash del agente del turno y se limpia al limpiar el lease.
+test("el verificador del PIN viaja firmado y se guarda en agent_cache (S18)", async () => {
+  const { driver, cerrar } = await base();
+  const verifier = "pbkdf2-sha256$210000$c2FsZC1kZS0xNi1ieXRlcw==$aGFzaC1kZS0zMi1ieXRlcy1wYXJhLXByb2Jhcg==";
+
+  try {
+    const { privateKey, publicKeyBase64 } = parDeClaves();
+    const lease = leaseFirmado(privateKey, { agent_pin_verifier: verifier });
+
+    const resultado = await issueLease(driver, forwarderFalso(publicKeyBase64, lease), {
+      sesionCajaId: "SES-1",
+      now: "2026-12-14T10:00:00Z",
+      headers: {},
+    });
+
+    assert.equal(resultado.ok, true);
+    const agente = loadAgent(driver, "AGT-1");
+    assert.notEqual(agente, null);
+    assert.equal(agente.pinHash, verifier);
+
+    clearLease(driver);
+    assert.equal(loadAgent(driver, "AGT-1").pinHash, null);
+
+    // Modificar el verificador después de firmar rompe la firma (H2).
+    const firmado = leaseFirmado(privateKey, { agent_pin_verifier: verifier });
+    const alterado = { ...firmado, agent_pin_verifier: verifier.replace("210000", "1") };
+    const rechazado = await issueLease(driver, forwarderFalso(publicKeyBase64, alterado), {
+      sesionCajaId: "SES-1",
+      now: "2026-12-14T10:00:00Z",
+      headers: {},
+    });
+    assert.equal(rechazado.ok, false);
+    assert.equal(rechazado.code, "BAD_LEASE");
   } finally {
     cerrar();
   }

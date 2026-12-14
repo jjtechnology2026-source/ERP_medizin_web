@@ -114,12 +114,26 @@ export function loadLease(driver: SqlDriver, sesionCajaId?: string): OfflineLeas
  * licencia no debe sobrevivir.
  */
 export function clearLease(driver: SqlDriver, sesionCajaId?: string): void {
-  if (sesionCajaId === undefined) {
-    driver.run("DELETE FROM session_lease");
-    return;
-  }
+  driver.transaction(() => {
+    if (sesionCajaId === undefined) {
+      // La licencia se va con su verificador de PIN: si quedara en `agent_cache`,
+      // un turno cerrado seguiria autorizando acciones sensibles.
+      driver.run("UPDATE agent_cache SET pin_hash = NULL");
+      driver.run("DELETE FROM session_lease");
+      return;
+    }
 
-  driver.run("DELETE FROM session_lease WHERE sesion_caja_id = ?", [sesionCajaId]);
+    const fila = driver.get<{ agentId: string }>(
+      "SELECT agent_id AS agentId FROM session_lease WHERE sesion_caja_id = ?",
+      [sesionCajaId],
+    );
+
+    if (fila !== undefined) {
+      driver.run("UPDATE agent_cache SET pin_hash = NULL WHERE id = ?", [fila.agentId]);
+    }
+
+    driver.run("DELETE FROM session_lease WHERE sesion_caja_id = ?", [sesionCajaId]);
+  });
 }
 
 /**

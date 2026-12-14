@@ -58,7 +58,7 @@ test("abre la base una sola vez y la entrega ya migrada (B9, F4)", async (t) => 
   assert.equal(segunda, primera, "el sidecar abre la base una sola vez por proceso");
 
   const version = primera.get("SELECT value FROM meta WHERE key = 'schema_version'");
-  assert.equal(version.value, "2", "migrate corre en la apertura");
+  assert.equal(version.value, "3", "migrate corre en la apertura");
 
   // La base sirve para operar: el schema inicial ya tiene las tablas del turno.
   const tablas = primera

@@ -209,6 +209,26 @@ test("cuentas invalidas en el guard fallan explicitamente (R12)", () => {
   );
 });
 
+// S18/D3: el tope anti abuso se levanta solo con aprobación de supervisor ya
+// verificada por PIN offline (`requireOfflinePin`). Sin aprobación sigue bloqueado.
+test("el tope anti abuso se levanta con aprobación de supervisor verificada (S18, D3)", () => {
+  assert.deepEqual(
+    negativeStockGuard({ negativesInTurn: 4, totalSalesInTurn: 100, supervisorApproved: true }),
+    { blocked: false, reason: "supervisor_override" },
+  );
+
+  assert.deepEqual(
+    negativeStockGuard({ negativesInTurn: 4, totalSalesInTurn: 100, supervisorApproved: false }),
+    { blocked: true, reason: "max_negatives" },
+  );
+
+  // Un guard que no estaba bloqueado no cambia por la aprobación.
+  assert.deepEqual(
+    negativeStockGuard({ negativesInTurn: 1, totalSalesInTurn: 100, supervisorApproved: true }),
+    { blocked: false, reason: "ok" },
+  );
+});
+
 /* ------------------------------------------------------------------ */
 /* Clasificacion del resultado del confirm (S11, §7.3)                 */
 /* ------------------------------------------------------------------ */

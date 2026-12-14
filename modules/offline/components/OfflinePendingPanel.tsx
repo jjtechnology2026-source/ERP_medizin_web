@@ -99,6 +99,7 @@ function OfflinePendingPanelActive() {
   const [abierta, setAbierta] = useState(false);
   const [salidaActiva, setSalidaActiva] = useState<string | null>(null);
   const [mensaje, setMensaje] = useState<MensajeSalida | null>(null);
+  const [pin, setPin] = useState("");
   const [sustituirOrden, setSustituirOrden] = useState<string | null>(null);
   const [origenLinea, setOrigenLinea] = useState("");
   const [destinoProducto, setDestinoProducto] = useState("");
@@ -116,7 +117,15 @@ function OfflinePendingPanelActive() {
     setSalidaActiva(clave);
     setMensaje(null);
 
-    const resultado = await pedirSalida(url, data);
+    // S18: las salidas legales son acciones sensibles y exigen el PIN del agente.
+    // La respuesta del sidecar (requerido, incorrecto con intentos restantes,
+    // bloqueado con minutos, o sin verificador) se muestra tal cual llega.
+    const cuerpo =
+      typeof data === "object" && data !== null && !Array.isArray(data)
+        ? { ...(data as Record<string, unknown>), pin }
+        : { pin };
+
+    const resultado = await pedirSalida(url, cuerpo);
 
     setSalidaActiva(null);
     setMensaje({ tipo: resultado.ok ? "ok" : "error", texto: resultado.message });
@@ -236,6 +245,18 @@ function OfflinePendingPanelActive() {
             </div>
 
             <div className="flex-1 overflow-y-auto px-5 py-4">
+              <label className="mb-3 block text-[10px] font-bold text-slate-500">
+                PIN del agente para autorizar salidas
+                <input
+                  type="password"
+                  inputMode="numeric"
+                  autoComplete="off"
+                  value={pin}
+                  onChange={(event) => setPin(event.target.value)}
+                  placeholder="PIN de 4 a 12 dígitos"
+                  className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-[11px] font-medium text-slate-700"
+                />
+              </label>
               {mensaje !== null && (
                 <div
                   role={mensaje.tipo === "error" ? "alert" : "status"}

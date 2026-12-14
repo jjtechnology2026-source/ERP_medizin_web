@@ -27,6 +27,7 @@ import { enqueue } from "../lib/outbox/engine.ts";
 import { effectiveStock, findByBarcode, findByProductId } from "../lib/repos/catalog.ts";
 import { addCashMovement, saveArqueo } from "../lib/repos/cash-ledger.ts";
 import { loadLease } from "../lib/repos/lease.ts";
+import { requireOfflinePin, type PinCheckResult } from "../lib/pin.ts";
 import { getNumberMeta } from "../lib/repos/meta.ts";
 import { createLocalOrder, getLocalOrder, type LocalOrderInput } from "../lib/repos/orders.ts";
 import { completarVenta, hasFiscalReceipt, sustituirLinea } from "../lib/tray-exits.ts";
@@ -123,12 +124,25 @@ export async function handleOfflineRequest(ctx: OfflineRequestContext): Promise<
 
 /**
  * Unico punto de entrada de las tres salidas legales de la bandeja (T20).
+ *
+ * Se deja un solo embudo a proposito: T21 (PIN de supervisor) envuelve esta
+ * funcion y las tres salidas quedan cubiertas sin repetir el control en cada una.
  */
 async function ejecutarSalidaBandeja(
   ctx: OfflineRequestContext,
   now: string,
   kind: "tray.complete" | "tray.substitute" | "tray.refund",
 ): Promise<OfflineResponse> {
+  // S18: las tres salidas son acciones sensibles y exigen el PIN del agente.
+  // Un unico embudo evita que una salida quede sin el control.
+  const cuerpo = registro(primerElemento(ctx.body));
+  const pin = cuerpo !== null && typeof cuerpo.pin === "string" ? cuerpo.pin : null;
+  const check = requireOfflinePin(ctx.driver, ctx.agent.id, pin, now);
+
+  if (!check.ok) {
+    return respuestaDePin(check);
+  }
+
   switch (kind) {
     case "tray.complete":
       return completarEnBandeja(ctx, now);
@@ -137,6 +151,26 @@ async function ejecutarSalidaBandeja(
     case "tray.refund":
       return await anularConDevolucion(ctx, now);
   }
+}
+
+function respuestaDePin(check: PinCheckResult): OfflineResponse {
+  const status =
+    check.code === "PIN_REQUIRED" ? 401 : check.code === "PIN_LOCKED" ? 423 : 403;
+
+  return {
+    status,
+    body: {
+      success: false,
+      offline: true,
+      code: check.code,
+      message: check.message ?? "PIN no válido",
+      ...(check.attemptsLeft === undefined ? {} : { attemptsLeft: check.attemptsLeft }),
+      ...(check.remainingMinutes === undefined
+        ? {}
+        : { remainingMinutes: check.remainingMinutes }),
+      ...(check.lockedUntil === undefined ? {} : { lockedUntil: check.lockedUntil }),
+    },
+  };
 }
 
 /* ------------------------------------------------------------------ */

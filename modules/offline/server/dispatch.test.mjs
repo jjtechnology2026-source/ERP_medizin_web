@@ -1,6 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
+import { pbkdf2Sync } from "node:crypto";
+import { saveAgent } from "../lib/repos/agent-cache.ts";
 import { upsertProducts } from "../lib/repos/catalog.ts";
 import { loadArqueo } from "../lib/repos/cash-ledger.ts";
 import { saveLease } from "../lib/repos/lease.ts";
@@ -22,6 +24,44 @@ import { handleOfflineRequest } from "./dispatch.ts";
 
 const NOW = "2026-01-01T10:00:00.000Z";
 const AGENT = { id: "agente-1", pharmacyId: "farm-1" };
+const PIN = "1234";
+
+/** Verificador PBKDF2 tal como lo emite el backend en el lease (S18). */
+function verifierDePin(pin = PIN) {
+  const salt = Buffer.from("sal-de-16-bytesX", "utf8");
+  const hash = pbkdf2Sync(pin, salt, 210_000, 32, "sha256");
+  return `pbkdf2-sha256$210000$${salt.toString("base64")}$${hash.toString("base64")}`;
+}
+
+/** Cachea el agente del turno con su PIN verificable offline (S18). */
+function configurarPin(driver, pinHash = verifierDePin()) {
+  saveAgent(driver, {
+    id: AGENT.id,
+    name: "Marta Rojas",
+    role: "cajera",
+    permits: ["venta"],
+    pinHash,
+    cachedAt: "2026-01-01T09:00:00.000Z",
+  });
+}
+
+/** Estado completo de las tablas que una salida rechazada no debe tocar. */
+function estadoBase(driver) {
+  return {
+    ordenes: driver
+      .all("SELECT id, status, last_error AS lastError FROM order_local ORDER BY id")
+      .map((fila) => ({ ...fila })),
+    outbox: driver
+      .all("SELECT seq, state, attempts, entity_id AS entityId FROM outbox ORDER BY seq")
+      .map((fila) => ({ ...fila })),
+    stock: driver.get("SELECT count(*) AS total FROM stock_movement_local").total,
+    caja: driver.get("SELECT count(*) AS total FROM cash_movement_local").total,
+    lineas: driver
+      .all("SELECT order_id AS orderId, product_id AS productId, qty FROM order_item_local ORDER BY order_id, product_id, lote")
+      .map((fila) => ({ ...fila })),
+  };
+}
+
 /** Request offline contra la base de la prueba. */
 function pedido(driver, overrides = {}) {
   return {
@@ -478,6 +518,7 @@ function sinRed() {
 }
 
 async function ventaEnConflicto(driver, overrides = {}) {
+  configurarPin(driver);
   upsertProducts(driver, [
     producto("prod-1", "7590001", "L1", 10),
     producto("prod-2", "7590002", "L2", 5),
@@ -513,16 +554,17 @@ test("las salidas de la bandeja sin forwarder responden 503 NEEDS_INTERNET (S16,
   const seq = await ventaEnConflicto(driver);
 
   for (const [path, body] of [
-    [TRAY_COMPLETE_PATH, { orderId: "ORD-0001" }],
+    [TRAY_COMPLETE_PATH, { orderId: "ORD-0001", pin: PIN }],
     [
       TRAY_SUBSTITUTE_PATH,
       {
         orderId: "ORD-0001",
+        pin: PIN,
         from: { productId: "prod-1", lote: "L1" },
         to: { productId: "prod-2", lote: "L2", qty: 1 },
       },
     ],
-    [TRAY_REFUND_PATH, { orderId: "ORD-0001" }],
+    [TRAY_REFUND_PATH, { orderId: "ORD-0001", pin: PIN }],
   ]) {
     const res = await handleOfflineRequest(pedido(driver, { path, body }));
 
@@ -549,7 +591,7 @@ test("la ruta local de Completar rearma la venta y su outbox (S16)", async (t) =
   const res = await handleOfflineRequest(
     pedido(driver, {
       path: TRAY_COMPLETE_PATH,
-      body: { orderId: "ORD-0001" },
+      body: { orderId: "ORD-0001", pin: PIN },
       forwarder,
     }),
   );
@@ -579,6 +621,7 @@ test("la ruta local de Sustituir cambia la linea y rearma la venta (S17)", async
       path: TRAY_SUBSTITUTE_PATH,
       body: {
         orderId: "ORD-0001",
+        pin: PIN,
         from: { productId: "prod-1", lote: "L1" },
         to: { productId: "prod-2", lote: "L2", qty: 3 },
       },
@@ -615,6 +658,7 @@ test("Sustituir rechaza una venta con comprobante fiscal con motivo explicito (S
       path: TRAY_SUBSTITUTE_PATH,
       body: {
         orderId: "ORD-0001",
+        pin: PIN,
         from: { productId: "prod-1", lote: "L1" },
         to: { productId: "prod-2", lote: "L2", qty: 1 },
       },
@@ -637,7 +681,7 @@ test("Anular con devolución sin comprobante fiscal se rechaza con motivo explic
   const res = await handleOfflineRequest(
     pedido(driver, {
       path: TRAY_REFUND_PATH,
-      body: { orderId: "ORD-0001" },
+      body: { orderId: "ORD-0001", pin: PIN },
       forwarder,
     }),
   );
@@ -712,7 +756,7 @@ test("Anular con devolución emite la nota de crédito y encola la devolución c
   const res = await handleOfflineRequest(
     pedido(driver, {
       path: TRAY_REFUND_PATH,
-      body: { orderId: "ORD-0001" },
+      body: { orderId: "ORD-0001", pin: PIN },
       forwarder,
       headers: { Authorization: "Bearer token-1" },
     }),
@@ -795,7 +839,7 @@ test("Anular con devolución emite la nota de crédito y encola la devolución c
   const repetida = await handleOfflineRequest(
     pedido(driver, {
       path: TRAY_REFUND_PATH,
-      body: { orderId: "ORD-0001" },
+      body: { orderId: "ORD-0001", pin: PIN },
       forwarder,
       headers: { Authorization: "Bearer token-1" },
     }),
@@ -817,7 +861,7 @@ test("Anular con devolución sin red responde 503 NEEDS_INTERNET y no encola nad
   const res = await handleOfflineRequest(
     pedido(driver, {
       path: TRAY_REFUND_PATH,
-      body: { orderId: "ORD-0001" },
+      body: { orderId: "ORD-0001", pin: PIN },
       forwarder,
     }),
   );
@@ -843,7 +887,7 @@ test("Anular con devolución avisa cuando la factura no existe en el servidor (D
   const res = await handleOfflineRequest(
     pedido(driver, {
       path: TRAY_REFUND_PATH,
-      body: { orderId: "ORD-0001" },
+      body: { orderId: "ORD-0001", pin: PIN },
       forwarder,
     }),
   );
@@ -882,7 +926,7 @@ test("Anular con devolución propaga el rechazo de la nota de crédito sin encol
   const res = await handleOfflineRequest(
     pedido(driver, {
       path: TRAY_REFUND_PATH,
-      body: { orderId: "ORD-0001" },
+      body: { orderId: "ORD-0001", pin: PIN },
       forwarder,
     }),
   );
@@ -891,4 +935,203 @@ test("Anular con devolución propaga el rechazo de la nota de crédito sin encol
   assert.equal(res.body.success, false);
   assert.match(res.body.message, /nota de crédito/i);
   assert.equal(driver.get("SELECT count(*) AS total FROM outbox WHERE kind = 'transaccion'").total, 0);
+});
+
+/* ------------------------------------------------------------------ */
+/* PIN offline en las salidas sensibles (S18, D3, H5)                  */
+/* ------------------------------------------------------------------ */
+
+test("las salidas de la bandeja sin PIN responden PIN_REQUIRED y no tocan la base (S18)", async (t) => {
+  const driver = await openBaseDePrueba(t, "dispatch-pin-requerido");
+  await ventaEnConflicto(driver);
+  const forwarder = forwarderFalso(() => ok({}));
+  const antes = estadoBase(driver);
+
+  const res = await handleOfflineRequest(
+    pedido(driver, {
+      path: TRAY_COMPLETE_PATH,
+      body: { orderId: "ORD-0001" },
+      forwarder,
+    }),
+  );
+
+  assert.equal(res.status, 401);
+  assert.equal(res.body.success, false);
+  assert.equal(res.body.offline, true);
+  assert.equal(res.body.code, "PIN_REQUIRED");
+  assert.match(res.body.message, /PIN/);
+  assert.deepEqual(estadoBase(driver), antes);
+  assert.equal(forwarder.calls.length, 0);
+});
+
+test("PIN incorrecto responde los intentos restantes y a los 3 fallos bloquea (S18, H5)", async (t) => {
+  const driver = await openBaseDePrueba(t, "dispatch-pin-intentos");
+  await ventaEnConflicto(driver);
+  const forwarder = forwarderFalso(() => ok({}));
+  const antes = estadoBase(driver);
+
+  const primero = await handleOfflineRequest(
+    pedido(driver, {
+      path: TRAY_SUBSTITUTE_PATH,
+      body: {
+        orderId: "ORD-0001",
+        pin: "0000",
+        from: { productId: "prod-1", lote: "L1" },
+        to: { productId: "prod-2", lote: "L2", qty: 1 },
+      },
+      forwarder,
+    }),
+  );
+  assert.equal(primero.status, 403);
+  assert.equal(primero.body.code, "PIN_INVALID");
+  assert.equal(primero.body.attemptsLeft, 2);
+  assert.match(primero.body.message, /2/);
+  assert.deepEqual(estadoBase(driver), antes);
+  assert.equal(forwarder.calls.length, 0);
+
+  const segundo = await handleOfflineRequest(
+    pedido(driver, {
+      path: TRAY_SUBSTITUTE_PATH,
+      body: {
+        orderId: "ORD-0001",
+        pin: "0000",
+        from: { productId: "prod-1", lote: "L1" },
+        to: { productId: "prod-2", lote: "L2", qty: 1 },
+      },
+      forwarder,
+    }),
+  );
+  assert.equal(segundo.status, 403);
+  assert.equal(segundo.body.code, "PIN_INVALID");
+  assert.equal(segundo.body.attemptsLeft, 1);
+  assert.deepEqual(estadoBase(driver), antes);
+
+  const tercero = await handleOfflineRequest(
+    pedido(driver, {
+      path: TRAY_SUBSTITUTE_PATH,
+      body: {
+        orderId: "ORD-0001",
+        pin: "0000",
+        from: { productId: "prod-1", lote: "L1" },
+        to: { productId: "prod-2", lote: "L2", qty: 1 },
+      },
+      forwarder,
+    }),
+  );
+  assert.equal(tercero.status, 423);
+  assert.equal(tercero.body.code, "PIN_LOCKED");
+  assert.equal(tercero.body.remainingMinutes, 5);
+  assert.match(tercero.body.message, /5/);
+  assert.deepEqual(estadoBase(driver), antes);
+  assert.equal(forwarder.calls.length, 0);
+
+  // Bloqueado: ni siquiera el PIN correcto aplica la salida.
+  const bloqueado = await handleOfflineRequest(
+    pedido(driver, {
+      path: TRAY_SUBSTITUTE_PATH,
+      body: {
+        orderId: "ORD-0001",
+        pin: PIN,
+        from: { productId: "prod-1", lote: "L1" },
+        to: { productId: "prod-2", lote: "L2", qty: 1 },
+      },
+      forwarder,
+    }),
+  );
+  assert.equal(bloqueado.status, 423);
+  assert.equal(bloqueado.body.code, "PIN_LOCKED");
+  assert.deepEqual(estadoBase(driver), antes);
+  assert.equal(forwarder.calls.length, 0);
+
+  const auditoria = driver
+    .all("SELECT agent_id AS agentId, result, failed_streak AS streak, locked_until AS lockedUntil FROM pin_attempt ORDER BY id")
+    .map((fila) => ({ ...fila }));
+  assert.equal(auditoria.length, 4);
+  assert.deepEqual(
+    auditoria.map((fila) => [fila.agentId, fila.result, fila.streak]),
+    [
+      ["agente-1", "invalid", 1],
+      ["agente-1", "invalid", 2],
+      ["agente-1", "locked", 3],
+      ["agente-1", "locked", 3],
+    ],
+  );
+  assert.equal(auditoria[2].lockedUntil, "2026-01-01T10:05:00.000Z");
+});
+
+test("el PIN correcto aplica la salida y reinicia la racha (S18)", async (t) => {
+  const driver = await openBaseDePrueba(t, "dispatch-pin-correcto");
+  await ventaEnConflicto(driver);
+  const forwarder = forwarderFalso(() => ok({}));
+
+  const fallo = await handleOfflineRequest(
+    pedido(driver, {
+      path: TRAY_COMPLETE_PATH,
+      body: { orderId: "ORD-0001", pin: "0000" },
+      forwarder,
+    }),
+  );
+  assert.equal(fallo.status, 403);
+  assert.equal(fallo.body.code, "PIN_INVALID");
+
+  const res = await handleOfflineRequest(
+    pedido(driver, {
+      path: TRAY_COMPLETE_PATH,
+      body: { orderId: "ORD-0001", pin: PIN },
+      forwarder,
+    }),
+  );
+
+  assert.equal(res.status, 200);
+  assert.equal(res.body.success, true);
+  assert.equal(getLocalOrder(driver, "ORD-0001").status, "pending");
+
+  const ultimo = driver.get(
+    "SELECT result, failed_streak AS streak, locked_until AS lockedUntil FROM pin_attempt ORDER BY id DESC LIMIT 1",
+  );
+  assert.deepEqual({ ...ultimo }, { result: "ok", streak: 0, lockedUntil: null });
+});
+
+test("sin verificador configurado la salida queda bloqueada con mensaje explícito (S18)", async (t) => {
+  const driver = await openBaseDePrueba(t, "dispatch-pin-sin-verificador");
+  await ventaEnConflicto(driver);
+  driver.run("UPDATE agent_cache SET pin_hash = NULL WHERE id = ?", [AGENT.id]);
+  const forwarder = forwarderFalso(() => ok({}));
+  const antes = estadoBase(driver);
+
+  const res = await handleOfflineRequest(
+    pedido(driver, {
+      path: TRAY_COMPLETE_PATH,
+      body: { orderId: "ORD-0001", pin: PIN },
+      forwarder,
+    }),
+  );
+
+  assert.equal(res.status, 403);
+  assert.equal(res.body.success, false);
+  assert.equal(res.body.code, "PIN_NOT_CONFIGURED");
+  assert.match(res.body.message, /no tiene un PIN válido configurado/i);
+  assert.deepEqual(estadoBase(driver), antes);
+  assert.equal(forwarder.calls.length, 0);
+});
+
+test("un verificador corrupto tampoco autentica ni aplica la salida (S18)", async (t) => {
+  const driver = await openBaseDePrueba(t, "dispatch-pin-corrupto");
+  await ventaEnConflicto(driver);
+  driver.run("UPDATE agent_cache SET pin_hash = 'pbkdf2-sha256$210000$roto$roto' WHERE id = ?", [AGENT.id]);
+  const forwarder = forwarderFalso(() => ok({}));
+  const antes = estadoBase(driver);
+
+  const res = await handleOfflineRequest(
+    pedido(driver, {
+      path: TRAY_COMPLETE_PATH,
+      body: { orderId: "ORD-0001", pin: PIN },
+      forwarder,
+    }),
+  );
+
+  assert.equal(res.status, 403);
+  assert.equal(res.body.code, "PIN_NOT_CONFIGURED");
+  assert.deepEqual(estadoBase(driver), antes);
+  assert.equal(forwarder.calls.length, 0);
 });

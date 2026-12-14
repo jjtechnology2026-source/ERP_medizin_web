@@ -229,4 +229,23 @@ export const MIGRATIONS: ReadonlyArray<Migration> = [
     // el cierre no puede exigir el conteo (§6.3, S11).
     sql: "ALTER TABLE product_cache ADD COLUMN counted_at TEXT;",
   },
+  {
+    version: 3,
+    name: "intentos-pin",
+    // Auditoria de intentos de PIN y estado de bloqueo por agente (S18 / H5).
+    // Cada fila es un intento: el bloqueo de 5 minutos vive aca y sobrevive a
+    // reiniciar la aplicacion.
+    sql: `
+CREATE TABLE pin_attempt (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  agent_id TEXT NOT NULL,
+  at TEXT NOT NULL,
+  result TEXT NOT NULL,
+  failed_streak INTEGER NOT NULL,
+  locked_until TEXT
+);
+
+CREATE INDEX idx_pin_attempt_agent ON pin_attempt(agent_id, id);
+`,
+  },
 ];

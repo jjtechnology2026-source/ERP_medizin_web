@@ -100,11 +100,16 @@ export interface NegativeStockGuardInput {
   maxNegatives?: number;
   /** Tope de proporcion (0 a 1). Por defecto `MAX_NEGATIVE_RATIO_PER_TURN`. */
   maxRatio?: number;
+  /**
+   * Aprobacion de supervisor ya verificada con `requireOfflinePin` (T21/S18).
+   * Solo levanta el tope anti abuso; un contador corrupto sigue lanzando.
+   */
+  supervisorApproved?: boolean;
 }
 
 export interface NegativeStockGuard {
   blocked: boolean;
-  reason: "ok" | "max_negatives" | "max_ratio";
+  reason: "ok" | "max_negatives" | "max_ratio" | "supervisor_override";
 }
 
 /**
@@ -130,15 +135,24 @@ export function negativeStockGuard(input: NegativeStockGuardInput): NegativeStoc
     throw new Error(`maxRatio tiene que ser una proporcion entre 0 y 1, llego ${maxRatio}`);
   }
 
-  if (negatives > maxNegativos) {
-    return { blocked: true, reason: "max_negatives" };
+  const motivo =
+    negatives > maxNegativos
+      ? "max_negatives"
+      : ventas > 0 && negatives / ventas > maxRatio
+        ? "max_ratio"
+        : null;
+
+  if (motivo === null) {
+    return { blocked: false, reason: "ok" };
   }
 
-  if (ventas > 0 && negatives / ventas > maxRatio) {
-    return { blocked: true, reason: "max_ratio" };
+  // S18/D3: el tope se levanta solo con aprobacion de supervisor ya verificada
+  // por PIN offline (`requireOfflinePin`). El llamador es quien valida el PIN.
+  if (input.supervisorApproved === true) {
+    return { blocked: false, reason: "supervisor_override" };
   }
 
-  return { blocked: false, reason: "ok" };
+  return { blocked: true, reason: motivo };
 }
 
 /** Resultado de sincronizar una operacion (§6.2, §7.3). */
