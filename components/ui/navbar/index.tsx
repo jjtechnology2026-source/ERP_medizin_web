@@ -11,6 +11,8 @@ import { ConfirmationDialog } from "@/components/shared/modals/ConfirmationDialo
 import { productsService } from "@/modules/products/api/products.service";
 import type { Medication } from "@/modules/products/types/products.types";
 import { useCurrencyStore } from "@/modules/core/store/currency.store";
+import OfflineStatusBadge from "@/modules/offline/components/OfflineStatusBadge";
+import OfflineSavedToast from "@/modules/offline/components/OfflineSavedToast";
 import { useRouter } from "next/navigation";
 import { clsx, type ClassValue } from "clsx";
 import { twMerge } from "tailwind-merge";
@@ -204,6 +206,10 @@ export default function Navbar({
 
       {/* Derecha: Acciones - Desktop */}
       <div className="hidden lg:flex items-center gap-4">
+        {/* POS offline (S2, S9): los dos montan nada en la web (G1). */}
+        <OfflineStatusBadge />
+        <OfflineSavedToast />
+
         <CurrencySwitch />
 
         <div className="relative" ref={notifRef}>

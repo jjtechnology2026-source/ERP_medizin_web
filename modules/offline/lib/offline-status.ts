@@ -1,0 +1,376 @@
+// Estado de la UI offline: indicador, aviso de "guardada local" y bandeja (S2, S11
+// / casos A3, A4, C1, E2, H4 de `odd/tasks/pos-offline-desktop.md`).
+//
+// POR QUE UN REDUCTOR PURO: los tres componentes miran lo mismo (¿hay red? ¿que
+// falta subir? ¿hay incidentes?) y no pueden decidirlo cada uno por su cuenta. El
+// estado se deriva del bus de eventos con una funcion pura, asi la UI se prueba sin
+// navegador y sin base.
+//
+// QUE ES APROXIMADO Y POR QUE: el estado REAL de la cola lo sabe el sidecar (es el
+// unico escritor de SQLite, §5). Hasta que exista la lectura local de la cola, el
+// contador se arma con lo que la UI alcanzo a ver: las ventas locales que pasaron
+// por el interceptor y los resumenes de sincronizacion. Cuando esa lectura exista,
+// `registerOfflineTrayReader` + `mergeTraySnapshot` reemplazan los numeros por los
+// reales sin tocar ningun componente.
+//
+// LO QUE ESTE MODULO NUNCA HACE: leer la red. El lector es local; si no hay lector
+// registrado no hay lectura, y en web no hay ni estado.
+
+import type { OfflineEvent } from "./offline-events.ts";
+import type { SyncCycleSummary } from "./sync/engine.ts";
+
+/** Estado de una fila de la bandeja. */
+export type OfflineTrayItemState = "pending" | "conflict";
+
+/** Una venta del turno que todavia no volvio al backend. */
+export interface OfflineTrayItem {
+  orderId: string;
+  /** Unidades menores (centimos), como toda la base local. */
+  total: number;
+  /** ISO-8601 de cuando se guardo local. */
+  at: string;
+  state: OfflineTrayItemState;
+}
+
+export interface OfflineStatusCounts {
+  /** Operaciones del turno sin sincronizar (bloquea el cierre, C1). */
+  pending: number;
+  /** Conflictos sin resolver (H4). */
+  conflicts: number;
+  /** Ventas aplicadas con stock negativo auditado (S11, E2). */
+  incidents: number;
+}
+
+/** Aviso que hay que mostrarle al cajero. */
+export type OfflineNotice =
+  | { kind: "needs-internet"; operation: string }
+  | { kind: "no-session" };
+
+export interface OfflineStatus {
+  /** La terminal esta sin red (A3). */
+  offline: boolean;
+  /** Hay un ciclo de sincronizacion con trabajo pendiente (§7.1). */
+  syncing: boolean;
+  notice: OfflineNotice | null;
+  /** Ventas locales observadas, en orden FIFO (lo mas viejo primero). */
+  items: OfflineTrayItem[];
+  counts: OfflineStatusCounts;
+  /** Ultimo ciclo de sincronizacion que llego a correr. */
+  lastSyncAt: string | null;
+}
+
+export interface OfflineStatusView {
+  key: "online" | "offline" | "syncing";
+  label: string;
+  detail: string;
+}
+
+/** Snapshot de la cola local, tal como lo entrega el lector del sidecar. */
+export interface OfflineTraySnapshot {
+  items: OfflineTrayItem[];
+  counts: OfflineStatusCounts;
+}
+
+/**
+ * Lectura de la cola local. Es un puerto, no una llamada: la UI no habla con
+ * SQLite ni con la red, y el proveedor se registra una sola vez.
+ */
+export type OfflineTrayReader = () => Promise<OfflineTraySnapshot | null>;
+
+let trayReader: OfflineTrayReader | null = null;
+
+/**
+ * Registra (o quita, con `null`) la lectura local de la cola.
+ *
+ * TODO(T11/T7): el sidecar todavia no expone la cola local al WebView (la ruta
+ * `/api/offline` solo resuelve escrituras y lecturas del turno, y el comando de
+ * estado es de la tarea del ejecutable). Cuando exista, se registra aca y el
+ * indicador, la bandeja y el bloqueo de cierre pasan a numeros exactos sin
+ * cambios de UI. Hasta entonces el estado sale del bus.
+ */
+export function registerOfflineTrayReader(reader: OfflineTrayReader | null): void {
+  trayReader = typeof reader === "function" ? reader : null;
+}
+
+/**
+ * Lee la cola local, o `null` si no hay lector o el lector fallo.
+ *
+ * Un lector roto no puede romper el indicador: el sondeo se repite en el proximo
+ * ciclo y el estado del bus sigue en pie.
+ */
+export async function readOfflineTraySnapshot(): Promise<OfflineTraySnapshot | null> {
+  if (trayReader === null) {
+    return null;
+  }
+
+  try {
+    return await trayReader();
+  } catch {
+    return null;
+  }
+}
+
+export function emptyOfflineStatus(): OfflineStatus {
+  return {
+    offline: false,
+    syncing: false,
+    notice: null,
+    items: [],
+    counts: { pending: 0, conflicts: 0, incidents: 0 },
+    lastSyncAt: null,
+  };
+}
+
+/**
+ * Aplica un evento del bus al estado y devuelve uno NUEVO.
+ *
+ * Reglas (y son deliberadas):
+ * - La venta local marca sin conexion: una venta solo se guarda local cuando no hay
+ *   red (A3, S2). El mismo `orderId` no se cuenta dos veces (D12).
+ * - `sync-result` cierra primero lo mas viejo (la cola es FIFO, §7.1) y solo deja
+ *   de estar "sin conexion" si el ciclo no corto por red. `stoppedBy: "max"` deja
+ *   trabajo en la cola, asi que el indicador sigue en "sincronizando".
+ * - Un conflicto saca la fila de pendientes y la pasa a conflictos: necesita a una
+ *   persona (H4). El mismo conflicto no se cuenta dos veces.
+ * - Un resumen de sincronizacion invalido LANZA: un contador corrupto no puede
+ *   mover los numeros que bloquean el cierre. El bus aisla la excepcion (la venta
+ *   sigue), pero el estado no se actualiza con basura.
+ */
+export function applyOfflineEvent(
+  status: OfflineStatus,
+  event: OfflineEvent,
+  now: string = new Date().toISOString(),
+): OfflineStatus {
+  switch (event.type) {
+    case "order-saved-local": {
+      const at = canonical(now);
+      const offline = true;
+
+      if (status.items.some((item) => item.orderId === event.orderId)) {
+        return { ...status, offline };
+      }
+
+      return {
+        ...status,
+        offline,
+        items: [
+          ...status.items,
+          {
+            orderId: event.orderId,
+            total: Number.isInteger(event.total) ? event.total : 0,
+            at,
+            state: "pending",
+          },
+        ],
+        counts: { ...status.counts, pending: status.counts.pending + 1 },
+      };
+    }
+
+    case "needs-internet":
+      return {
+        ...status,
+        offline: true,
+        notice: { kind: "needs-internet", operation: event.operation },
+      };
+
+    case "no-session":
+      return { ...status, offline: true, notice: { kind: "no-session" } };
+
+    case "conflict": {
+      const fila = status.items.find((item) => item.orderId === event.orderId);
+
+      // Sin fila local (una venta de otra sesion) el conflicto igual cuenta: el
+      // cierre tiene que verlo aunque no haya nada que mostrar (C1).
+      if (fila === undefined) {
+        return {
+          ...status,
+          offline: false,
+          counts: { ...status.counts, conflicts: status.counts.conflicts + 1 },
+        };
+      }
+
+      // Ya estaba contado como conflicto: el motor puede reportarlo otra vez.
+      if (fila.state === "conflict") {
+        return status;
+      }
+
+      return {
+        ...status,
+        offline: false,
+        items: status.items.map((item) =>
+          item.orderId === event.orderId ? { ...item, state: "conflict" } : item,
+        ),
+        counts: {
+          pending: Math.max(0, status.counts.pending - 1),
+          conflicts: status.counts.conflicts + 1,
+          incidents: status.counts.incidents,
+        },
+      };
+    }
+
+    case "sync-result": {
+      const summary = validarResumen(event.summary);
+      const pendientes = status.items.filter((item) => item.state === "pending");
+      const cerradas = new Set(
+        pendientes.slice(0, Math.min(summary.done, pendientes.length)).map((item) => item.orderId),
+      );
+
+      return {
+        ...status,
+        offline: summary.stoppedBy === "network",
+        syncing: summary.stoppedBy === "max",
+        // Un aviso de "necesita internet" deja de aplicar cuando el ciclo volvio a
+        // hablar con el backend; si el ciclo corto por red, sigue en pantalla.
+        notice: summary.stoppedBy === "network" ? status.notice : null,
+        lastSyncAt: canonical(now),
+        items: status.items.filter((item) => !cerradas.has(item.orderId)),
+        counts: {
+          pending: Math.max(0, status.counts.pending - summary.done),
+          conflicts: status.counts.conflicts + summary.conflicts,
+          incidents: status.counts.incidents + summary.incidents,
+        },
+      };
+    }
+  }
+}
+
+/**
+ * Que dice el indicador (A3).
+ *
+ * Sin conexion gana sobre sincronizando: es lo que el cajero necesita saber para
+ * no esperar una confirmacion que no va a llegar.
+ */
+export function resolveStatusView(status: OfflineStatus): OfflineStatusView {
+  if (status.offline) {
+    return { key: "offline", label: "Sin conexión", detail: "guardando local" };
+  }
+
+  if (status.syncing) {
+    return { key: "syncing", label: "Sincronizando", detail: describePending(status.counts) };
+  }
+
+  return { key: "online", label: "En línea", detail: "todo sincronizado" };
+}
+
+export interface OfflineNoticeGuidance {
+  title: string;
+  body: string;
+  action: string;
+}
+
+/**
+ * Que se le dice al cajero cuando una operacion no se puede hacer sin red (§8).
+ *
+ * Nombra la operacion y dice que hacer, que es lo que pide el caso C1 en el
+ * cierre y C8 en el traspaso: no alcanza con "necesita internet", porque el cajero
+ * tiene que saber si puede seguir vendiendo o si tiene que llamar a alguien.
+ */
+export function describeNotice(notice: OfflineNotice): OfflineNoticeGuidance {
+  if (notice.kind === "no-session") {
+    return {
+      title: "No hay turno abierto en esta terminal",
+      body: "Sin turno abierto no se puede vender ni cobrar. Lo que ya se guardó local sigue en la bandeja.",
+      action: "Inicia sesión con internet para abrir la caja. El turno no se pierde: queda guardado en esta terminal.",
+    };
+  }
+
+  return {
+    title: `${capitalizar(notice.operation)} necesita internet`,
+    body: "No se hizo nada: esa operación solo se completa contra el servidor.",
+    action: accionPara(notice.operation),
+  };
+}
+
+function accionPara(operation: string): string {
+  switch (operation) {
+    case "cierre de caja":
+      return "El cierre se hace cuando vuelva la conexión; mientras tanto el turno sigue guardando local.";
+    case "traspaso de efectivo":
+      return "Los traspasos entre cajas no se hacen sin conexión: necesitan la aprobación de otro usuario.";
+    case "aprobación de cierre":
+      return "Las aprobaciones son en línea: avisa al supervisor cuando vuelva la conexión.";
+    case "inicio de sesión":
+      return "El login necesita internet. Si ya hay un turno abierto, sigue vendiendo con la sesión del turno.";
+    case "venta a crédito":
+      return "El límite de crédito no se puede verificar sin conexión: cobra de contado o espera la conexión.";
+    case "nota de crédito (anulación o devolución)":
+      return "La anulación se resuelve con nota de crédito al reconectar; nunca se anula en local.";
+    case "devolución":
+      return "La devolución se encola como solicitud y se aplica cuando vuelva la conexión.";
+    default:
+      return "Vuelve a intentarlo cuando vuelva la conexión. La venta ya cobrada no se pierde.";
+  }
+}
+
+function capitalizar(texto: string): string {
+  return texto.length === 0 ? texto : `${texto[0].toUpperCase()}${texto.slice(1)}`;
+}
+
+/** "1 pendiente", "4 pendientes", "Sin pendientes". */
+export function describePending(counts: OfflineStatusCounts): string {
+  if (counts.pending <= 0) {
+    return "Sin pendientes";
+  }
+
+  return counts.pending === 1 ? "1 pendiente" : `${counts.pending} pendientes`;
+}
+
+/**
+ * Reemplaza los numeros del bus con los del lector local.
+ *
+ * Solo toca lo que el sidecar sabe (filas y contadores): el estado de conexion y el
+ * aviso salen del bus, que es quien los observa en vivo.
+ */
+export function mergeTraySnapshot(status: OfflineStatus, snapshot: OfflineTraySnapshot): OfflineStatus {
+  return {
+    ...status,
+    items: [...snapshot.items],
+    counts: {
+      pending: assertContador(snapshot.counts.pending, "pending"),
+      conflicts: assertContador(snapshot.counts.conflicts, "conflicts"),
+      incidents: assertContador(snapshot.counts.incidents, "incidents"),
+    },
+  };
+}
+
+const STOPPED_BY: ReadonlyArray<string> = ["empty", "max", "network", "conflict", "not-due"];
+
+function validarResumen(summary: SyncCycleSummary): {
+  done: number;
+  incidents: number;
+  conflicts: number;
+  stoppedBy: string;
+} {
+  if (summary === null || typeof summary !== "object") {
+    throw new Error("el resumen de sincronizacion no es un objeto");
+  }
+
+  if (!STOPPED_BY.includes(summary.stoppedBy)) {
+    throw new Error(`motivo de corte desconocido en el resumen: ${JSON.stringify(summary.stoppedBy)}`);
+  }
+
+  return {
+    done: assertContador(summary.done, "done"),
+    incidents: assertContador(summary.incidents, "incidents"),
+    conflicts: assertContador(summary.conflicts, "conflicts"),
+    stoppedBy: summary.stoppedBy,
+  };
+}
+
+function assertContador(value: number, label: string): number {
+  if (!Number.isInteger(value) || value < 0) {
+    throw new Error(`${label} tiene que ser un entero no negativo, llego ${value}`);
+  }
+
+  return value;
+}
+
+function canonical(value: string): string {
+  const parsed = Date.parse(value);
+
+  if (Number.isNaN(parsed)) {
+    throw new Error(`fecha invalida en el estado offline: ${JSON.stringify(value)}`);
+  }
+
+  return new Date(parsed).toISOString();
+}

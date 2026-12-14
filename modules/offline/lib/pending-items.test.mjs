@@ -1,0 +1,118 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+
+import { LEGAL_EXITS, canOpenTray, formatAmount, formatLocalTime, toPendingRows } from "./pending-items.ts";
+
+// Filas de la bandeja de pendientes (S2, S11 / casos C1, E2, H4 de
+// `odd/tasks/pos-offline-desktop.md` y §6.3 de
+// `docs/planificacion-modo-offline-desktop.md`).
+//
+// El componente solo pinta: los montos, la hora, el estado y las salidas legales
+// salen de aca, asi que la bandeja se prueba sin navegador.
+
+const ITEM = { orderId: "ORD-1", total: 2_500, at: "2026-03-10T14:05:00.000Z", state: "pending" };
+
+/* ------------------------------------------------------------------ */
+/* Dinero y hora                                                       */
+/* ------------------------------------------------------------------ */
+
+// DINERO: la base local guarda enteros en unidades menores; un centimo inventado
+// descuadra el arqueo.
+test("el monto se muestra en unidades mayores sin perder centimos (S6)", () => {
+  assert.equal(formatAmount(2_500), "$25.00");
+  assert.equal(formatAmount(1_234), "$12.34");
+  assert.equal(formatAmount(5), "$0.05");
+  assert.equal(formatAmount(0), "$0.00");
+  assert.equal(formatAmount(-150), "-$1.50");
+  assert.equal(formatAmount(1_000, "VES"), "10.00 VES");
+});
+
+test("un monto que no es entero en unidades menores lanza (S6)", () => {
+  for (const roto of [12.5, Number.NaN, Number.POSITIVE_INFINITY]) {
+    assert.throws(() => formatAmount(roto), /total/);
+  }
+});
+
+// La hora del pendiente es la de la venta local, sin segundos.
+test("la hora del pendiente se muestra corta y una fecha rota no rompe la fila (S6)", () => {
+  assert.match(formatLocalTime(ITEM.at), /^\d{2}:\d{2}$/);
+  assert.equal(formatLocalTime("no-es-una-fecha"), "-");
+  assert.equal(formatLocalTime(""), "-");
+});
+
+/* ------------------------------------------------------------------ */
+/* Filas de la bandeja                                                 */
+/* ------------------------------------------------------------------ */
+
+// El orden es el de la cola (FIFO): lo primero que se guardo es lo primero que
+// hay que resolver, y lo que bloquea el cierre.
+test("las filas conservan el orden FIFO de la cola (§7.1)", () => {
+  const filas = toPendingRows([
+    ITEM,
+    { ...ITEM, orderId: "ORD-2", total: 300, state: "conflict" },
+  ]);
+
+  assert.deepEqual(
+    filas.map((fila) => fila.orderId),
+    ["ORD-1", "ORD-2"],
+  );
+  assert.equal(filas[0].amount, "$25.00");
+  assert.equal(filas[1].stateLabel, "Conflicto");
+  assert.equal(filas[0].stateLabel, "Pendiente");
+  assert.match(filas[0].time, /^\d{2}:\d{2}$/);
+});
+
+test("un estado desconocido en la cola no se inventa: queda pendiente (§7.4)", () => {
+  const filas = toPendingRows([{ ...ITEM, state: "raro" }]);
+
+  assert.equal(filas[0].state, "pending");
+  assert.equal(filas[0].stateLabel, "Pendiente");
+});
+
+/* ------------------------------------------------------------------ */
+/* Salidas legales (§6.3)                                              */
+/* ------------------------------------------------------------------ */
+
+// §6.3: las tres salidas legales existen, estan y NO se pueden ejecutar todavia
+// (el backend lo resuelve en T9). Una salida sin motivo sería un boton muerto.
+test("las tres salidas legales de §6.3 estan deshabilitadas con su motivo (§6.3)", () => {
+  assert.deepEqual(
+    LEGAL_EXITS.map((salida) => salida.id),
+    ["completar", "sustituir", "anular-devolucion"],
+  );
+  assert.equal(LEGAL_EXITS.length, 3);
+
+  for (const salida of LEGAL_EXITS) {
+    assert.equal(salida.enabled, false, `salida habilitada por error: ${salida.id}`);
+    assert.equal(typeof salida.disabledReason, "string");
+    assert.ok(salida.disabledReason.length > 10, `motivo demasiado corto: ${salida.id}`);
+  }
+
+  // La anulacion es nota de credito (D5) y la devolucion se encola (D6): como el
+  // backend todavia no las recibe offline, el motivo lo dice.
+  const anular = LEGAL_EXITS[2];
+  assert.match(anular.label, /anular/i);
+  assert.match(anular.disabledReason, /nota de crédito|devolución/i);
+});
+
+/* ------------------------------------------------------------------ */
+/* Permiso de la bandeja (H4)                                          */
+/* ------------------------------------------------------------------ */
+
+// H4: un agente sin permiso no abre la bandeja. Solo supervisor resuelve.
+test("la bandeja exige permiso de caja: el vendedor no la abre (H4)", () => {
+  assert.equal(canOpenTray(["accounting.cash"]), true);
+  assert.equal(canOpenTray(["ACCOUNTING.CASH"]), true);
+  assert.equal(canOpenTray([" accounting.cash "]), true);
+  // Los permisos de administracion que ya existen en este repo tambien mandan.
+  assert.equal(canOpenTray(["contable"]), true);
+  assert.equal(canOpenTray(["admin"]), true);
+  assert.equal(canOpenTray(["administrativo"]), true);
+
+  assert.equal(canOpenTray([]), false);
+  assert.equal(canOpenTray(["vendedor"]), false);
+  assert.equal(canOpenTray(["seniat"]), false);
+  assert.equal(canOpenTray(null), false);
+  assert.equal(canOpenTray(undefined), false);
+  assert.equal(canOpenTray([42, null]), false);
+});

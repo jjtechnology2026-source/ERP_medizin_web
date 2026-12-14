@@ -7,6 +7,7 @@ import {
   type SessionData,
 } from "@/modules/core/lib/session-token";
 import { proxyBaseUrl } from "@/modules/offline/lib/gate.ts";
+import { emitOffline, offlineEventFor } from "@/modules/offline/lib/offline-events.ts";
 import { CAPABILITIES } from "@/modules/offline/lib/platform.ts";
 
 const cleanToken = (t: string | undefined) =>
@@ -69,6 +70,10 @@ api.interceptors.request.use(async (config) => {
 
 api.interceptors.response.use(
   (res) => {
+    // S2/S9: la respuesta del sidecar se convierte en evento de UI (aviso de
+    // "guardada local"). En web no hay nada que leer y no se emite nada (G1).
+    notifyOfflineEvent(res.config, res.data);
+
     // Auditoría automática en segundo plano (fire-and-forget)
     try {
       const isProxy = (res.config as any).skipProxyInterceptor;
@@ -131,6 +136,11 @@ api.interceptors.response.use(
     const req = err.config;
     const status = err.response?.status;
 
+    // Las respuestas que exigen internet (NEEDS_INTERNET) y la falta de turno
+    // (NO_SESSION) viajan como error HTTP, asi que se leen aca tambien: si no, el
+    // cajero nunca veria el aviso que explica por que no se hizo la operacion.
+    notifyOfflineEvent(req, err.response?.data);
+
     if ((req as any).skipAuthInterceptor) return Promise.reject(err);
 
     const isAuthError = [401, 402, 403].includes(status);
@@ -177,3 +187,25 @@ api.interceptors.response.use(
 );
 
 export default api;
+
+/**
+ * Publica el evento offline de una respuesta, si esa respuesta lo tiene.
+ *
+ * REGLAS: en web no hace nada (`CAPABILITIES.offline` es false, G1) y NUNCA lanza,
+ * porque corre dentro del interceptor de una venta ya cobrada: un fallo del aviso no
+ * puede romper el cobro. La traduccion y la guarda de plataforma son puras
+ * (`offlineEventFor`); aca solo se resuelve la URL original, que el interceptor de
+ * request guardo dentro del body que manda al proxy.
+ */
+function notifyOfflineEvent(config: any, payload: unknown): void {
+  try {
+    const body = config?.data;
+    const parsed = typeof body === "string" ? JSON.parse(body) : body;
+    const url = typeof parsed?.url === "string" ? parsed.url : String(config?.url ?? "");
+    const event = offlineEventFor(CAPABILITIES, payload, url);
+
+    if (event !== null) emitOffline(event);
+  } catch {
+    // El aviso es de la UI, no de la venta: aca no se rompe nada.
+  }
+}
