@@ -49,6 +49,9 @@ Plan de diseño: `docs/planificacion-modo-offline-desktop.md`.
 - **S14** — Un script de release equivalente al de restaurante, en este repo: crea la versión y la sube a R2 de una sola vez, alimentándose de las credenciales de Cloudflare puestas en el archivo `.env`.
   > "toma en cuenta de ser el tiene el restaurante tiene un tiene un script para correr para crear la nueva versión y subirla de una vez el red haz un script equivalente y colocalo en este repo claro que después yo tenga que inyectarles las credenciales pues en archivo punto emp donde están las credenciales de de clofer y bueno desde ahí él se alimenta y la sube de una sola vez para que subirlo también automático si queremos subir nosotros propiamente"
 
+- **S15** — Un Z capturado sin internet se sincroniza al volver la conexión, con su lectura de máquina, y cubre los tres modos de facturación (máquina fiscal, pos80, libro).
+  > "En el caso de que existe offline un reporte Z y no puede llegar al backend después, cuando haya Internet, se va a sincronizar ese reporte Z a la máquina fiscal ejemplo. Y ya abarca otros casos los otros modos de facturación."
+
 ## Tasks
 
 | ID | Tarea | Specs | Ruta | Commit |
@@ -70,6 +73,7 @@ Plan de diseño: `docs/planificacion-modo-offline-desktop.md`.
 | T15 | Iconos Mara del ejecutable y del instalador | S12 | writer | cc80a31 |
 | T16 | Descarga del instalador debajo del login, solo en web | S13 | inline | cfb4082 |
 | T17 | Script de release a R2 (`scripts/release-desktop.sh`) | S14 | inline | b917d2e |
+| T18 | Transporte real de sincronización y Z offline para los tres modos de facturación | S15, S4 | writer | hecho |
 
 ## Casos borde
 
@@ -197,3 +201,7 @@ Cada caso tiene comportamiento esperado y la tarea que lo cubre. "Bloquear" sign
 - **L6** (script de release, literal):
   > "y toma en cuenta de ser el tiene el restaurante tiene un tiene un script para correr para crear la nueva versión y subirla de una vez el red haz un script equivalente y colocalo en este repo claro que después yo tenga que inyectarles las credenciales pues en archivo punto emp donde están las credenciales de de clofer y bueno desde ahí él se alimenta y la sube de una sola vez para que subirlo también automático si queremos subir nosotros propiamente"
   Implementado en `scripts/release-desktop.sh`: version semver, bump en `tauri.conf.json`+`Cargo.toml`, build NSIS (cargo-xwin en Linux), firma minisign obligatoria, subida a `desktop/` con instalador versionado inmutable, `latest.json` (web), `updater.json` (updater nativo), canal `stable|beta` y `--rollback <version>`. Credenciales por `.env` (`R2_ACCOUNT_ENDPOINT`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET`, opcional `R2_PUBLIC_BASE_URL`), nunca impresas. Bloquea republicar una version existente.
+
+- **L7** (sincronizacion del Z offline, literal):
+  > "En el caso de que existe offline un reporte Z y no puede llegar al backend después, cuando haya Internet, se va a sincronizar ese reporte Z a la máquina fiscal ejemplo. Y ya abarca otros casos los otros modos de facturación."
+  Se agrega **S15** y **T18**: el Z capturado sin red viaja en la cola con su lectura de maquina y se sube al reconectar en los tres origenes del backend (`maquina_fiscal`, `pos80`, `libro`), siempre despues de las ventas y antes del cierre.

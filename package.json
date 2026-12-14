@@ -56,6 +56,8 @@
     "test:offline-sync": "node --experimental-sqlite --experimental-strip-types --test modules/offline/lib/sync/*.test.mjs",
     "test:offline-apply": "node --experimental-sqlite --experimental-strip-types --test modules/offline/lib/sync/apply.test.mjs",
     "test:offline-dispatch": "node --experimental-sqlite --experimental-strip-types --test modules/offline/server/dispatch.test.mjs modules/offline/server/forward.test.mjs modules/offline/server/store.test.mjs",
+    "test:offline-z": "node --experimental-sqlite --experimental-strip-types --test modules/offline/lib/z-report.test.mjs modules/offline/lib/repos/z-pending.test.mjs",
+    "test:offline-transport": "node --experimental-strip-types --test modules/offline/server/transport.test.mjs",
     "test:desktop-config": "node --test scripts/desktop-config.test.mjs",
     "desktop:config": "node scripts/desktop-config.mjs",
     "desktop:icons": "npx @tauri-apps/cli icon public/mara-icon.svg",
