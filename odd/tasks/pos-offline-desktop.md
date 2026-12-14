@@ -183,6 +183,26 @@ Cada caso tiene comportamiento esperado y la tarea que lo cubre. "Bloquear" sign
 | H4 | Agente sin permiso abre la bandeja | Gate por permiso; solo supervisor resuelve conflictos | T10 |
 | H5 | PIN de supervisor adivinado por fuerza bruta | Bloqueo por intentos y registro de auditoría | T13 |
 
+## Entrega
+
+La rama `feat/pos-offline-desktop` acumula ~19.000 líneas en 31 commits: es demasiado
+para una sola revisión. Al publicar se corta en PRs encadenados, en este orden
+(cada uno compila y pasa sus tests por separado):
+
+1. Plataforma y descarga web (T2, T16) — `cfb4082`
+2. Persistencia local SQLite (T3) — `d8b54e9`
+3. Repositorios + outbox (T4, T6) — `ae6fcf6`
+4. Stock + motor de sync (T5, T7) — `79ef287`
+5. Portero offline + ruta (T8) — `9ba87c4`
+6. Superficies de UI (T10) + cierre bloqueado — `a88b07d`, `86d64c0`, `6de2903`
+7. Lease, deltas MQTT, transporte y Z (T13, T12, T18) — `04d1689`, `3dab451`, `f42a01b`, `089f5a7`
+8. Conteo de lotes negativos (T19) — `2d8809b`
+9. Shell Tauri + iconos + release (T11, T15, T17) — `b917d2e`, `cc80a31`
+10. Documentación y runbook (T1, T14) — `b9523d1`
+
+El backend (`feat/pos-offline-backend`, 4 commits) va como PR propio en
+`Backend-administrativo`.
+
 ## Log
 
 - **L1** (solicitud original, literal):
