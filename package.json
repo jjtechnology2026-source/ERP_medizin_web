@@ -45,7 +45,8 @@
     "test:reprint-channel": "node --experimental-strip-types --test test/reprint-channel.test.mjs",
     "test:offline-capabilities": "node --experimental-strip-types --test modules/offline/lib/capabilities.test.mjs",
     "test:offline-installer": "node --experimental-strip-types --test modules/offline/lib/installer-offers.test.mjs",
-    "test:offline": "node --experimental-strip-types --test modules/offline/lib/*.test.mjs"
+    "test:offline": "node --experimental-strip-types --test modules/offline/lib/*.test.mjs",
+    "test:offline-db": "node --experimental-sqlite --experimental-strip-types --test modules/offline/lib/db/*.test.mjs"
   },
   "dependencies": {
     "@bufbuild/protobuf": "^2.12.0",
