@@ -1,3 +1,5 @@
+import InstallersCard from "@/modules/offline/components/InstallersCard";
+
 interface LoginWrapperProps {
   children: React.ReactNode;
 }
@@ -22,6 +24,9 @@ export default function LoginWrapper({ children }: LoginWrapperProps) {
       <div className="relative z-10 w-full max-w-xl px-0 mt-20 sm:px-4">
         <div className="bg-white rounded-[3rem] shadow-[0_30px_70px_rgba(0,0,0,0.15)] p-6 border border-gray-100 sm:p-10 md:p-14">{children}</div>
       </div>
+
+      {/* Descarga del ejecutable: solo en la web, nunca desde el ejecutable (S13) */}
+      <InstallersCard />
 
       {/* Versión del sistema */}
       <div className="absolute bottom-4 left-0 w-full text-center z-20">
