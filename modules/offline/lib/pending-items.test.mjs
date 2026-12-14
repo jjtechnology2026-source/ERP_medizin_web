@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { LEGAL_EXITS, canOpenTray, formatAmount, formatLocalTime, toPendingRows } from "./pending-items.ts";
+import { LEGAL_EXITS, canOpenTray, formatAmount, formatLocalTime, permitsFromSession, toPendingRows } from "./pending-items.ts";
 
 // Filas de la bandeja de pendientes (S2, S11 / casos C1, E2, H4 de
 // `odd/tasks/pos-offline-desktop.md` y §6.3 de
@@ -133,4 +133,23 @@ test("la bandeja exige permiso de caja: el vendedor no la abre (H4)", () => {
   assert.equal(canOpenTray(null), false);
   assert.equal(canOpenTray(undefined), false);
   assert.equal(canOpenTray([42, null]), false);
+});
+
+// H4: la ruta lee los permisos del `token.user` de next-auth y los pasa al
+// handler en la misma forma que espera `canOpenTray`. Un token raro no concede
+// nada.
+test("los permisos de la sesion salen del token en la forma que espera la bandeja (H4)", () => {
+  assert.deepEqual(permitsFromSession({ id: "agente-1", permits: ["accounting.cash", "venta"] }), [
+    "accounting.cash",
+    "venta",
+  ]);
+  assert.equal(canOpenTray(permitsFromSession({ permits: ["accounting.cash"] })), true);
+
+  assert.deepEqual(permitsFromSession({ id: "agente-1", permits: [] }), []);
+  assert.equal(canOpenTray(permitsFromSession({ id: "agente-1", permits: [] })), false);
+  assert.deepEqual(permitsFromSession({ id: "agente-1" }), []);
+  assert.deepEqual(permitsFromSession({ permits: "accounting.cash" }), []);
+  assert.deepEqual(permitsFromSession({ permits: [42, null, "admin"] }), ["admin"]);
+  assert.deepEqual(permitsFromSession(null), []);
+  assert.deepEqual(permitsFromSession(undefined), []);
 });

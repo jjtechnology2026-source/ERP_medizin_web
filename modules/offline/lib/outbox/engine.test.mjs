@@ -13,6 +13,7 @@ import {
   pendingCount,
   rearmConflict,
   rearmStale,
+  releaseBlocked,
 } from "./engine.ts";
 
 // Motor de outbox (S2, S6, S8 / casos A6, B3, B4, B6, C2, D12 de
@@ -277,4 +278,42 @@ test("rearmConflict falla si la entidad no existe o no esta en conflict (S16)", 
   assert.equal(driver.get("SELECT state FROM outbox WHERE seq = ?", [hecha.seq]).state, "done");
   assert.equal(driver.get("SELECT state FROM outbox WHERE seq = ?", [pendiente.seq]).state, "pending");
   assert.equal(driver.get("SELECT count(*) AS total FROM outbox").total, 2);
+});
+
+// D5: la reserva de la devolucion nace en `blocked` (no la puede empujar un ciclo
+// de sincronizacion) y solo pasa a `pending` cuando el backend acepta la nota de
+// credito.
+test("una fila encolada en blocked no se envia hasta que releaseBlocked la suelta (D5)", async (t) => {
+  const driver = await openBaseDePrueba(t, "outbox-blocked-release");
+  const reserva = enqueue(
+    driver,
+    venta("devolucion:ORD-0001", { kind: "transaccion", idempotencyKey: "devolucion:ORD-0001", state: "blocked" }),
+  );
+
+  assert.equal(reserva.state, "blocked");
+  assert.equal(nextRunnable(driver, T0), null, "blocked no es candidata");
+  assert.equal(claim(driver, reserva.seq, T0), false, "blocked no se puede reclamar");
+  assert.equal(pendingCount(driver), 1, "sigue contando como pendiente del turno");
+
+  releaseBlocked(driver, reserva.seq);
+
+  const fila = driver.get(
+    "SELECT state, next_attempt_at AS nextAttemptAt FROM outbox WHERE seq = ?",
+    [reserva.seq],
+  );
+  assert.equal(fila.state, "pending");
+  assert.equal(fila.nextAttemptAt, null);
+  assert.equal(nextRunnable(driver, T0).seq, reserva.seq);
+  assert.equal(claim(driver, reserva.seq, T0), true);
+});
+
+test("releaseBlocked rechaza una fila que no existe o que no esta en blocked (D5)", async (t) => {
+  const driver = await openBaseDePrueba(t, "outbox-release-blocked-rechazos");
+  const pendiente = enqueue(driver, venta("ORD-0001"));
+
+  assert.throws(() => releaseBlocked(driver, pendiente.seq), /no est.*blocked/i);
+  assert.throws(() => releaseBlocked(driver, 9999), /no existe/i);
+
+  assert.equal(driver.get("SELECT state FROM outbox WHERE seq = ?", [pendiente.seq]).state, "pending");
+  assert.equal(driver.get("SELECT count(*) AS total FROM outbox").total, 1);
 });

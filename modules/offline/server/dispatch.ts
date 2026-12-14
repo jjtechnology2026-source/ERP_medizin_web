@@ -23,13 +23,14 @@ import { normalizeBarcode } from "../../cash-register/lib/barcode.ts";
 import { resolveNotaCreditoPaymentMethod } from "../../facturas/lib/nota-credito-flow.ts";
 import type { SqlDriver } from "../lib/db/driver.ts";
 import { localHandlerFor } from "../lib/gate.ts";
-import { enqueue } from "../lib/outbox/engine.ts";
+import { enqueue, releaseBlocked } from "../lib/outbox/engine.ts";
 import { effectiveStock, findByBarcode, findByProductId } from "../lib/repos/catalog.ts";
 import { addCashMovement, saveArqueo } from "../lib/repos/cash-ledger.ts";
 import { loadLease } from "../lib/repos/lease.ts";
 import { requireOfflinePin, type PinCheckResult } from "../lib/pin.ts";
 import { getNumberMeta } from "../lib/repos/meta.ts";
 import { createLocalOrder, getLocalOrder, type LocalOrderInput } from "../lib/repos/orders.ts";
+import { canOpenTray } from "../lib/pending-items.ts";
 import { completarVenta, hasFiscalReceipt, sustituirLinea } from "../lib/tray-exits.ts";
 import type { Forwarder, ForwardRequest, ForwardResult } from "./forward.ts";
 
@@ -76,6 +77,8 @@ export interface OfflineRequestContext {
   forwarder?: Forwarder;
   /** Cabeceras del agente (token) para reenviar la nota de credito. */
   headers?: Record<string, string>;
+  /** Permisos del agente autenticado (H4). Sin esto las salidas de la bandeja se niegan. */
+  permits?: readonly string[];
   /** La ruta ya sondeo el backend; false corta las salidas online. */
   online?: boolean;
 }
@@ -125,22 +128,34 @@ export async function handleOfflineRequest(ctx: OfflineRequestContext): Promise<
 /**
  * Unico punto de entrada de las tres salidas legales de la bandeja (T20).
  *
- * Se deja un solo embudo a proposito: T21 (PIN de supervisor) envuelve esta
- * funcion y las tres salidas quedan cubiertas sin repetir el control en cada una.
+ * Se deja un solo embudo a proposito: T21 (PIN de supervisor) y H4 (permisos y
+ * turno) envuelven esta funcion y las tres salidas quedan cubiertas sin repetir
+ * el control en cada una. Primero el PIN (autentica al agente); recien despues la
+ * autorizacion, que mira permisos y turno (el `orderId` viene del body, asi que no
+ * alcanza con que la venta exista).
  */
 async function ejecutarSalidaBandeja(
   ctx: OfflineRequestContext,
   now: string,
   kind: "tray.complete" | "tray.substitute" | "tray.refund",
 ): Promise<OfflineResponse> {
+  const cuerpo = registro(primerElemento(ctx.body));
+
   // S18: las tres salidas son acciones sensibles y exigen el PIN del agente.
   // Un unico embudo evita que una salida quede sin el control.
-  const cuerpo = registro(primerElemento(ctx.body));
   const pin = cuerpo !== null && typeof cuerpo.pin === "string" ? cuerpo.pin : null;
   const check = requireOfflinePin(ctx.driver, ctx.agent.id, pin, now);
 
   if (!check.ok) {
     return respuestaDePin(check);
+  }
+
+  // H4: con el PIN verificado todavia hay que autorizar la salida concreta.
+  const orderId = cuerpo === null ? null : texto(cuerpo.orderId ?? cuerpo.order_id);
+  const denegada = autorizarSalidaBandeja(ctx, orderId);
+
+  if (denegada !== null) {
+    return denegada;
   }
 
   switch (kind) {
@@ -402,6 +417,41 @@ function sinRedParaSalida(ctx: OfflineRequestContext): OfflineResponse | null {
   return null;
 }
 
+/** H4: solo un supervisor del turno abierto saca una venta de la bandeja. */
+const SIN_AUTORIZACION =
+  "No puedes resolver esta venta: no pertenece a tu turno abierto o no tienes permiso de supervisor.";
+
+/**
+ * Autoriza una salida de la bandeja: la venta tiene que ser del turno abierto en
+ * esta terminal y quien llama tiene que tener un permiso de bandeja.
+ *
+ * Un contexto sin permisos se niega, nunca se concede por defecto; el mensaje es
+ * el mismo para "no existe" y "es de otro turno", asi no filtra datos.
+ */
+function autorizarSalidaBandeja(
+  ctx: OfflineRequestContext,
+  orderId: string | null,
+): OfflineResponse | null {
+  const denegada = () => respuestaDeSalida(403, { message: SIN_AUTORIZACION });
+
+  if (!canOpenTray(ctx.permits)) {
+    return denegada();
+  }
+
+  if (orderId === null) {
+    return null;
+  }
+
+  const sesionActiva = sesionDelLease(ctx.driver);
+  const orden = getLocalOrder(ctx.driver, orderId);
+
+  if (orden === null || sesionActiva === null || orden.sesionCajaId !== sesionActiva) {
+    return denegada();
+  }
+
+  return null;
+}
+
 function respuestaDeSalida(
   status: number,
   body: Record<string, unknown>,
@@ -655,7 +705,9 @@ async function anularConDevolucion(
   const dtoNotaCredito = {
     factura_id: facturaId,
     sesion_caja_id: orden.sesionCajaId,
-    numero_control: `NC-${Date.parse(now)}`,
+    // Determinista: sale del id de la orden, no del reloj. Dos intentos de la
+    // misma venta llevan el mismo numero y el backend no emite dos notas.
+    numero_control: `NC-${orderId}`,
     motivo,
     tasa_cambio: tasa,
     observaciones,
@@ -670,30 +722,27 @@ async function anularConDevolucion(
     ],
   };
 
-  const nota = await reenviarAlBackend(ctx, {
-    url: "/admin/notas-credito",
-    method: "POST",
-    data: dtoNotaCredito,
-  });
-
-  if (!nota.ok) {
-    return { status: 503, body: NEEDS_INTERNET_BODY };
-  }
-
-  if (nota.status < 200 || nota.status >= 300) {
-    return respuestaDeSalida(nota.status >= 500 ? 502 : 409, {
-      message:
-        mensajeDelBackend(nota.body) ??
-        `El servidor rechazó la nota de crédito (HTTP ${nota.status})`,
-    });
-  }
-
   // D6: la devolucion se encola como solicitud; nunca se aplica en local.
-  const fila = ctx.driver.transaction(() =>
-    enqueue(ctx.driver, {
+  // La reserva se escribe ANTES del POST, en una sola transaccion: es el candado
+  // contra la nota de credito duplicada (dos llamadas, un reintento o un corte
+  // despues de emitirla). Si ya existe, no se vuelve a llamar al backend.
+  // Nace en `blocked` para que un ciclo de sincronizacion no empuje la devolucion
+  // antes de que exista la nota de credito; se suelta al aceptarla el backend.
+  const reserva = ctx.driver.transaction(() => {
+    const existente = ctx.driver.get<{ seq: number }>(
+      "SELECT seq FROM outbox WHERE idempotency_key = ?",
+      [clave],
+    );
+
+    if (existente !== undefined) {
+      return { seq: existente.seq, nueva: false };
+    }
+
+    const fila = enqueue(ctx.driver, {
       kind: "transaccion",
       entityId: clave,
       idempotencyKey: clave,
+      state: "blocked",
       payload: {
         sesion_caja_id: orden.sesionCajaId,
         tipo: "devolucion",
@@ -706,20 +755,63 @@ async function anularConDevolucion(
         device_time: now,
       },
       now,
-    }),
-  );
+    });
+
+    return { seq: fila.seq, nueva: true };
+  });
+
+  if (!reserva.nueva) {
+    return respuestaDeSalida(200, {
+      data: { orderId, outboxSeq: reserva.seq, alreadyRequested: true },
+      message: "La devolución ya estaba encolada",
+    });
+  }
+
+  const nota = await reenviarAlBackend(ctx, {
+    url: "/admin/notas-credito",
+    method: "POST",
+    data: dtoNotaCredito,
+  });
+
+  if (!nota.ok) {
+    liberarReservaDevolucion(ctx.driver, reserva.seq, clave);
+    return { status: 503, body: NEEDS_INTERNET_BODY };
+  }
+
+  if (nota.status < 200 || nota.status >= 300) {
+    liberarReservaDevolucion(ctx.driver, reserva.seq, clave);
+    return respuestaDeSalida(nota.status >= 500 ? 502 : 409, {
+      message:
+        mensajeDelBackend(nota.body) ??
+        `El servidor rechazó la nota de crédito (HTTP ${nota.status})`,
+    });
+  }
 
   const notaId = idDeRespuesta(nota.body);
+
+  // La nota de credito ya existe en el backend: recien ahora la devolucion puede
+  // viajar en el proximo ciclo de sincronizacion.
+  releaseBlocked(ctx.driver, reserva.seq);
 
   return respuestaDeSalida(200, {
     data: {
       orderId,
       facturaId,
-      outboxSeq: fila.seq,
+      outboxSeq: reserva.seq,
       alreadyRequested: false,
       ...(notaId === null ? {} : { notaCreditoId: notaId }),
     },
     message: "Nota de crédito emitida y devolución encolada",
+  });
+}
+
+/**
+ * Suelta la reserva de la devolucion cuando la nota de credito no se emitio, para
+ * que un reintento pueda volver a intentarla (con el mismo `numero_control`).
+ */
+function liberarReservaDevolucion(driver: SqlDriver, seq: number, clave: string): void {
+  driver.transaction(() => {
+    driver.run("DELETE FROM outbox WHERE seq = ? AND idempotency_key = ?", [seq, clave]);
   });
 }
 

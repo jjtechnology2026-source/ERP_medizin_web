@@ -8,6 +8,7 @@ import { loadArqueo } from "../lib/repos/cash-ledger.ts";
 import { saveLease } from "../lib/repos/lease.ts";
 import { setMeta } from "../lib/repos/meta.ts";
 import { getLocalOrder } from "../lib/repos/orders.ts";
+import { permitsFromSession } from "../lib/pending-items.ts";
 import { openBaseDePrueba } from "../lib/repos/testing.mjs";
 import { handleOfflineRequest } from "./dispatch.ts";
 
@@ -71,6 +72,7 @@ function pedido(driver, overrides = {}) {
     method: "POST",
     params: {},
     body: null,
+    permits: ["accounting.cash"],
     ...overrides,
   };
 }
@@ -513,12 +515,39 @@ function ok(body = {}, status = 200) {
   return { ok: true, status, body };
 }
 
+/** Forwarder de la anulacion: responde la factura y su detalle, y delega el POST. */
+function forwarderAnulacion(alPost) {
+  return forwarderFalso((req) => {
+    if (req.url === "/admin/facturas") {
+      return ok({
+        data: [
+          { id: "FAC-1", numero_control: "001-001", sesion_caja_id: "ses-1", total_ves: 123.4, tasa_cambio: 36.5 },
+        ],
+      });
+    }
+
+    if (req.url === "/admin/facturas/FAC-1") {
+      return ok({
+        data: {
+          factura: { id: "FAC-1", numero_control: "001-001", sesion_caja_id: "ses-1", total_ves: 123.4, tasa_cambio: 36.5 },
+          detalles: [{ id: "DET-1", descripcion: "Amoxicilina 500 mg", cantidad: 2, precio_unitario_ves: 52.29 }],
+          transacciones: [{ metodo_pago: "Efectivo", moneda: "VES", monto_ves: 123.4 }],
+        },
+      });
+    }
+
+    return alPost(req);
+  });
+}
+
 function sinRed() {
   return { ok: false, reason: "network", message: "sin red" };
 }
 
 async function ventaEnConflicto(driver, overrides = {}) {
   configurarPin(driver);
+  // H4: la venta tiene que ser del turno abierto en esta terminal.
+  saveLease(driver, leaseAbierto());
   upsertProducts(driver, [
     producto("prod-1", "7590001", "L1", 10),
     producto("prod-2", "7590002", "L2", 5),
@@ -785,7 +814,7 @@ test("Anular con devolución emite la nota de crédito y encola la devolución c
   assert.deepEqual(nc.data, {
     factura_id: "FAC-1",
     sesion_caja_id: "ses-1",
-    numero_control: `NC-${Date.parse(NOW)}`,
+    numero_control: "NC-ORD-0001",
     motivo: "devolucion",
     tasa_cambio: 36.5,
     observaciones: "Anulación de venta offline ORD-0001",
@@ -1134,4 +1163,185 @@ test("un verificador corrupto tampoco autentica ni aplica la salida (S18)", asyn
   assert.equal(res.body.code, "PIN_NOT_CONFIGURED");
   assert.deepEqual(estadoBase(driver), antes);
   assert.equal(forwarder.calls.length, 0);
+});
+
+test("las salidas de la bandeja rechazan con 403 sin permiso o con una orden de otro turno (H4)", async (t) => {
+  const driver = await openBaseDePrueba(t, "dispatch-tray-403");
+  await ventaEnConflicto(driver, { numeroControlInterno: "001-001", serieFiscal: "SER-1" });
+  const antes = driver.all("SELECT * FROM outbox ORDER BY seq").map((fila) => ({ ...fila }));
+  const forwarder = forwarderFalso(() => ok({}));
+
+  const sinPermiso = await handleOfflineRequest(
+    pedido(driver, {
+      path: TRAY_COMPLETE_PATH,
+      body: { orderId: "ORD-0001", pin: PIN },
+      forwarder,
+      permits: [],
+    }),
+  );
+  assert.equal(sinPermiso.status, 403);
+  assert.equal(sinPermiso.body.success, false);
+  assert.match(sinPermiso.body.message, /supervisor/i);
+
+  driver.run("UPDATE order_local SET sesion_caja_id = 'ses-2' WHERE id = 'ORD-0001'");
+  const otroTurno = await handleOfflineRequest(
+    pedido(driver, {
+      path: TRAY_REFUND_PATH,
+      body: { orderId: "ORD-0001", pin: PIN },
+      forwarder,
+    }),
+  );
+  assert.equal(otroTurno.status, 403);
+  assert.equal(otroTurno.body.message, sinPermiso.body.message, "no filtra si la orden existe");
+
+  assert.equal(forwarder.calls.length, 0);
+  assert.equal(getLocalOrder(driver, "ORD-0001").status, "conflict");
+  assert.deepEqual(driver.all("SELECT * FROM outbox ORDER BY seq").map((fila) => ({ ...fila })), antes);
+});
+
+test("Anular con devolución reserva el marcador antes del POST y las llamadas simultáneas emiten una sola nota (D5)", async (t) => {
+  const driver = await openBaseDePrueba(t, "dispatch-tray-anular-reserva");
+  await ventaEnConflicto(driver, { numeroControlInterno: "001-001", serieFiscal: "SER-1" });
+  const numeros = [];
+  let reservaEnPost = null;
+  const forwarder = forwarderAnulacion((req) => {
+    reservaEnPost = driver.get(
+      "SELECT state FROM outbox WHERE idempotency_key = 'devolucion:ORD-0001'",
+    );
+    numeros.push(req.data.numero_control);
+    return ok({ success: true, data: { id: "NC-1" } }, 201);
+  });
+
+  const [a, b] = await Promise.all([
+    handleOfflineRequest(
+      pedido(driver, { path: TRAY_REFUND_PATH, body: { orderId: "ORD-0001", pin: PIN }, forwarder }),
+    ),
+    handleOfflineRequest(
+      pedido(driver, { path: TRAY_REFUND_PATH, body: { orderId: "ORD-0001", pin: PIN }, forwarder }),
+    ),
+  ]);
+
+  assert.equal(reservaEnPost?.state, "blocked", "la reserva ya está escrita, bloqueada, cuando se llama al backend");
+  assert.equal(numeros.length, 1, "una sola nota de crédito");
+  assert.equal(numeros[0], "NC-ORD-0001");
+  assert.deepEqual([a.status, b.status], [200, 200]);
+  assert.equal(
+    driver.get("SELECT state FROM outbox WHERE idempotency_key = 'devolucion:ORD-0001'").state,
+    "pending",
+    "la reserva pasa a pendiente solo cuando el backend aceptó la nota",
+  );
+});
+
+test("una nota de crédito fallida libera la reserva y el reintento reutiliza el mismo numero_control (D5)", async (t) => {
+  const driver = await openBaseDePrueba(t, "dispatch-tray-anular-reintento");
+  await ventaEnConflicto(driver, { numeroControlInterno: "001-001", serieFiscal: "SER-1" });
+  const numeros = [];
+  const falla = forwarderAnulacion((req) => {
+    numeros.push(req.data.numero_control);
+    return sinRed();
+  });
+
+  const primero = await handleOfflineRequest(
+    pedido(driver, { path: TRAY_REFUND_PATH, body: { orderId: "ORD-0001", pin: PIN }, forwarder: falla }),
+  );
+  assert.equal(primero.status, 503);
+  assert.equal(
+    driver.get("SELECT count(*) AS total FROM outbox WHERE idempotency_key = 'devolucion:ORD-0001'").total,
+    0,
+    "la reserva se libera",
+  );
+
+  const reintento = forwarderAnulacion((req) => {
+    numeros.push(req.data.numero_control);
+    return ok({ success: true, data: { id: "NC-1" } }, 201);
+  });
+  const segundo = await handleOfflineRequest(
+    pedido(driver, {
+      path: TRAY_REFUND_PATH,
+      body: { orderId: "ORD-0001", pin: PIN },
+      forwarder: reintento,
+      now: "2026-01-01T11:30:00.000Z",
+    }),
+  );
+
+  assert.equal(segundo.status, 200);
+  assert.equal(segundo.body.data.alreadyRequested, false);
+  assert.equal(numeros.length, 2);
+  assert.equal(numeros[0], numeros[1], "mismo numero_control aunque cambie la hora");
+  assert.equal(numeros[1], "NC-ORD-0001");
+
+  const tercero = await handleOfflineRequest(
+    pedido(driver, { path: TRAY_REFUND_PATH, body: { orderId: "ORD-0001", pin: PIN }, forwarder: reintento }),
+  );
+  assert.equal(tercero.status, 200);
+  assert.equal(tercero.body.data.alreadyRequested, true);
+  assert.equal(numeros.length, 2, "tras el éxito no hay otro POST");
+  assert.equal(reintento.calls.filter((call) => call.method === "POST").length, 1);
+});
+
+test("tras anular con devolución, Completar y Sustituir se rechazan sin tocar la base (D5)", async (t) => {
+  const driver = await openBaseDePrueba(t, "dispatch-tray-anular-bloqueo");
+  await ventaEnConflicto(driver, { numeroControlInterno: "001-001", serieFiscal: "SER-1" });
+  const forwarder = forwarderAnulacion(() => ok({ success: true, data: { id: "NC-1" } }, 201));
+
+  const anulada = await handleOfflineRequest(
+    pedido(driver, { path: TRAY_REFUND_PATH, body: { orderId: "ORD-0001", pin: PIN }, forwarder }),
+  );
+  assert.equal(anulada.status, 200);
+
+  const antes = driver.all("SELECT * FROM outbox ORDER BY seq").map((fila) => ({ ...fila }));
+  const completar = await handleOfflineRequest(
+    pedido(driver, { path: TRAY_COMPLETE_PATH, body: { orderId: "ORD-0001", pin: PIN }, forwarder }),
+  );
+  const sustituir = await handleOfflineRequest(
+    pedido(driver, {
+      path: TRAY_SUBSTITUTE_PATH,
+      body: {
+        orderId: "ORD-0001",
+        pin: PIN,
+        from: { productId: "prod-1", lote: "L1" },
+        to: { productId: "prod-2", lote: "L2", qty: 1 },
+      },
+      forwarder,
+    }),
+  );
+
+  assert.equal(completar.status, 409);
+  assert.match(completar.body.message, /nota de crédito/i);
+  assert.equal(sustituir.status, 409);
+  assert.match(sustituir.body.message, /nota de crédito/i);
+  assert.equal(getLocalOrder(driver, "ORD-0001").status, "conflict");
+  assert.deepEqual(driver.all("SELECT * FROM outbox ORDER BY seq").map((fila) => ({ ...fila })), antes);
+});
+
+// 4a: la ruta arma el contexto con los permisos del token de next-auth
+// (`permitsFromSession(token.user)`). Con permiso la salida pasa; sin permisos,
+// 403: sin este puente la bandeja quedaba en 403 tambien con un supervisor.
+test("los permisos de la sesión llegan al contexto: con permiso la salida pasa y sin permisos responde 403 (H4)", async (t) => {
+  const driver = await openBaseDePrueba(t, "dispatch-tray-permisos-sesion");
+  await ventaEnConflicto(driver);
+  const forwarder = forwarderFalso(() => ok({ success: true }, 200));
+
+  const conPermiso = await handleOfflineRequest(
+    pedido(driver, {
+      path: TRAY_COMPLETE_PATH,
+      body: { orderId: "ORD-0001", pin: PIN },
+      forwarder,
+      permits: permitsFromSession({ id: "agente-1", permits: ["accounting.cash"] }),
+    }),
+  );
+  assert.equal(conPermiso.status, 200);
+  assert.equal(conPermiso.body.success, true);
+
+  const sinPermisos = await handleOfflineRequest(
+    pedido(driver, {
+      path: TRAY_COMPLETE_PATH,
+      body: { orderId: "ORD-0001", pin: PIN },
+      forwarder,
+      permits: permitsFromSession({ id: "agente-1" }),
+    }),
+  );
+  assert.equal(sinPermisos.status, 403);
+  assert.equal(sinPermisos.body.success, false);
+  assert.match(sinPermisos.body.message, /supervisor/i);
 });

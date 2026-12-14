@@ -29,6 +29,8 @@ export interface ExitOrderState {
   status: string;
   fiscalNumeroControl?: string | null;
   fiscalSerie?: string | null;
+  /** Ya hay una devolucion reservada o con nota de credito emitida para la venta. */
+  refundRequested?: boolean;
 }
 
 export interface ExitAvailability {
@@ -47,6 +49,19 @@ const SIN_COMPROBANTE =
   "La venta no tiene comprobante fiscal: no hay factura que anular; usa Completar o Sustituir.";
 const CON_COMPROBANTE =
   "La venta ya tiene comprobante fiscal: no se puede sustituir un producto; hay que anular con devolución.";
+const YA_ANULADA =
+  "La venta ya se anuló con nota de crédito: no se puede completar ni sustituir; la devolución ya está encolada.";
+
+/**
+ * La devolucion encolada (`devolucion:<orderId>` en el outbox) es el marcador
+ * local de que la venta ya se anulo con nota de credito (D5).
+ */
+export function tieneDevolucion(driver: SqlDriver, orderId: string): boolean {
+  return (
+    driver.get("SELECT seq FROM outbox WHERE idempotency_key = ?", [`devolucion:${orderId}`]) !==
+    undefined
+  );
+}
 
 /** Una venta tiene comprobante fiscal si trae numero de control o serie. */
 export function hasFiscalReceipt(
@@ -73,6 +88,14 @@ export function exitAvailability(
   const online = options?.online === true;
   const enConflicto = order?.status === "conflict" || order?.status === "rejected";
   const fiscal = hasFiscalReceipt(order);
+
+  // D5: con la devolucion ya emitida ninguna salida se ofrece; rearmar la venta
+  // reenviaria una operacion ya anulada con nota de credito.
+  if (order?.refundRequested === true) {
+    const cerrada = { enabled: false, reason: YA_ANULADA };
+
+    return { completar: cerrada, sustituir: cerrada, "anular-devolucion": cerrada };
+  }
 
   return {
     completar: completarDisponibilidad(enConflicto, online),
@@ -162,6 +185,10 @@ export function completarVenta(driver: SqlDriver, orderId: string, now: string):
       throw new Error(`la venta ${orderId} no existe`);
     }
 
+    if (tieneDevolucion(driver, orderId)) {
+      throw new Error(YA_ANULADA);
+    }
+
     if (orden.status !== "conflict" && orden.status !== "rejected") {
       throw new Error(
         `Solo se puede completar una venta en conflicto o rechazada (estado actual: ${orden.status})`,
@@ -236,6 +263,10 @@ export function sustituirLinea(driver: SqlDriver, input: SustituirLineaInput): L
 
     if (orden === null) {
       throw new Error(`la venta ${orderId} no existe`);
+    }
+
+    if (tieneDevolucion(driver, orderId)) {
+      throw new Error(YA_ANULADA);
     }
 
     if (hasFiscalReceipt(orden)) {
@@ -456,7 +487,59 @@ function actualizarPayload(
     modelo.totalsystem = totalMayor;
   }
 
+  actualizarPagos(modelo, totalMayor);
+
   return payload;
+}
+
+/**
+ * Los pagos del payload tienen que sumar el total nuevo o el reenvio descuadra el
+ * cobro: con un solo pago se fija su monto; con varios se ajusta el ultimo.
+ */
+function actualizarPagos(modelo: Record<string, unknown>, totalMayor: number): void {
+  const pagos = Array.isArray(modelo.payments) ? modelo.payments : [];
+
+  if (pagos.length === 0) {
+    throw new Error(
+      "El payload de la venta no trae pagos: no se puede sustituir el total sin descuadrar el cobro",
+    );
+  }
+
+  let acumulado = 0;
+
+  for (let i = 0; i < pagos.length - 1; i += 1) {
+    const monto = montoDePago(pagos[i]);
+
+    if (monto === null) {
+      throw new Error("El payload de la venta trae un pago sin monto: no se puede repartir el total");
+    }
+
+    acumulado += monto;
+  }
+
+  const ultimo = pagos[pagos.length - 1] as unknown;
+
+  if (montoDePago(ultimo) === null) {
+    throw new Error("El payload de la venta trae un pago sin monto: no se puede repartir el total");
+  }
+
+  const pago = ultimo as Record<string, unknown>;
+  const campo = "amount" in pago ? "amount" : "monto";
+
+  // En centimos y de vuelta a unidades mayores: el reenvio no arrastra la basura
+  // de la coma flotante.
+  pago[campo] = Math.round((totalMayor - acumulado) * 100) / 100;
+}
+
+function montoDePago(pago: unknown): number | null {
+  if (!esRegistro(pago)) {
+    return null;
+  }
+
+  const valor = pago.amount ?? pago.monto;
+  const numero = typeof valor === "string" ? Number(valor.trim() || Number.NaN) : valor;
+
+  return typeof numero === "number" && Number.isFinite(numero) ? numero : null;
 }
 
 function resolverLineaDePayload(

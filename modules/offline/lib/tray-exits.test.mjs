@@ -220,6 +220,50 @@ test("sin red las tres salidas quedan deshabilitadas con un motivo legible (§8)
   }
 });
 
+test("con la devolución ya emitida, las tres salidas quedan deshabilitadas (D5)", () => {
+  const matriz = exitAvailability(
+    {
+      status: "conflict",
+      fiscalNumeroControl: "001-001",
+      fiscalSerie: "SER-1",
+      refundRequested: true,
+    },
+    { online: true },
+  );
+
+  for (const [id, salida] of Object.entries(matriz)) {
+    assert.equal(salida.enabled, false, id);
+    assert.match(salida.reason, /nota de crédito/i, id);
+  }
+});
+
+test("completar y sustituir se rechazan si la venta ya tiene la devolución encolada (D5)", async (t) => {
+  const driver = await openBaseDePrueba(t, "tray-devolucion-marcada");
+  prepararVenta(driver);
+  enqueue(driver, {
+    kind: "transaccion",
+    entityId: "devolucion:ORD-0001",
+    idempotencyKey: "devolucion:ORD-0001",
+    payload: { tipo: "devolucion" },
+    now: T0,
+  });
+  const antes = foto(driver);
+
+  assert.throws(() => completarVenta(driver, "ORD-0001", T1), /nota de crédito/i);
+  assert.deepEqual(foto(driver), antes);
+  assert.throws(
+    () =>
+      sustituirLinea(driver, {
+        orderId: "ORD-0001",
+        from: { productId: "prod-1", lote: "L1" },
+        to: { productId: "prod-2", lote: "L2", qty: 1 },
+        now: T1,
+      }),
+    /nota de crédito/i,
+  );
+  assert.deepEqual(foto(driver), antes);
+});
+
 test("una venta que no está en conflicto no ofrece ninguna salida", () => {
   for (const status of ["pending", "syncing", "synced", "draft"]) {
     const matriz = exitAvailability(
@@ -501,6 +545,81 @@ test("sustituir rechaza linea inexistente, producto fuera del cache y cantidad i
     );
     assert.deepEqual(foto(driver), antes, `la base cambió con ${JSON.stringify(cambio)}`);
   }
+});
+
+test("sustituir con un solo pago ajusta su monto al total nuevo (S17)", async (t) => {
+  const driver = await openBaseDePrueba(t, "tray-sustituir-pago-unico");
+  prepararVenta(driver);
+
+  sustituirLinea(driver, {
+    orderId: "ORD-0001",
+    from: { productId: "prod-1", lote: "L1" },
+    to: { productId: "prod-2", lote: "L2", qty: 3 },
+    now: T1,
+  });
+
+  const payload = JSON.parse(
+    driver.get("SELECT payload_json AS p FROM outbox WHERE entity_id = 'ORD-0001'").p,
+  );
+  const pagos = payload.order.payments;
+  assert.equal(pagos.length, 1);
+  assert.equal(pagos[0].amount, 30);
+  assert.equal(pagos[0].amount, payload.order.totalreal);
+});
+
+test("sustituir con varios pagos ajusta el último para que la suma sea el totalreal (S17)", async (t) => {
+  const driver = await openBaseDePrueba(t, "tray-sustituir-pagos-varios");
+  const modelo = modeloOrden({
+    payments: [
+      { method: "cash", amount: 10, currency: "USD" },
+      { method: "card", amount: 5.34, currency: "USD" },
+    ],
+  });
+  prepararVenta(driver, { payload: { sesionCajaId: "ses-1", order: modelo } });
+  driver.run("UPDATE outbox SET payload_json = ? WHERE entity_id = 'ORD-0001'", [
+    JSON.stringify({ sesionCajaId: "ses-1", order: modelo }),
+  ]);
+
+  sustituirLinea(driver, {
+    orderId: "ORD-0001",
+    from: { productId: "prod-1", lote: "L1" },
+    to: { productId: "prod-2", lote: "L2", qty: 3 },
+    now: T1,
+  });
+
+  const payload = JSON.parse(
+    driver.get("SELECT payload_json AS p FROM outbox WHERE entity_id = 'ORD-0001'").p,
+  );
+  const pagos = payload.order.payments;
+  assert.deepEqual(pagos.map((pago) => pago.method), ["cash", "card"]);
+  assert.equal(pagos[0].amount, 10);
+  assert.equal(pagos[1].amount, 20);
+  assert.equal(
+    pagos.reduce((suma, pago) => suma + pago.amount, 0),
+    payload.order.totalreal,
+  );
+});
+
+test("sustituir sin pagos en el payload falla y no toca la base (S17)", async (t) => {
+  const driver = await openBaseDePrueba(t, "tray-sustituir-sin-pagos");
+  const modelo = modeloOrden({ payments: [] });
+  prepararVenta(driver, { payload: { sesionCajaId: "ses-1", order: modelo } });
+  driver.run("UPDATE outbox SET payload_json = ? WHERE entity_id = 'ORD-0001'", [
+    JSON.stringify({ sesionCajaId: "ses-1", order: modelo }),
+  ]);
+  const antes = foto(driver);
+
+  assert.throws(
+    () =>
+      sustituirLinea(driver, {
+        orderId: "ORD-0001",
+        from: { productId: "prod-1", lote: "L1" },
+        to: { productId: "prod-2", lote: "L2", qty: 1 },
+        now: T1,
+      }),
+    /pagos/i,
+  );
+  assert.deepEqual(foto(driver), antes);
 });
 
 test("sustituir sin fila de outbox en conflicto revierte la linea y el stock (S17)", async (t) => {

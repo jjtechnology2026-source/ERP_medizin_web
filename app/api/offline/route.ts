@@ -33,6 +33,7 @@ import {
   localHandlerFor,
 } from "@/modules/offline/lib/gate.ts";
 import { CAPABILITIES } from "@/modules/offline/lib/platform.ts";
+import { permitsFromSession } from "@/modules/offline/lib/pending-items.ts";
 
 /** G1: la web no tiene modo offline. Ni siquiera revela que la ruta existe. */
 const OFFLINE_DISABLED_BODY = { success: false, message: "offline no habilitado" };
@@ -117,6 +118,10 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    // H4: los permisos del agente viajan al handler. Sin esto las salidas de la
+    // bandeja responden 403 en la app real, porque el contexto no los trae.
+    const permits = permitsFromSession(usuario);
+
     // Estado de la cola del turno: lo consumen el indicador, la bandeja y el
     // bloqueo de cierre. Es lectura local, no necesita sonda ni backend (A3, C1).
     if (url === LOCAL_STATUS_PATH) {
@@ -156,6 +161,7 @@ export async function POST(req: NextRequest) {
         data: payload.data,
         params,
         agent,
+        permits,
         headers: cabecerasHaciaElBackend(token, headersDelCliente, req),
       });
     }
@@ -389,6 +395,8 @@ interface SalidaBandejaRequest {
   data: unknown;
   params: Record<string, unknown>;
   agent: { id: string; pharmacyId: string };
+  /** H4: permisos del agente autenticado, en la forma que espera `canOpenTray`. */
+  permits: readonly string[];
   headers: Record<string, string>;
 }
 
@@ -443,6 +451,7 @@ async function resolverSalidaBandeja(request: SalidaBandejaRequest): Promise<Nex
     body: request.data,
     params: request.params,
     agent: request.agent,
+    permits: request.permits,
     now,
     forwarder,
     headers: request.headers,

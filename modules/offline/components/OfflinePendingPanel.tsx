@@ -285,6 +285,7 @@ function OfflinePendingPanelActive() {
                         status: fila.orderStatus,
                         fiscalNumeroControl: fila.fiscalNumeroControl,
                         fiscalSerie: fila.fiscalSerie,
+                        refundRequested: fila.refundRequested,
                       },
                       { online },
                     );

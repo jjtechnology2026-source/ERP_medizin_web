@@ -37,8 +37,11 @@ export type OutboxKind = "order.created" | "transaccion" | "arqueo" | "z.report"
  * - `failed`: fallo el intento; se reintenta cuando vence `next_attempt_at`.
  * - `conflict`: la rechazo el backend o no cuadra con el servidor; la resuelve un
  *   humano, no el reintento automatico (H4).
- * - `blocked`: reservada para T7 (turno en `CIERRE_PENDIENTE`: no se vende mas,
- *   solo se sincroniza y se reintenta, C2). Ninguna funcion de este motor la usa.
+ * - `blocked`: escrita pero todavia NO enviable. La usa la reserva de la
+ *   devolucion (D5): la fila `devolucion:<orderId>` nace `blocked` y solo pasa a
+ *   `pending` cuando el backend acepta la nota de credito (`releaseBlocked`), asi
+ *   un ciclo de sincronizacion no puede empujar una devolucion sin su nota. El
+ *   turno en `CIERRE_PENDIENTE` (C2) es el otro uso reservado.
  */
 export type OutboxState = "pending" | "syncing" | "done" | "failed" | "conflict" | "blocked";
 
@@ -123,6 +126,11 @@ interface EnqueueInput {
   payload: unknown;
   idempotencyKey: string;
   dependsOn?: number | null;
+  /**
+   * Estado inicial de la fila. Por defecto `pending` (enviable ya). `blocked`
+   * escribe la fila sin dejarla enviable: la suelta `releaseBlocked`.
+   */
+  state?: "pending" | "blocked";
   now?: string;
 }
 
@@ -154,6 +162,11 @@ export function enqueue(driver: SqlDriver, input: EnqueueInput): OutboxItem {
 
   const createdAt = canonical(input.now ?? new Date().toISOString());
   const dependsOn = input.dependsOn ?? null;
+  const state = input.state ?? "pending";
+
+  if (state !== "pending" && state !== "blocked") {
+    throw new Error(`estado inicial de outbox invalido: ${JSON.stringify(state)}`);
+  }
 
   return driver.transaction(() => {
     const existing = findByKey(driver, input.idempotencyKey);
@@ -169,13 +182,14 @@ export function enqueue(driver: SqlDriver, input: EnqueueInput): OutboxItem {
     driver.run(
       `INSERT INTO outbox (kind, entity_id, payload_json, depends_on, idempotency_key, state,
          attempts, next_attempt_at, last_error, created_at)
-       VALUES (?, ?, ?, ?, ?, 'pending', 0, NULL, NULL, ?)`,
+       VALUES (?, ?, ?, ?, ?, ?, 0, NULL, NULL, ?)`,
       [
         kind,
         input.entityId,
         JSON.stringify(input.payload ?? null),
         dependsOn,
         input.idempotencyKey,
+        state,
         createdAt,
       ],
     );
@@ -378,6 +392,34 @@ export function rearmConflict(driver: SqlDriver, entityId: string, now: string):
     driver.run(
       "UPDATE outbox SET state = 'pending', attempts = 0, next_attempt_at = NULL WHERE entity_id = ? AND state = 'conflict'",
       [entityId],
+    );
+  });
+}
+
+/**
+ * Suelta una fila en `blocked` para que el ciclo de sincronizacion pueda enviarla
+ * (D5: la reserva de la devolucion solo viaja cuando el backend ya acepto la nota
+ * de credito). La fila pasa a `pending` con `next_attempt_at = NULL`.
+ *
+ * Solo mueve `blocked`: una fila ya enviada o en vuelo no se toca. Si la fila no
+ * existe o no esta en `blocked` lanza, porque el llamador no puede creer que
+ * solto algo que no estaba.
+ */
+export function releaseBlocked(driver: SqlDriver, seq: number): void {
+  driver.transaction(() => {
+    const row = driver.get<{ state: string }>("SELECT state FROM outbox WHERE seq = ?", [seq]);
+
+    if (row === undefined) {
+      throw new Error(`releaseBlocked: no existe la fila ${seq} del outbox`);
+    }
+
+    if (row.state !== "blocked") {
+      throw new Error(`releaseBlocked: la fila ${seq} no esta en blocked (estado: ${row.state})`);
+    }
+
+    driver.run(
+      "UPDATE outbox SET state = 'pending', next_attempt_at = NULL WHERE seq = ? AND state = 'blocked'",
+      [seq],
     );
   });
 }

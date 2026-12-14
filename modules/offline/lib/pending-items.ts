@@ -27,6 +27,8 @@ export interface PendingRow {
   orderStatus: string;
   fiscalNumeroControl: string | null;
   fiscalSerie: string | null;
+  /** La devolucion ya se encolo con su nota de credito (D5): ninguna salida aplica. */
+  refundRequested: boolean;
   /** Lineas locales de la venta, para elegir que sustituir. */
   lines: OfflineTrayLine[];
 }
@@ -93,6 +95,8 @@ export function toPendingRows(items: readonly OfflineTrayItem[]): PendingRow[] {
       fiscalNumeroControl:
         typeof item?.fiscalNumeroControl === "string" ? item.fiscalNumeroControl : null,
       fiscalSerie: typeof item?.fiscalSerie === "string" ? item.fiscalSerie : null,
+      refundRequested:
+        (item as (OfflineTrayItem & { refundRequested?: unknown }) | null)?.refundRequested === true,
       lines: Array.isArray(item?.lines) ? item.lines : [],
     };
   });
@@ -140,4 +144,25 @@ export function canOpenTray(permits: readonly string[] | null | undefined): bool
   return permits.some(
     (permit) => typeof permit === "string" && TRAY_PERMITS.includes(permit.trim().toLowerCase()),
   );
+}
+
+/**
+ * Permisos del agente autenticado tal como llegan en el token de next-auth
+ * (`token.user.permits`), en la misma forma que espera `canOpenTray`.
+ *
+ * Cualquier otra forma (sin agente, sin arreglo, entradas que no son texto) da una
+ * lista vacia: un token raro no concede permisos, los quita.
+ */
+export function permitsFromSession(usuario: unknown): string[] {
+  if (typeof usuario !== "object" || usuario === null) {
+    return [];
+  }
+
+  const crudos = (usuario as { permits?: unknown }).permits;
+
+  if (!Array.isArray(crudos)) {
+    return [];
+  }
+
+  return crudos.filter((permit): permit is string => typeof permit === "string");
 }
