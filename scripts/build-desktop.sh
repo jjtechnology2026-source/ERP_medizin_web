@@ -99,6 +99,11 @@ mkdir -p "$SIDECAR_DIR/.next"
 cp -R .next/static "$SIDECAR_DIR/.next/static"
 cp -R public "$SIDECAR_DIR/public"
 
+# Tauri recorre `sidecar/` para empaquetarlo como recurso y muere si encuentra un
+# symlink roto: pnpm deja enlaces colgados en node_modules/.pnpm y no hacen falta
+# en runtime. Se limpian antes de empaquetar.
+find "$SIDECAR_DIR" -xtype l -delete 2>/dev/null || true
+
 # Sin secretos en el bundle: ningun .env* viaja dentro del sidecar.
 find "$SIDECAR_DIR" -maxdepth 3 -type f -name '.env*' -delete
 
