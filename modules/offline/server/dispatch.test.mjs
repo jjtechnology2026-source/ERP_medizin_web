@@ -1144,11 +1144,53 @@ test("la venta usa la tasa congelada del turno sobre la que manda el POS (D1, D2
   assert.equal(res.status, 201);
   const orden = getLocalOrder(driver, "ORD-0001");
   assert.equal(orden.rate, "50.5");
+
+  // S23/D2: lo que viaja al backend lleva la MISMA tasa congelada y el mismo
+  // cuerpo normalizado que quedo en order_local.payload_json, no el request crudo.
+  const filaOutbox = driver.get(
+    "SELECT payload_json AS payloadJson FROM outbox WHERE entity_id = 'ORD-0001' AND kind = 'order.created'",
+  );
+  const payloadOutbox = JSON.parse(filaOutbox.payloadJson);
+  assert.equal(payloadOutbox.order.rate, 50.5, "el outbox lleva la tasa congelada, no la del POS");
+  const payloadLocal = JSON.parse(
+    driver.get("SELECT payload_json AS payloadJson FROM order_local WHERE id = 'ORD-0001'").payloadJson,
+  );
+  assert.deepEqual(payloadOutbox.order, payloadLocal, "el body de la cola es el mismo que el local");
+  assert.equal(payloadOutbox.order.totalreal, 12.34);
+  assert.equal(payloadOutbox.order.totalsystem, 12.34);
+
   const caja = driver.get(
     "SELECT monto_ves AS montoVes, tasa FROM cash_movement_local WHERE tipo = 'venta'",
   );
   assert.equal(caja.tasa, "50.5");
   assert.equal(caja.montoVes, Math.round(12.34 * 50.5 * 100));
+});
+
+// Sin tasa congelada la tasa que manda el POS sigue viajando tal cual al
+// backend (PRESERVE de D1/D2).
+test("sin tasa congelada, la tasa del request viaja en el payload de la cola (D1, D2)", async (t) => {
+  const driver = await openBaseDePrueba(t, "dispatch-tasa-request-venta");
+  upsertProducts(driver, [producto("prod-1", "7590001", "L1", 10)]);
+
+  const res = await handleOfflineRequest(
+    pedido(driver, {
+      path: "/admin/Orders/insertorder",
+      params: { sesion_caja_id: "ses-1" },
+      body: cuerpoVenta({ rate: 36.5 }),
+    }),
+  );
+
+  assert.equal(res.status, 201);
+  const orden = getLocalOrder(driver, "ORD-0001");
+  assert.equal(orden.rate, "36.5");
+  const filaOutbox = driver.get(
+    "SELECT payload_json AS payloadJson FROM outbox WHERE entity_id = 'ORD-0001' AND kind = 'order.created'",
+  );
+  const payloadOutbox = JSON.parse(filaOutbox.payloadJson);
+  assert.equal(payloadOutbox.order.rate, 36.5);
+  assert.equal(payloadOutbox.order.totalreal, 12.34);
+  assert.equal(payloadOutbox.order.totalsystem, 12.34);
+  assert.deepEqual(payloadOutbox.order, orden.payload);
 });
 
 /* ------------------------------------------------------------------ */

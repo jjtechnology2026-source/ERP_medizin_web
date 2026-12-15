@@ -15,6 +15,7 @@ import { persistLocalSale, quoteBlockReasonForCart, issuedFiscalForCart, cartSig
 import { offlineSaleIntentService } from "@/modules/cash-register/api/offline-sale-intent.service";
 import { printNoFiscalTicket } from "@/modules/cash-register/lib/pos80-print";
 import { describeApiError } from "@/modules/core/lib/error-message";
+import { sanitaryWarningMessage, type SubmitOrderResult } from "@/modules/offline/lib/order-response";
 import {
   motivoCanalDe,
   resolveTerminalChannel,
@@ -33,6 +34,17 @@ import {
 
 /** S25/A5: la venta la guardo el sidecar local y se sincronizara al volver la red. */
 const OFFLINE_SAVED_MESSAGE = "La orden se guardó local. Se sincroniza cuando vuelva el internet.";
+
+/**
+ * E6: aviso de venta guardada local + aviso sanitario explicito (nombra producto
+ * y lote) cuando el sidecar marco la venta con un lote vencido.
+ */
+function offlineSavedInfo(
+  result?: Pick<SubmitOrderResult, "sanitaryIncident" | "warnings"> | null,
+): string {
+  const aviso = result === null || result === undefined ? null : sanitaryWarningMessage(result);
+  return aviso === null ? OFFLINE_SAVED_MESSAGE : `${OFFLINE_SAVED_MESSAGE} ${aviso}`;
+}
 
 interface CashierWorkflowStore extends CashierWorkflowState {
   pharmacyId: string | undefined;
@@ -338,6 +350,7 @@ export const useCashierWorkflowStore = create<CashierWorkflowStore>((set, get) =
     // marcador `offline` en el unico punto que llama al servicio para que el
     // aviso al cajero diga "guardada local" en todos los canales.
     let offlineSaved = false;
+    let offlineResult: SubmitOrderResult | null = null;
     const submitOrderTracked = async (
       o: Record<string, any>,
       s: "local" | "digital",
@@ -347,6 +360,7 @@ export const useCashierWorkflowStore = create<CashierWorkflowStore>((set, get) =
 
       if (resultado.offline === true && resultado.ordenId !== "") {
         offlineSaved = true;
+        offlineResult = resultado;
       }
 
       return resultado;
@@ -426,7 +440,7 @@ export const useCashierWorkflowStore = create<CashierWorkflowStore>((set, get) =
           isSubmitting: false,
           errorMessage: null,
           infoMessage: offlineSaved
-            ? OFFLINE_SAVED_MESSAGE
+            ? offlineSavedInfo(offlineResult)
             : "Venta registrada con comprobante POS80",
         });
         if (!offlineSaved) await get().load();
@@ -476,7 +490,7 @@ export const useCashierWorkflowStore = create<CashierWorkflowStore>((set, get) =
           set({
             isSubmitting: false,
             errorMessage: null,
-            infoMessage: OFFLINE_SAVED_MESSAGE,
+            infoMessage: offlineSavedInfo(simple),
           });
           return simple;
         }
@@ -633,13 +647,15 @@ export const useCashierWorkflowStore = create<CashierWorkflowStore>((set, get) =
         // siguen pendientes de registrar y no se pueden perder.
         const remaining = { ...get().fiscalIssued };
         delete remaining[String(order.id)];
+        const ventaLocalResultado =
+          persist.result?.offline === true ? persist.result : offlineResult;
         const ventaLocal = persist.result?.offline === true || offlineSaved;
         set({
           isSubmitting: false,
           fiscalIssued: remaining,
           ...(ventaLocal ? { errorMessage: null } : {}),
           infoMessage: ventaLocal
-            ? OFFLINE_SAVED_MESSAGE
+            ? offlineSavedInfo(ventaLocalResultado)
             : persist.reconciled
               ? "Venta registrada: el comprobante ya estaba en el libro"
               : "Venta procesada exitosamente",
@@ -667,7 +683,7 @@ export const useCashierWorkflowStore = create<CashierWorkflowStore>((set, get) =
         set({
           isSubmitting: false,
           errorMessage: null,
-          infoMessage: OFFLINE_SAVED_MESSAGE,
+          infoMessage: offlineSavedInfo(result),
         });
         return result;
       }

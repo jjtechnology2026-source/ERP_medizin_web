@@ -86,6 +86,23 @@ test("los incidentes de stock negativo se cuentan aunque ya esten sincronizados 
   }
 });
 
+test("las ventas con lote vencido se cuentan como incidentes sanitarios (E6)", async () => {
+  const { driver, cerrar } = await base();
+
+  try {
+    venta(driver, "ORD-1", "pending", 300, "2026-12-14T10:00:00Z");
+    venta(driver, "ORD-2", "synced", 500, "2026-12-14T10:01:00Z");
+    driver.run("UPDATE order_local SET expired_lot = 1 WHERE id IN ('ORD-1', 'ORD-2')");
+    venta(driver, "ORD-3", "pending", 700, "2026-12-14T10:02:00Z");
+
+    const snapshot = readTraySnapshot(driver);
+
+    assert.equal(snapshot.counts.sanitaryIncidents, 2);
+  } finally {
+    cerrar();
+  }
+});
+
 test("el pendiente que bloquea el cierre es el de la cola, no el de las filas (C1)", async () => {
   const { driver, cerrar } = await base();
 
@@ -116,6 +133,7 @@ test("un turno sin novedades da todo en cero", async () => {
       pending: 0,
       conflicts: 0,
       incidents: 0,
+      sanitaryIncidents: 0,
       zPending: 0,
       uncountedNegatives: 0,
       catalogChanges: 0,

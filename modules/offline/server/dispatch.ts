@@ -576,8 +576,10 @@ function guardarVenta(ctx: OfflineRequestContext, now: string): OfflineResponse 
       kind: "order.created",
       entityId: orderId,
       // El body exacto para reenviar al backend, con su turno: la cola tiene que
-      // poder reproducir la operacion sin volver a mirar el request.
-      payload: { sesionCajaId, order: modelo },
+      // poder reproducir la operacion sin volver a mirar el request. Usa el
+      // mismo cuerpo normalizado que quedo en `order_local.payload_json` (tasa
+      // congelada D1/D2 y los mismos totales), no el ModelOrder crudo.
+      payload: { sesionCajaId, order: orden.payload },
       idempotencyKey: orderId,
       now,
     });

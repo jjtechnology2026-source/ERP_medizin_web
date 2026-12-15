@@ -55,6 +55,8 @@ export interface OfflineStatusCounts {
   conflicts: number;
   /** Ventas aplicadas con stock negativo auditado (S11, E2). */
   incidents: number;
+  /** E6: ventas registradas con lote vencido (incidente sanitario). */
+  sanitaryIncidents?: number;
   /** Z impreso y no registrado (C9): tambien bloquea el cierre. */
   zPending?: number;
   /** Lotes con stock negativo sin conteo fisico (§6.3). */
@@ -480,6 +482,14 @@ export function mergeTraySnapshot(status: OfflineStatus, snapshot: OfflineTraySn
       pending: assertContador(snapshot.counts.pending, "pending"),
       conflicts: assertContador(snapshot.counts.conflicts, "conflicts"),
       incidents: assertContador(snapshot.counts.incidents, "incidents"),
+      ...(snapshot.counts.sanitaryIncidents !== undefined
+        ? {
+            sanitaryIncidents: assertContador(
+              snapshot.counts.sanitaryIncidents,
+              "sanitaryIncidents",
+            ),
+          }
+        : {}),
       ...(snapshot.counts.zPending !== undefined
         ? { zPending: assertContador(snapshot.counts.zPending, "zPending") }
         : {}),

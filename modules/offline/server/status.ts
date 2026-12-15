@@ -102,6 +102,7 @@ export function readTraySnapshot(driver: SqlDriver): OfflineTraySnapshot {
         pending: 0,
         conflicts: 0,
         incidents: 0,
+        sanitaryIncidents: 0,
         zPending: 0,
         uncountedNegatives: 0,
         catalogChanges: 0,
@@ -165,11 +166,17 @@ function leerCola(driver: SqlDriver, readOnly: OfflineTraySnapshot["readOnly"]):
   const incidentes = driver.get<CountRow>(
     "SELECT COUNT(*) AS total FROM order_local WHERE status = 'synced_incident'",
   );
+  // E6: ventas con lote vencido marcadas al cobrar; se cuentan aunque ya se
+  // hayan sincronizado, porque el incidente sanitario sigue existiendo.
+  const incidentesSanitarios = driver.get<CountRow>(
+    "SELECT COUNT(*) AS total FROM order_local WHERE expired_lot = 1",
+  );
 
   const counts: OfflineStatusCounts = {
     pending: toNumber(pendientes?.total),
     conflicts: toNumber(conflictos?.total),
     incidents: toNumber(incidentes?.total),
+    sanitaryIncidents: toNumber(incidentesSanitarios?.total),
     zPending: countPendingZ(driver),
     uncountedNegatives: countUncountedNegatives(driver),
     // E5: diferencias de precio/stock que el ERP importo mientras el POS estaba

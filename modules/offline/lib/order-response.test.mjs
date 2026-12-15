@@ -1,7 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { parseSubmitOrderResponse } from "./order-response.ts";
+import {
+  parseSubmitOrderResponse,
+  sanitaryWarningMessage,
+} from "./order-response.ts";
 
 // S25/A5: la respuesta 201 del camino local trae `orderId` + `offline: true`, no
 // solo `id`. El POS tiene que leerla como venta guardada, sin confundirla con un
@@ -72,4 +75,64 @@ test("una respuesta vacia o invalida no lanza ni inventa una orden", () => {
     urlPdf: null,
     error: null,
   });
+  assert.equal(result.sanitaryIncident, false);
+  assert.deepEqual(result.warnings, []);
+});
+
+// E6: el sidecar marca la venta con incidente sanitario (lote vencido) y manda
+// los avisos; el POS tiene que recibirlos para mostrarlos al cajero.
+test("la respuesta local expone sanitaryIncident y warnings (E6)", () => {
+  const warnings = [
+    {
+      code: "EXPIRED_LOT",
+      productId: "prod-1",
+      name: "Amoxicilina 500 mg",
+      lote: "L1",
+      vencimiento: "2025-12-31",
+      message:
+        "El lote de Amoxicilina 500 mg (lote L1) está vencido desde el 2025-12-31: la venta se registra como incidente sanitario.",
+    },
+  ];
+
+  const result = parseSubmitOrderResponse({
+    success: true,
+    offline: true,
+    orderId: "ORD-VENCIDA",
+    id: "ORD-VENCIDA",
+    message: "guardada local. AVISO SANITARIO: se vendió un lote vencido",
+    sanitaryIncident: true,
+    warnings,
+  });
+
+  assert.equal(result.ordenId, "ORD-VENCIDA");
+  assert.equal(result.offline, true);
+  assert.equal(result.sanitaryIncident, true);
+  assert.deepEqual(result.warnings, warnings);
+});
+
+// E6: el aviso que ve el cajero es explicito y nombra producto y lote; sin
+// incidente no se agrega nada al mensaje de venta guardada.
+test("el aviso sanitario nombra producto y lote, y no aparece sin incidente (E6)", () => {
+  const conIncidente = parseSubmitOrderResponse({
+    offline: true,
+    orderId: "ORD-VENCIDA",
+    sanitaryIncident: true,
+    warnings: [
+      {
+        code: "EXPIRED_LOT",
+        productId: "prod-1",
+        name: "Amoxicilina 500 mg",
+        lote: "L1",
+        vencimiento: "2025-12-31",
+      },
+    ],
+  });
+
+  const aviso = sanitaryWarningMessage(conIncidente);
+  assert.match(String(aviso), /sanitari/i);
+  assert.match(String(aviso), /Amoxicilina 500 mg/);
+  assert.match(String(aviso), /L1/);
+
+  const sinIncidente = parseSubmitOrderResponse({ offline: true, orderId: "ORD-OK" });
+  assert.equal(sanitaryWarningMessage(sinIncidente), null);
 });
