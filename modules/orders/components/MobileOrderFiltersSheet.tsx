@@ -9,6 +9,7 @@ export interface OrderFiltersValue {
   type_sale: string;
   status: string;
   agent: string;
+  search: string;
 }
 
 interface MobileOrderFiltersSheetProps {
@@ -134,6 +135,15 @@ export default function MobileOrderFiltersSheet({
       }
     >
       <div className="flex flex-col gap-2">
+        <SectionLabel>Buscar</SectionLabel>
+        <input
+          type="search"
+          value={local.search}
+          onChange={(e) => setLocal((prev) => ({ ...prev, search: e.target.value }))}
+          placeholder="Orden, cliente o documento…"
+          className="min-h-12 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-base font-bold text-slate-700 outline-none focus:border-[#4A69BD] focus:ring-2 focus:ring-[#4A69BD]/20"
+        />
+
         <SectionLabel>Fechas</SectionLabel>
         <label className="flex flex-col gap-1">
           <span className="px-1 text-[11px] font-bold text-slate-500">Desde</span>

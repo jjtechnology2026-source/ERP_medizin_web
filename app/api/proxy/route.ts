@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getToken } from "next-auth/jwt";
 import axios from "axios";
 import https from "node:https";
+import { validarPeticionDeProxy } from "@/modules/core/api/proxy-url";
 
 // Reusa conexiones TLS contra el API: evita handshake por request.
 const httpsAgent = new https.Agent({ keepAlive: true, maxSockets: 64 });
@@ -11,6 +12,18 @@ export async function POST(req: NextRequest) {
     const body = await req.json();
 
     const { url, method = "GET", data, params, headers = {} } = body;
+
+    // El `url` lo manda el cliente y el proxy lo concatena a NEXT_PUBLIC_API_URL con
+    // el Bearer de la sesión puesto: sólo puede ser un path del API. Ver
+    // `modules/core/api/proxy-url.ts` para el porqué (userinfo en la URL).
+    const peticion = validarPeticionDeProxy({ url, method });
+    if (!peticion.ok) {
+      return NextResponse.json(
+        { success: false, message: peticion.message },
+        { status: 400 }
+      );
+    }
+    const path = peticion.url;
 
     if (!process.env.NEXT_PUBLIC_API_URL) {
       console.error("❌ NEXT_PUBLIC_API_URL no está definida");
@@ -47,7 +60,7 @@ export async function POST(req: NextRequest) {
       finalHeaders["Authorization"] = bearerFromRequest;
     }
 
-    const targetUrl = `${process.env.NEXT_PUBLIC_API_URL}${url}`;
+    const targetUrl = `${process.env.NEXT_PUBLIC_API_URL}${path}`;
 
     const config: any = {
       url: targetUrl,

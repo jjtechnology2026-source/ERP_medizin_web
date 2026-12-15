@@ -1,27 +1,19 @@
 "use client";
 
-import dynamic from "next/dynamic";
-// Mismo criterio que el gráfico: el carrusel usa `framer-motion` y es lo único
-// que quedaba metiendo la librería en el primer chunk del panel (42 KB gzip). El
-// módulo se descarga después de que el panel ya es usable.
-const PromoCarousel = dynamic(() => import("./components/PromoCarousel").then((m) => m.PromoCarousel), {
-  ssr: false,
-  loading: () => <div className="h-32 w-full animate-pulse rounded-3xl bg-slate-100" aria-hidden />,
-});
+import { PromoCarousel } from "./components/PromoCarousel";
 import { SalesTypeCard } from "./components/SalesTypeCard";
 import { TopProductsCard } from "./components/TopProductsCard";
 import PanelStatsCards from "./components/PanelStatsCard";
 import { usePanel } from "./hooks/usePanel";
 import { useFiscalPrinterConnection } from "@/modules/cash-register/hooks/useFiscalPrinterConnection";
+import dynamic from "next/dynamic";
 
-// `recharts` (345 KB sin comprimir / 99 KB gzip) entraba en el primer chunk de la
-// ruta aunque el gráfico sólo se dibuja con más de un mes de datos. Como módulo
-// aparte se descarga después de que el panel ya es usable.
+// `recharts` (~101 KB gzip, el 19% de /panel) se descarga DESPUES del primer
+// paint: el panel se lee por los numeros y el grafico queda debajo. Con
+// `ssr:false` + montaje condicional, la libreria sale del arranque.
 const SalesTrendChart = dynamic(() => import("./components/SalesTrendChart"), {
   ssr: false,
-  loading: () => (
-    <div className="h-full w-full animate-pulse rounded-2xl bg-slate-100" aria-hidden />
-  ),
+  loading: () => <div className="h-56 lg:h-48 animate-pulse rounded-2xl bg-slate-50" />,
 });
 
 export default function PanelFeature() {

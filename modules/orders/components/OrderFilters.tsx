@@ -8,6 +8,7 @@ interface FiltersProps {
     type_sale: string;
     status: string;
     agent: string;
+    search: string;
   };
   cashiers?: string[];
   onFiltersChange: (filters: any) => void;
@@ -20,6 +21,14 @@ export default function OrderFilters({ filters, cashiers = [], onFiltersChange, 
 
   return (
     <div className="flex flex-wrap gap-4 items-center">
+      <input
+        type="search"
+        className={`${filterClass} min-w-[240px] flex-1`}
+        value={filters.search}
+        onChange={(e) => onFiltersChange({ ...filters, search: e.target.value })}
+        placeholder="Buscar orden, cliente o documento…"
+        aria-label="Buscar orden"
+      />
       <input
         type="date"
         className={filterClass}

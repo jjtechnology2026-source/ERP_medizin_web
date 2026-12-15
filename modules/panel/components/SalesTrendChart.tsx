@@ -11,18 +11,20 @@ import {
 } from "recharts";
 
 /**
- * La tendencia de ventas del panel, aislada para que `recharts` no entre en la
- * carga inicial de la ruta.
+ * Gráfico de tendencia de ventas del panel.
  *
- * `recharts` pesaba 345 KB sin comprimir / 99 KB gzip y viajaba en el primer
- * chunk de `/panel` aunque el gráfico sólo se dibuja cuando hay más de un mes de
- * datos. Como módulo propio se importa con `next/dynamic`, así que se descarga
- * después de que la pantalla ya es usable.
+ * Vive en su propio módulo para que `recharts` (~101 KB gzip) no viaje en la
+ * carga inicial del panel: la pantalla se usa para leer los números, y el
+ * gráfico queda debajo. `modules/panel/index.tsx` lo monta con `next/dynamic`
+ * y `ssr:false` sólo cuando hay datos que dibujar.
+ *
+ * Mover esto de vuelta al panel principal devuelve la librería al arranque:
+ * medido, era el 19% del peso de /panel.
  */
 export default function SalesTrendChart({
   data,
 }: {
-  data: { month: string; ventas: number; ordenes: number }[];
+  data: Array<{ month: string; ventas: number }>;
 }) {
   return (
     <ResponsiveContainer width="100%" height="100%">

@@ -1,5 +1,5 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import InventoryList from "./components/TabInventory";
 import CreateProductPage from "./components/TabCreateProduct";
 import CatalogSearchPage from "./components/TabSearchPage";
@@ -16,6 +16,12 @@ export type { ViewState, StockFilter };
 export default function InventoryManagement() {
   const [view, setView] = useState<ViewState>("LIST");
   const [stockTab, setStockTab] = useState<StockFilter>("GENERAL");
+  const [catalogSearchSeed, setCatalogSearchSeed] = useState<string | undefined>(undefined);
+
+  // El código precargado solo vive mientras el buscador de catálogo está abierto.
+  useEffect(() => {
+    if (view !== "SEARCH_CATALOG") setCatalogSearchSeed(undefined);
+  }, [view]);
 
   const {
     isLoading,
@@ -71,8 +77,18 @@ export default function InventoryManagement() {
         {view === "STOCK_FEATURES" && <StockFeaturesForm setView={setView} />}
 
         {view === "STOCK_TAX" && <StockTaxBreakdown setView={setView} />}
-        {view === "CREATE_MANUAL" && <CreateProductPage setView={setView} />}
-        {view === "SEARCH_CATALOG" && <CatalogSearchPage setView={setView} />}
+        {view === "CREATE_MANUAL" && (
+          <CreateProductPage
+            setView={setView}
+            onOpenCatalogSearch={(barcode) => {
+              setCatalogSearchSeed(barcode);
+              setView("SEARCH_CATALOG");
+            }}
+          />
+        )}
+        {view === "SEARCH_CATALOG" && (
+          <CatalogSearchPage setView={setView} initialQuery={catalogSearchSeed} />
+        )}
         </main>
       </div>
     </MqttInventoryProvider>

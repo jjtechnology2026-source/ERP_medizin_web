@@ -16,11 +16,13 @@ import { detectBillingModeDrift } from "@/modules/cash-register/lib/billing-mode
 import { resolveTerminalChannel } from "@/modules/cash-register/lib/channel-detect";
 import { generateQuotePdf, type QuoteDocument } from "@/modules/cash-register/lib/quote-pdf";
 import { quoteBlockReasonForCart } from "@/modules/cash-register/lib/local-sale-persist";
+import { CasheaAmountField } from "./CasheaAmountField";
 import type {
   PaymentMethod,
   CashPayment,
   DollarPayment,
   CardPayment,
+  CardVoucher,
   MobilePayment,
   BiopagoPayment,
   CasheaPayment,
@@ -51,11 +53,19 @@ const PAYMENT_ICONS: Record<PaymentMethod, string> = {
 
 // Etiqueta visible del método; divisa_electronica tiene nombre propio (no "Divisa_electronica").
 const methodDisplayLabel = (method: PaymentMethod): string =>
-  method === "divisa_electronica" ? "Divisa Electrónica" : method.charAt(0).toUpperCase() + method.slice(1);
+  method === "divisa_electronica"
+    ? "Divisa Electrónica"
+    : method === "credito"
+      ? "Crédito de negocio"
+      : method.charAt(0).toUpperCase() + method.slice(1);
 
 const VENEZUELAN_BANKS = [
   "Banco de Venezuela", "Mercantil", "Provincial", "Banesco", "BOD",
   "Exterior", "Nacional de Crédito", "Del Tesoro", "Caroní", "Activo",
+  // Faltaban en el selector de Biopago (agregados 2026-12-10).
+  "Sistema Patria", "Bancamiga", "Banplus", "Bicentenario (BDT)", "BANFANB",
+  "Bancaribe", "Banco Fondo Común", "Venezolano de Crédito", "Banco Plaza",
+  "Del Sur", "Bancrecer", "100% Banco", "N58",
 ];
 
 const CARD_TYPES = ["Débito", "Crédito"];
@@ -174,6 +184,23 @@ export default function PaymentDialog({
   const updatePayment = (method: PaymentMethod, partial: Record<string, any>) => {
     const base = payments[method];
     setPayment({ ...base, ...partial } as any);
+  };
+
+  // Tarjeta partida en varias operaciones de punto. La suma de las operaciones
+  // MANDA sobre el monto: `amount` se recalcula en cada edicion para que nunca
+  // queden incoherentes (es el total que entra al banco).
+  const cardPayment = payments.tarjeta as CardPayment;
+  const cardVouchers = cardPayment.vouchers ?? [];
+  const cardVouchersTotal = r2(cardVouchers.reduce((s, v) => s + (v.amount || 0), 0));
+  const setCardVouchers = (next: CardVoucher[]) => {
+    if (next.length === 0) {
+      updatePayment("tarjeta", { vouchers: undefined });
+      return;
+    }
+    updatePayment("tarjeta", {
+      vouchers: next,
+      amount: r2(next.reduce((s, v) => s + (v.amount || 0), 0)),
+    });
   };
 
   // Divisa electrónica: la caja divisa (tipo = "divisa_electronica") se autoselecciona.
@@ -617,6 +644,10 @@ export default function PaymentDialog({
                 <p className="text-sm font-black text-slate-800 truncate">{currentClient.name || "Cliente General"}</p>
               </div>
               <div className="text-right flex-shrink-0">
+                <p className="text-[10px] font-black text-blue-400 uppercase tracking-wider">Tasa</p>
+                <p className="text-sm font-black font-mono text-blue-700">{formatBs(rate)}</p>
+              </div>
+              <div className="text-right flex-shrink-0">
                 <p className="text-[10px] font-black text-blue-400 uppercase tracking-wider">Cédula</p>
                 <p className="text-sm font-black font-mono text-blue-700">{currentClient.documento ? formatDocumento(currentClient.documento) : "—"}</p>
               </div>
@@ -734,7 +765,80 @@ export default function PaymentDialog({
                     )}
                     {method === "tarjeta" && (
                       <>
-                        <PaymentField label="Monto en Bs" value={String((payments.tarjeta as CardPayment).amount || "")} onChange={(v) => updatePayment("tarjeta", { amount: r2(parseFloat(v) || 0) })} placeholder="0.00" fullAmount={fillAmountFor("tarjeta")} rate={rate} />
+                        {cardVouchers.length === 0 ? (
+                          <PaymentField label="Monto en Bs" value={String(cardPayment.amount || "")} onChange={(v) => updatePayment("tarjeta", { amount: r2(parseFloat(v) || 0) })} placeholder="0.00" fullAmount={fillAmountFor("tarjeta")} rate={rate} />
+                        ) : (
+                          <div className="space-y-2">
+                            <div className="flex items-baseline justify-between">
+                              <label className="text-[10px] font-bold text-slate-600">Operaciones del punto</label>
+                              <span className="text-[10px] font-bold text-slate-500">
+                                {cardVouchers.length} operaciones · total Bs {cardVouchersTotal.toFixed(2)}
+                              </span>
+                            </div>
+                            {cardVouchers.map((v, i) => (
+                              <div key={i} className="flex gap-1.5 items-center">
+                                <input
+                                  type="number"
+                                  step="0.01"
+                                  value={v.amount || ""}
+                                  placeholder="Monto"
+                                  onChange={(e) => {
+                                    const next = [...cardVouchers];
+                                    next[i] = { ...v, amount: r2(parseFloat(e.target.value) || 0) };
+                                    setCardVouchers(next);
+                                  }}
+                                  className="w-24 px-2 py-2 bg-white border border-slate-300 rounded-xl text-xs font-bold text-slate-900 outline-none"
+                                />
+                                <input
+                                  value={v.reference}
+                                  placeholder="Nº operación"
+                                  onChange={(e) => {
+                                    const next = [...cardVouchers];
+                                    next[i] = { ...v, reference: e.target.value };
+                                    setCardVouchers(next);
+                                  }}
+                                  className="flex-1 min-w-0 px-2 py-2 bg-white border border-slate-300 rounded-xl text-xs font-bold text-slate-900 outline-none"
+                                />
+                                <select
+                                  value={v.cardType}
+                                  onChange={(e) => {
+                                    const next = [...cardVouchers];
+                                    next[i] = { ...v, cardType: e.target.value };
+                                    setCardVouchers(next);
+                                  }}
+                                  className="w-[92px] px-1 py-2 bg-white border border-slate-300 rounded-xl text-[10px] font-bold text-slate-800 outline-none"
+                                >
+                                  <option value="">Tipo</option>
+                                  {CARD_TYPES.map((t) => <option key={t} value={t}>{t}</option>)}
+                                </select>
+                                <button
+                                  type="button"
+                                  onClick={() => setCardVouchers(cardVouchers.filter((_, j) => j !== i))}
+                                  className="px-1.5 py-2 text-slate-400 hover:text-red-500 text-xs font-black"
+                                  title="Quitar operación"
+                                >
+                                  ×
+                                </button>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                        <div className="flex justify-end">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              // La primera operación arranca con el monto ya tipeado,
+                              // para que el cajero solo lo reparta en vez de reescribirlo.
+                              const next = cardVouchers.length === 0
+                                ? [{ amount: cardPayment.amount || 0, reference: "", cardType: cardPayment.cardType }]
+                                : [...cardVouchers, { amount: 0, reference: "", cardType: cardPayment.cardType }];
+                              setCardVouchers(next);
+                            }}
+                            className="text-[10px] font-black text-blue-600 hover:text-blue-700"
+                          >
+                            {cardVouchers.length === 0 ? "+ Dividir en varias tarjetas" : "+ Otra operación"}
+                          </button>
+                        </div>
                         <div>
                           <label className="text-[10px] font-bold text-slate-600 mb-1 block">Tipo de tarjeta</label>
                           <select
@@ -800,7 +904,14 @@ export default function PaymentDialog({
                     )}
                     {method === "cashea" && (
                       <>
-                        <PaymentField label="Monto en Bs" value={String((payments.cashea as CasheaPayment).amount || "")} onChange={(v) => updatePayment("cashea", { amount: r2(parseFloat(v) || 0) })} placeholder="0.00" fullAmount={fillAmountFor("cashea")} rate={rate} />
+                        {/* Cashea se cobra en divisas y muestra el equivalente en Bs.
+                            El monto guardado sigue en Bs: el payload no cambia. */}
+                        <CasheaAmountField
+                          amountBs={(payments.cashea as CasheaPayment).amount || 0}
+                          rate={rate}
+                          fillAmountBs={fillAmountFor("cashea")}
+                          onChange={(amountBs) => updatePayment("cashea", { amount: amountBs })}
+                        />
                         <div>
                           <label className="text-[10px] font-bold text-slate-600 mb-1 block">Cuenta destino</label>
                           <select

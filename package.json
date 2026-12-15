@@ -42,6 +42,8 @@
     "test:note-channel": "node --experimental-strip-types --import ./test/register-loader.mjs --test test/note-channel.test.mjs",
     "test:channel-watchdog": "node --experimental-strip-types --test test/channel-watchdog.test.mjs",
     "test:reprint-channel": "node --experimental-strip-types --test test/reprint-channel.test.mjs",
+    "test:cashea": "node --experimental-strip-types --test test/cashea-amounts.test.mjs",
+    "measure:bundle": "node scripts/measure-bundle.mjs",
     "test:offline-capabilities": "node --experimental-strip-types --test modules/offline/lib/capabilities.test.mjs",
     "test:offline-gate": "node --experimental-strip-types --test modules/offline/lib/gate.test.mjs",
     "test:offline-installer": "node --experimental-strip-types --test modules/offline/lib/installer-offers.test.mjs",

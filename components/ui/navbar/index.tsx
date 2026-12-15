@@ -7,12 +7,12 @@ import { useUserNavbar } from "./useUserNavbar";
 import { useNotifications } from "@/modules/core/providers/NotificationProvider";
 import { NotificationsDialog } from "./NotificationsDialog";
 import { SearchBar, CurrencySwitch, NotificationsDropdown, ProfileDropdown } from "./NavbarComponents";
+import OfflineStatusBadge from "@/modules/offline/components/OfflineStatusBadge";
+import OfflineSavedToast from "@/modules/offline/components/OfflineSavedToast";
 import { ConfirmationDialog } from "@/components/shared/modals/ConfirmationDialog";
 import { productsService } from "@/modules/products/api/products.service";
 import type { Medication } from "@/modules/products/types/products.types";
 import { useCurrencyStore } from "@/modules/core/store/currency.store";
-import OfflineStatusBadge from "@/modules/offline/components/OfflineStatusBadge";
-import OfflineSavedToast from "@/modules/offline/components/OfflineSavedToast";
 import { useRouter } from "next/navigation";
 import { clsx, type ClassValue } from "clsx";
 import { twMerge } from "tailwind-merge";
@@ -225,16 +225,16 @@ export default function Navbar({
             <HiOutlineBell size={24} className={cn("transition-transform", isNotifOpen && "scale-110")} />
             
             {unreadCount > 0 && (
-                <span
-                  key={unreadCount}
-                  className="animate-badge-pop absolute top-1.5 right-1.5 w-5 h-5 bg-rose-500 text-white text-[10px] font-black rounded-full flex items-center justify-center border-2 border-white shadow-lg ring-4 ring-rose-500/10 z-10"
+
+            
+              <span key={unreadCount} className="animate-badge-pop absolute top-1.5 right-1.5 w-5 h-5 bg-rose-500 text-white text-[10px] font-black rounded-full flex items-center justify-center border-2 border-white shadow-lg ring-4 ring-rose-500/10 z-10"
                 >
                   <span className="absolute inset-0 rounded-full bg-rose-500 animate-ping opacity-20" />
                   <span className="relative">
                     {unreadCount > 9 ? "+9" : unreadCount}
                   </span>
                 </span>
-              )}
+                )}
           </button>
           {isNotifOpen && (
             <NotificationsDropdown 
@@ -323,16 +323,15 @@ export default function Navbar({
           >
             <HiOutlineBell size={18} />
             {unreadCount > 0 && (
-                <span
-                  key={unreadCount}
-                  className="animate-badge-pop absolute -top-0.5 -right-0.5 w-4 h-4 bg-rose-500 text-white text-[8px] font-black rounded-full flex items-center justify-center border border-white shadow-sm ring-2 ring-rose-500/10 z-10"
+
+              <span key={unreadCount} className="animate-badge-pop absolute -top-0.5 -right-0.5 w-4 h-4 bg-rose-500 text-white text-[8px] font-black rounded-full flex items-center justify-center border border-white shadow-sm ring-2 ring-rose-500/10 z-10"
                 >
                   <span className="absolute inset-0 rounded-full bg-rose-500 animate-ping opacity-20" />
                   <span className="relative">
                     {unreadCount > 9 ? "+" : unreadCount}
                   </span>
                 </span>
-              )}
+                )}
           </button>
           {isNotifOpen && (
             <NotificationsDropdown 

@@ -68,6 +68,7 @@ interface OrdersPageProps {
     type_sale: string;
     status: string; 
     agent: string;
+    search: string;
   };
   cashiers?: string[];
   setFilters: React.Dispatch<React.SetStateAction<any>>;
@@ -122,18 +123,36 @@ export default function OrdersPage({ orders, loading, isRefreshing, filters, cas
     });
   }, [orders]);
 
-  // 2. Filtrar por status y cajero localmente. El backend no expone un filtro por
-  // agente en SearchOrders, así que el cajero se resuelve sobre lo ya cargado; el
-  // hook pide el resto de las páginas cuando hay un cajero elegido.
+  // 2. Filtrar por status, cajero y busqueda libre localmente. El backend no
+  // expone un filtro por agente ni un parametro de texto en SearchOrders, asi
+  // que ambos se resuelven sobre lo ya cargado; el hook pide el resto de las
+  // paginas cuando hay un cajero elegido.
   const filteredOrders = useMemo(() => {
     const status = String(filters.status ?? "").trim().toLowerCase();
     const agent = String(filters.agent ?? "").trim();
+    const search = String(filters.search ?? "").trim().toLowerCase();
     return sortedOrders.filter((order) => {
       if (status && statusKey(order) !== status) return false;
       if (agent && String(order.nameAgent ?? "").trim() !== agent) return false;
+      if (search) {
+        // Lo que el operador tiene a mano cuando se pierde en la lista: el ID de
+        // la orden, el cliente, su documento y el numero de comprobante.
+        const heno = [
+          order.id,
+          order.client?.name,
+          order.client?.documento,
+          order.numeroControlInterno,
+          order.facturacion?.numero_control,
+          order.facturacion?.numeroControl,
+          order.facturacion?.resp?.numerocontrol,
+        ]
+          .filter(Boolean)
+          .map((value) => String(value).toLowerCase());
+        if (!heno.some((value) => value.includes(search))) return false;
+      }
       return true;
     });
-  }, [sortedOrders, filters.status, filters.agent]);
+  }, [sortedOrders, filters.status, filters.agent, filters.search]);
 
   // 3. Pagination — reset on filter changes via key or explicit effect
   const totalPages = Math.max(1, Math.ceil(filteredOrders.length / itemsPerPage));
@@ -153,7 +172,7 @@ export default function OrdersPage({ orders, loading, isRefreshing, filters, cas
   }, [filters.status, filters.agent]);
 
   const resetFilters = () => {
-    setFilters({ date_start: "", date_end: "", type_sale: "", status: "", agent: "" });
+    setFilters({ date_start: "", date_end: "", type_sale: "", status: "", agent: "", search: "" });
   };
 
   const getNoDataMessage = () => {
@@ -161,6 +180,7 @@ export default function OrdersPage({ orders, loading, isRefreshing, filters, cas
     if (filters.type_sale) messages.push(`tipo "${filters.type_sale}"`);
     if (filters.status) messages.push(`estado "${statusLabel(String(filters.status).trim().toLowerCase())}"`);
     if (filters.agent) messages.push(`cajero "${filters.agent}"`);
+    if (filters.search) messages.push(`busqueda "${String(filters.search).trim()}"`);
     if (filters.date_start || filters.date_end) messages.push('rango de fechas seleccionado');
     return messages.length > 0 ? `No hay órdenes para ${messages.join(', ')}.` : 'No hay órdenes disponibles.';
   };
@@ -172,6 +192,7 @@ export default function OrdersPage({ orders, loading, isRefreshing, filters, cas
     filters.type_sale,
     filters.status,
     filters.agent,
+    filters.search,
   ].filter(Boolean).length;
 
   // One pager for both compositions: the desktop table keeps it in its footer,

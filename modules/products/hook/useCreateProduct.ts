@@ -4,6 +4,10 @@ import { useAuthStore } from "@/modules/auth/store/useAuthStore";
 import { productsService } from "@/modules/products/api/products.service";
 import { shouldWriteInventory, buildIncreaseItem } from "@/modules/products/lib/inventory-write";
 import { normalizeProductType, productTypeRules } from "@/modules/products/lib/catalog";
+import {
+  parseProductCollision,
+  type ProductCollision,
+} from "@/modules/products/lib/product-collision";
 import type { ProductType } from "@/modules/products/types/products.types";
 
 /**
@@ -43,6 +47,9 @@ export interface MedicationData {
 export const useCreateMedication = () => {
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [collision, setCollision] = useState<ProductCollision | null>(null);
+
+  const clearCollision = useCallback(() => setCollision(null), []);
 
   const createMedication = useCallback(
     async (
@@ -51,6 +58,7 @@ export const useCreateMedication = () => {
     ) => {
       setIsLoading(true);
       setError(null);
+      setCollision(null);
 
       try {
         const productType = normalizeProductType(baseData.productType);
@@ -168,6 +176,13 @@ export const useCreateMedication = () => {
           err.response?.data?.message ||
           err.message ||
           "Ocurrió un error inesperado.";
+        // La colisión de EAN se resuelve en el modal de producto existente;
+        // los demás errores del alta siguen mostrándose inline como siempre.
+        const parsedCollision = parseProductCollision(msg);
+        if (parsedCollision) {
+          setCollision(parsedCollision);
+          return { success: false, error: msg, collision: parsedCollision };
+        }
         setError(msg);
         return { success: false, error: msg };
       } finally {
@@ -177,6 +192,6 @@ export const useCreateMedication = () => {
     []
   );
 
-  return { createMedication, isLoading, error };
+  return { createMedication, isLoading, error, collision, clearCollision };
 };
 
