@@ -92,7 +92,7 @@ Requisitos:
   `scripts/build-desktop.sh` también cae a `npx --yes @tauri-apps/cli` si no
   está instalado localmente.
 - **Windows nativo**: Visual Studio Build Tools con C++ y WebView2 (el
-  instalador usa `downloadBootstrapper`, así que la caja lo baja al instalar).
+  instalador trae el bootstrapper embebido (`embedBootstrapper`) y descarga el runtime si falta).
 - **Cross-compile desde Linux a Windows** (lo que usa `scripts/release-desktop.sh`):
   ```bash
   cargo install cargo-xwin
@@ -132,7 +132,11 @@ scripts/build-desktop.sh --skip-next    # reutiliza .next y copia sidecar + comp
 - `build.frontendDist`: `http://127.0.0.1:4319` (URL declarada de referencia;
   en runtime la ventana usa el puerto libre que elige `lib.rs`).
 - `bundle.targets`: `["nsis"]`, `createUpdaterArtifacts: true`,
-  `installMode: "currentUser"`, `webviewInstallMode: downloadBootstrapper`.
+  `installMode: "currentUser"`, `webviewInstallMode: embedBootstrapper`.
+- Instalador en **español** (con inglés de respaldo): `nsis.languages:
+  ["Spanish", "English"]`, sin selector; imágenes de marca en el asistente
+  (`icons/nsis-header.bmp` 150x57 y `icons/nsis-sidebar.bmp` 164x314, generadas
+  con `magick` desde `public/mara-icon.svg` y `public/mara-logo-light.svg`).
 
 Artefactos:
 
