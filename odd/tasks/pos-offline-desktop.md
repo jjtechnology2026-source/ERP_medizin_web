@@ -70,6 +70,24 @@ Plan de diseño: `docs/planificacion-modo-offline-desktop.md`.
   > "- `tauri build --target x86_64-pc-windows-msvc --bundles nsis` con `cargo-xwin`;"
   > "- prueba de humo real: abrir la app, abrir caja, vender sin red, reconectar."
 
+- **S21** — Reabrir la app sin internet restaura el turno activo y el ciclo de sincronización: la sesión abierta se recupera, las filas colgadas se rearman y la cola se vacía sola.
+  > "si cierro y abro la aplicación por ejemplo si me cerró la aplicación la necesito la puedo la necesito volver a abrir y no hay internet pero van a estar almacenando"
+
+- **S22** — El catálogo local se carga al abrir turno y el escaneo/búsqueda offline encuentra los productos; los deltas de inventario por MQTT aplican sobre ese catálogo y el refresco por HTTP sigue si el broker está caído.
+  > "se quieren hacer que se guarde por un breve periodo de tiempo el inventario en manera local para que lo tengas cargado"
+
+- **S23** — Las compuertas de venta se aplican de verdad al cobrar sin red: controlado con stock 0 bloqueado, stock efectivo 0 con confirmación, tope de negativos con PIN de supervisor, venta a crédito bloqueada, traspaso de efectivo prohibido y tasa congelada al abrir turno.
+
+- **S24** — Cierre, arqueo y Z: el arqueo se encola y se sube tal cual, el Z capturado sin red entra a la cola, el cierre queda bloqueado de verdad con la lista de pendientes, y una venta anulada con nota de crédito deja de trabar el cierre.
+
+- **S25** — Respuestas y cola: un 502/503 encola la venta igual que offline, la respuesta offline 201 se lee como venta guardada y el conteo de lotes negativos sigue exigiéndose hasta que se cuenta.
+
+- **S26** — Arranque robusto: integridad de la base al arrancar, backup verificado antes de migrar, base sin espacio bloqueada antes de cobrar, y una venta impresa sin persistir detectada al arrancar.
+
+- **S27** — Seguridad de datos: lease atado a terminal y farmacia, contador monótono contra reloj manipulado, permisos de bandeja acotados y PIN de supervisor real.
+
+- **S28** — Actualizaciones: el ejecutable no se actualiza con turno abierto ni con pendientes, el estado "sin conexión" se distingue de "al día" y `min_app_version` corta la terminal vieja.
+
 ## Tasks
 
 | ID | Tarea | Specs | Ruta | Commit |
@@ -97,6 +115,16 @@ Plan de diseño: `docs/planificacion-modo-offline-desktop.md`.
 | T21 | PIN offline: verificador en el lease, gate de acciones sensibles y bloqueo por intentos | S18 | writer | 6ea6813 + 7532709 + 59776fed (backend) |
 | T22 | Credenciales MQTT por terminal emitidas por el backend desde la API de EMQX | S19 | writer | descartada (el POS lee las credenciales MQTT del entorno del sidecar) |
 | T23 | Build Windows (NSIS) y prueba de humo del sidecar en runtime | S20 | inline | evidencia en L11 |
+| T24 | Reabrir sin internet: turno activo, rearme y ciclo de sync al arrancar | S21 | writer | 0cd1729 |
+| T25 | Catálogo local cargado al abrir turno, búsqueda offline y deltas MQTT | S22 | writer | b335a2f |
+| T26 | Compuertas de venta cableadas, crédito/traspaso bloqueados, tasa congelada | S23 | writer | 90b008b |
+| T27 | Cierre, arqueo encolado, Z offline y cierre liberado tras la nota de crédito | S24 | writer | 52d36c4 |
+| T28 | 502/503 a la cola, 201 legible y conteo de negativos persistente | S25 | writer | d7be27b |
+| T29 | Arranque robusto: integridad, backup verificado, disco lleno, ticket sin persistir | S26 | writer | d81f658 |
+| T30 | Seguridad de datos: atado del lease, contador monótono, permisos y PIN supervisor | S27 | writer | 5c3cf28 |
+| T31 | Actualizaciones con turno abierto, estado sin conexión y min_app_version | S28 | writer | 6e35a08 |
+| T32 | Primer arranque offline bloqueado, `CIERRE_PENDIENTE`, tope de descuento offline, recaptura de Z y auditoría del cambio de catálogo | S21, S22, S23, S24 | writer | c97beb1 |
+| T33 | Lotes vencidos marcados al cobrar con la fecha local | S22, S23 | writer | affc86d + 08c089df (backend) |
 
 ## Casos borde
 
@@ -267,4 +295,12 @@ firmado); la documentación se suma al slice 10.
 
 - **L11** (evidencia del build Windows, D7): `tauri build --target x86_64-pc-windows-msvc --bundles nsis` con `cargo-xwin` produjo `mara-pos.exe`, `Mara POS_1.0.0_x64-setup.exe` (15 MB) y la firma del updater. El sidecar empaquetado arranca en loopback y responde la ruta local reservada (401 sin sesión); sin wine no se ejecutó el binario. Nota de build: exportar `TAURI_UPDATER_PUBKEY` antes del build (el hook `beforeBuildCommand` corre después de que Tauri leyó la config) o repetir el build. La pubkey real y el `.env` de R2 siguen siendo del humano."
 
+- **L13** (autorización de la ronda de correcciones, literal):
+  > "Sí, arranca con todo, no me preguntes, dale play hasta terminar todo lo que estés, todo, todo, todo, todo."
+  Origen: auditoría de los 63 casos borde (16 cubiertos, 29 parciales, 18 no cubiertos) y prioridades 1 a 7 de la recomendación. T24-T31 cubren S21-S28.
+
 - **L12** (review nativa del slice T20, evidencia): la review nativa de `cfb04ad` (lineage `review-6005ce6b75996012`) devolvió 6 hallazgos severos: autorización de la bandeja sin verificar turno/permisos, idempotencia de la nota de crédito (marcador local escrito después del POST y `numero_control` por reloj), `payments` sin recalcular en la sustitución y la venta anulada que seguía ofreciendo `Completar`. Los cuatro se corrigieron en `dfb330f` (suite offline 302/302, `tsc` limpio); la corrección supera el presupuesto nativo de 200 líneas de diff, así que el lineage quedó en `correction_required` sin plan de corrección aceptable: hay que liberarlo (autorización humana) y revisar candidatos más chicos.
+
+- **L14** (resultado de la auditoría de casos borde): de los 63 casos de la matriz, **16 cubiertos, 29 parciales y 18 no cubiertos**. Las brechas se agruparon en las prioridades 1 a 7 de la recomendación, que se convirtieron en T24-T31 (specs S21-S28); T32 y T33 completaron los huecos que quedaron abiertos al cablear las compuertas (primer arranque offline bloqueado, `CIERRE_PENDIENTE`, tope de descuento offline, recaptura del Z, auditoría del cambio de catálogo y lotes vencidos marcados al cobrar).
+
+- **L15** (cierre de la ronda): cada tarea T24-T33 cierra su spec — T24 S21, T25 S22, T26 S23, T27 S24, T28 S25, T29 S26, T30 S27, T31 S28, con T32 y T33 sumando los huecos de S21-S24 y S22-S23. Queda **abierta** la parte de UI de E6: el aviso sanitario de lote vencido lo devuelve el sidecar y queda persistido en la orden, pero la UI de escritorio no lo renderiza ni la bandeja lo cuenta. Las deudas restantes (H3 cifrado en reposo, E6 UI, C5 integración contra SurrealDB, H4 residual de PIN de supervisor, C7 aprobación pendiente local y la señal de auditoría de negativo en el estado de orden del backend) están en `docs/handoff-pos-offline.md` § Deudas. Rama sin pushear y sin PR.

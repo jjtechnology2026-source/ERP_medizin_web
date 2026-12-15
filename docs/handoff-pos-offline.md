@@ -8,23 +8,22 @@ pegar y el inventario de deudas con archivo, causa y criterio de cierre.
 ## PROMPT PARA LA SESIÓN NUEVA (copiar y pegar)
 
 > Estoy retomando el POS offline de Mara. Leé primero
-> `odd/tasks/pos-offline-desktop.md` (specs S1-S15, tareas T1-T19, matriz de 60
+> `odd/tasks/pos-offline-desktop.md` (specs S1-S28, tareas T1-T33, matriz de 63
 > casos borde, sección **Entrega** con el corte en 10 PRs) y
 > `docs/pos-offline-operacion.md` (runbook). El diseño está en
 > `docs/planificacion-modo-offline-desktop.md`.
 >
-> Estado: la rama `feat/pos-offline-desktop` (ERP, 36 commits, ~250 tests
+> Estado: la rama `feat/pos-offline-desktop` (ERP, ~53 commits, ~330 tests
 > offline) y la rama `feat/pos-offline-backend` en el worktree
-> `/home/enzo/medizin/Backend-administrativo-worktrees/pos-offline` (6 commits)
-> están **sin pushear y sin PR**. Todo lo funcional está implementado; lo que
-> queda es la lista de deudas de `docs/handoff-pos-offline.md` (§ Deudas).
->
-> D1 (sync runner), D8 (terminal) y D10 (backup) ya están resueltas. Seguí por D2
-> (salidas legales de la bandeja), D3 (PIN offline), D5 (credenciales MQTT por
-> terminal) y D7 (build Windows). Corré los tests
-> con `TMPDIR=/var/tmp` (el `/tmp` de la máquina se llena). No pushees ni abras
-> PR sin que te lo pida. Todo lo escrito se lee en español; los artefactos
-> técnicos (código, commits) van en inglés.
+> `/home/enzo/medizin/Backend-administrativo-worktrees/pos-offline` (7 commits)
+> están **sin pushear y sin PR**. La ronda de correcciones offline (T24-T33,
+> specs S21-S28) está cerrada; lo que queda es la lista de deudas de
+> `docs/handoff-pos-offline.md` (§ Deudas): cifrado en reposo (H3), superficies
+> de UI del aviso sanitario (E6), integración real contra SurrealDB (D6/C5) y
+> las decisiones de producto pendientes. Corré los tests con `TMPDIR=/var/tmp`
+> (el `/tmp` de la máquina se llena). No pushees ni abras PR sin que te lo pida.
+> Todo lo escrito se lee en español; los artefactos técnicos (código, commits)
+> van en inglés.
 
 ---
 
@@ -32,14 +31,14 @@ pegar y el inventario de deudas con archivo, causa y criterio de cierre.
 
 | Dónde | Rama | Commits | Verificación |
 | --- | --- | --- | --- |
-| `~/medizin/ERP_medizin_web` | `feat/pos-offline-desktop` | ~36 | 238 tests offline + 8 config desktop; `tsc` limpio; `next build` desktop OK |
-| `~/medizin/Backend-administrativo-worktrees/pos-offline` | `feat/pos-offline-backend` | 6 | `orders_actions` 562, `medications_agent` 85, `accountant` lease 6, `agent` 21, `role_guard` 20 |
+| `~/medizin/ERP_medizin_web` | `feat/pos-offline-desktop` | ~53 | suite offline completa + `tsc` limpio; `next build` desktop OK |
+| `~/medizin/Backend-administrativo-worktrees/pos-offline` | `feat/pos-offline-backend` | 7 | `orders_actions` 562, `medications_agent` 85, `accountant` lease 6, `agent` 21, `role_guard` 20 |
 | Mismo repo, worktree | — | — | `cargo-xwin` disponible en la máquina |
 
-Lo verificado de punta a punta: la lógica de cola, stock, lease, Z y transporte
-está cubierta por tests unitarios y de repositorio con SQLite temporal y
-`Forwarder` falso. Lo **no** verificado: compilación completa del `.exe` y
-cualquier prueba contra SurrealDB real o contra el broker MQTT.
+Lo verificado de punta a punta: la lógica de cola, stock, lease, Z, arranque
+robusto, permisos y transporte está cubierta por tests unitarios y de repositorio
+con SQLite temporal y `Forwarder` falso. Lo **no** verificado: cualquier prueba
+contra SurrealDB real o contra el broker MQTT (D6/C5).
 
 ## Decisiones tomadas (no se renegocian sin motivo)
 
@@ -61,19 +60,9 @@ Ordenadas por impacto. Cada una dice dónde, qué falta y cómo se cierra.
 ### D1 — Nadie dispara el ciclo de sincronización — RESUELTA
 
 Orquestador en `modules/offline/server/sync-runner.ts` (`runOfflineSync`,
-`ensureSyncLoop`), ruta local `/offline/sync`, token del agente guardado en
-`meta` por la ruta `/api/offline`, y loop que arranca al abrir turno.
-`runSyncCycle` (`modules/offline/lib/sync/engine.ts`), `createHttpTransport`
-(`modules/offline/server/transport.ts`) y `wrapTransportWithEffects`
-(`modules/offline/lib/sync/apply.ts`) existen y están testeados, pero **ningún
-código de producción los llama**: las ventas quedan en `outbox` para siempre.
-Falta:
-- un orquestador en el sidecar (`modules/offline/server/sync-runner.ts`) que
-  corra el ciclo con temporizador + al volver la red + tras encolar;
-- exponerlo por la ruta local (p. ej. `/offline/sync`) o desde un evento del
-  sidecar, y dispararlo también desde el indicador de la UI;
-- encadenar `applyConfirmOutcome` (ya envuelto por el wrapper) al resultado;
-- test: venta encolada → ciclo → orden `synced` y movimiento `synced_at`.
+`ensureSyncLoop`), ruta local `/offline/sync`, token del agente en `meta` y loop
+que arranca al abrir turno; T24 lo rearranca al reabrir la app sin internet
+(rearme de filas colgadas y drenaje de la cola).
 
 ### D2 — Salidas legales de la bandeja — RESUELTA
 Las tres salidas son acciones locales del sidecar (`/offline/tray/complete`,
@@ -97,10 +86,12 @@ PBKDF2-HMAC-SHA256 (`agents.pin_offline_verifier`); el lease lo firma como
 (`modules/offline/lib/pin-verifier.ts`), lo guarda en `agent_cache.pin_hash`,
 bloquea 3 intentos fallidos por 5 minutos y audita cada intento (`pin_attempt`,
 migración v3). El gate único es `requireOfflinePin` (`modules/offline/lib/pin.ts`):
-lo exigen las tres salidas de la bandeja y la aprobación de supervisor que levanta
-el tope de ventas en negativo.
-Pendiente de producto: el límite de descuento offline (caso D3 de la matriz) no
-existe todavía en el sistema; cuando exista, su gate es el mismo helper.
+lo exigen las tres salidas de la bandeja, la aprobación de supervisor que levanta
+el tope de ventas en negativo y, desde T32, el descuento offline por encima del
+límite (`modules/offline/lib/discount-limit.ts`: 10 % del subtotal sin descuento,
+`DISCOUNT_LIMIT_EXCEEDED`).
+Residual de producto (H4, ver más abajo): el PIN que se valida es el del agente
+que abrió el turno, no el de un supervisor distinto.
 
 ### D4 — `serie_fiscal` ausente en el lease
 El backend omite `serie_fiscal` porque no existe en `sesion_caja` ni en
@@ -116,10 +107,12 @@ farmacia al abrir turno desde el backend y entregarlo en la apertura, el día qu
 se deje de usar la credencial compartida por entorno. Hoy la credencial va en el
 entorno de la máquina del POS (ver `docs/pos-offline-operacion.md` §5).
 
-### D6 — Integración real contra SurrealDB
+### D6 — Integración real contra SurrealDB — ABIERTA
 Los tests `#[ignore]` de `orders_actions` / `medications_agent` nunca corrieron.
 Falta una corrida con base real para idempotencia por `client_order_id`, stock
-negativo y estado de orden.
+negativo y estado de orden (ver también C5, del lado del POS).
+Criterio de cierre: correr los `#[ignore]` contra una base SurrealDB real y
+dejar la evidencia en el log del feature doc.
 
 ### D7 — El `.exe` de Windows — CONSTRUIDO
 `tauri build --target x86_64-pc-windows-msvc --bundles nsis` con `cargo-xwin`
@@ -135,6 +128,9 @@ build una vez): con el placeholder en el archivo, el final del build falla con
 Falta del lado humano antes de publicar:
 - `TAURI_UPDATER_PUBKEY` real y `DESKTOP_UPDATE_BASE_URL`, `.env` de R2 (rotar el
   token que quedó expuesto) y dominio público para el bucket;
+- la clave pública del lease para el build (`MARA_POS_LEASE_PUBKEY`, T31): el
+  lanzador la exporta al sidecar y escribe `lease-pubkey.txt` junto a `pos.db`, de
+  modo que el ancla de confianza no vive dentro de la base;
 - firma Authenticode del instalador (`bundle.windows.sign_command`);
 - empaquetar el runtime de Node (hoy el shell busca `MARA_POS_NODE`, un
   `node.exe` junto al sidecar o el `node` del PATH);
@@ -143,8 +139,10 @@ Falta del lado humano antes de publicar:
 ### D8 — Identificador de terminal — RESUELTA
 
 Si el POS no manda `terminalId`, `/offline/lease` usa `os.hostname()`.
-El POS manda `terminalId: undefined` en `/offline/lease`; el lease queda con
-`terminal_id` nulo. Definir de dónde sale (config del equipo / nombre de PC).
+El identificador local sale de `MARA_POS_TERMINAL_ID` o, si no está, del nombre
+del equipo (`modules/offline/lib/repos/terminal.ts`). Desde T30 el lease queda
+atado a ese `terminal_id` y a `pharmacy_id`: una base copiada a otra máquina se
+rechaza con `LEASE_TERMINAL_MISMATCH` / `LEASE_PHARMACY_MISMATCH`.
 
 ### D9 — Reserva de correlativos fiscales (D4 del plan)
 El bloque de correlativos para `SIMPLE`/`POS80` no está implementado ni en el
@@ -153,28 +151,77 @@ backend ni en el POS (§10.1 del plan).
 ### D10 — Backup antes de migrar — RESUELTA
 
 `getOfflineDriver` copia la base con `backupBeforeMigrate` antes de migrar (destino `<path>.v<n>.bak`).
-`backupBeforeMigrate` existe en `modules/offline/lib/db/integrity.ts` pero el
-arranque no lo invoca. Llamarlo en `getOfflineDriver` antes de `migrate` y
-verificar la copia.
+Desde T29 el respaldo se **verifica** antes de migrar (`DB_BACKUP_FAILED` si no
+verifica) y una migración fallida restaura el respaldo (`DB_MIGRATION_FAILED`).
 
-### D11 — `?probe=1` no lo manda nadie
-El gate asume online salvo `?probe=1`; el cliente nunca lo manda. El estado
-offline del indicador se apoya en los eventos del bus, no en una sonda activa.
-Definir una sonda periódica real (§3 del plan: histéresis con N fallos / M éxitos).
+### D11 — Sonda de estado — RESUELTA
 
-### D12 — Revisión y entrega
+T24 cablea la sonda con histéresis (N fallos → offline, M éxitos → online) y
+respeta `?probe=1`; el estado del indicador dejó de depender solo de los eventos
+del bus.
 
-Rama `feat/pos-offline-desktop` (commits nuevos): `cfb04ad` T20 salidas de la
-bandeja, `6ea6813` T21 PIN offline, `68dc12b` docs, `7532709` aprobación de
-supervisor verificada, `dfb330f` corrección de los hallazgos de la review. La
-review nativa de `cfb04ad` (lineage `review-6005ce6b75996012`) encontró 6
-hallazgos severos, todos corregidos en `dfb330f`; la corrección excede el
-presupuesto de 200 líneas de diff del lineage, que quedó en
-`correction_required` y sólo se libera con autorización del humano. Para
-revisar hay que partir en candidatos más chicos.
-35+ commits sin PR. El corte en 10 PRs encadenados está en la sección **Entrega**
-de `odd/tasks/pos-offline-desktop.md`. El switch de review está en on: corresponde
-`assess` + `inspect` cuando se publique.
+### D12 — Revisión y entrega — ABIERTA
+
+Rama `feat/pos-offline-desktop`: 53 commits sin PR (10 nuevos de la ronda
+T24-T33: `0cd1729` T24, `b335a2f` T25, `90b008b` T26, `52d36c4` T27, `d7be27b`
+T28, `d81f658` T29, `5c3cf28` T30, `6e35a08` T31, `c97beb1` T32, `affc86d` T33).
+Backend: 7 commits en `feat/pos-offline-backend` (el último `08c089df`: rechaza
+la segunda terminal sobre un turno abierto con 409 y expone `vencimiento` en el
+listado del cursor).
+La review nativa de `cfb04ad` (lineage `review-6005ce6b75996012`) encontró 6
+hallazgos severos, corregidos en `dfb330f`; la corrección excedió el presupuesto
+de 200 líneas de diff del lineage, que quedó en `correction_required` y solo se
+libera con autorización del humano. El corte en 10 PRs encadenados está en la
+sección **Entrega** de `odd/tasks/pos-offline-desktop.md`; los commits de esta
+ronda se suman a los slices que les tocan (T24-T31 al 7, T32 al 6 y 7, T33 al 2).
+Criterio de cierre: liberar el lineage pendiente y publicar los PRs encadenados.
+
+### Deudas abiertas de la ronda T24-T33 (specs S21-S28)
+
+Cada T24-T33 cierra su spec, salvo E6 en su parte de UI. Lo que queda abierto:
+
+#### H3 — Cifrado en reposo
+`node:sqlite` no ofrece cifrado de base. Los datos de clientes y el turno viven
+en `pos.db` en claro en el disco del POS.
+Criterio de cierre: elegir entre SQLCipher (driver/compilación propia) o cifrado
+por campo en las tablas sensibles, más la gestión de la clave en el almacén del
+sistema (DPAPI en Windows / keystore), y una prueba de que la base copiada a otra
+máquina no se puede leer sin la clave.
+
+#### E6 — Superficie de UI del aviso sanitario
+El sidecar devuelve el aviso sanitario de lote vencido y lo persiste en la orden
+(`order_local.expired_lot`), pero la UI de escritorio no lo renderiza y la
+bandeja no lo cuenta.
+Criterio de cierre: mostrar el incidente en la venta y contarlo en la bandeja
+(con el aviso que ya devuelve el sidecar), con test de UI.
+
+#### C5 — Sin test de integración del POS contra SurrealDB real (POS)
+La ruta de base del POS está tipada y probada solo por unitarios/repositorio con
+SQLite temporal: el contrato con SurrealDB real no se ejerció. Es el lado POS de
+D6.
+Criterio de cierre: una corrida de integración del POS contra el backend con
+SurrealDB real (venta offline → sync → orden y stock en el backend).
+
+#### H4 residual — PIN de supervisor para otro cajero
+El PIN que se valida offline es el del agente que abrió el turno (el verificador
+firmado en el lease). Un supervisor distinto no puede autorizar en esa terminal:
+si el cajero no tiene PIN, no hay aprobación posible.
+Criterio de cierre: autorización por un supervisor presente en la terminal
+(verificador de supervisor en el lease o aprobación con internet) con la misma
+política de intentos y auditoría.
+
+#### C7 — Estado local de aprobación de supervisor pendiente
+La aprobación de cierre por supervisor exige internet; sin red el estado queda
+pendiente pero no tiene una bandeja/estado local propio que el cajero pueda ver
+y retomar al reconectar.
+Criterio de cierre: modelar la aprobación pendiente en la base local, mostrarla
+en la UI y sincronizarla al volver la red.
+
+#### Señal de auditoría de negativo ausente en el estado de orden del backend
+El backend no expone en el estado de la orden una señal de auditoría de stock
+negativo: el POS deriva el incidente de su propia bandera local (`negative`).
+Criterio de cierre: publicar la señal de auditoría en el estado de la orden y
+usarla en el POS en lugar de la bandeja local.
 
 ### Notas de entorno
 - `/tmp` de esta máquina se llena (tmpfs 16G): correr tests con
