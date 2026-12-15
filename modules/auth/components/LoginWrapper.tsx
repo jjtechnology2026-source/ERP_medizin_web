@@ -13,7 +13,7 @@ interface LoginWrapperProps {
 
 export default function LoginWrapper({ children, installerUrls }: LoginWrapperProps) {
   return (
-    <div className="relative flex min-h-screen w-full flex-col items-center justify-center bg-white overflow-x-hidden p-4">
+    <div className="relative flex min-h-screen w-full flex-col items-center justify-center overflow-x-hidden bg-white p-4 pb-16 sm:pb-20">
       {/* Fondo de marca (degradado Mara POS) */}
       <div className="absolute top-0 left-0 h-1/2 w-full brand-gradient z-0"></div>
 
@@ -28,7 +28,7 @@ export default function LoginWrapper({ children, installerUrls }: LoginWrapperPr
           screen — the first screen anyone sees on a phone (spec S7). Below `sm`
           the wrapper hands its horizontal padding to the card and the card keeps
           24px; from `sm` up the original 40/56px padding is untouched (spec S4). */}
-      <div className="relative z-10 w-full max-w-xl px-0 mt-20 sm:px-4">
+      <div className="relative z-10 w-full max-w-xl px-0 mt-16 sm:mt-20 sm:px-4">
         <div className="bg-white rounded-[3rem] shadow-[0_30px_70px_rgba(0,0,0,0.15)] p-6 border border-gray-100 sm:p-10 md:p-14">{children}</div>
       </div>
 
