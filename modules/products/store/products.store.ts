@@ -436,22 +436,23 @@ export const useProductsStore = create<ProductsStore>()((set, get) => {
       if (!force && catalog.length > 0) return;
       set({ isLoading: true, error: null });
       try {
-        const allCatalog: Medication[] = [];
-        let cursor: string | undefined;
-        let pageCount = 0;
-        for (let i = 0; i < 10; i++) {
-          const page = await productsService.getCatalog(cursor, 5000);
-          allCatalog.push(...page.medications);
-          pageCount++;
-          cursor = page.next_cursor ?? undefined;
-          set({ catalog: [...allCatalog], isLoading: true });
-          if (!cursor || page.medications.length === 0) break;
-        }
-        console.log("[fetchCatalog] Loaded", allCatalog.length, "medications in", pageCount, "page(s)");
-        set({ catalog: allCatalog, isLoading: false });
-      } catch (e) {
-        console.error("[fetchCatalog] Failed:", e);
-        set({ isLoading: false, error: "Error al cargar catálogo" });
+        // La búsqueda la hace el servidor (`/admin/products/search`, con índice
+        // full-text). Acá sólo se trae la primera página para que la pantalla
+        // tenga algo antes de escribir: el backend acota `size` a 1..=100 desde
+        // el 12/12 y un pedido de 5.000 devuelve 400, que dejaba el catálogo
+        // vacío y la búsqueda sin resultados.
+        const page = await productsService.getCatalog(undefined, 100);
+        console.log("[fetchCatalog] primera pagina:", page.medications.length);
+        set({ catalog: page.medications, isLoading: false });
+      } catch (e: any) {
+        // El servidor explica el motivo (por ejemplo el tope de página o un
+        // código duplicado); mostrarlo evita el «Request failed with status 400».
+        const message =
+          typeof e?.response?.data === "string" && e.response.data.trim()
+            ? e.response.data
+            : "Error al cargar catálogo";
+        console.error("[fetchCatalog] Failed:", message, e);
+        set({ isLoading: false, error: message });
       }
     },
 
