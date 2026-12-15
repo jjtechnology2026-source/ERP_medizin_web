@@ -265,9 +265,12 @@ esta ronda es `Mara POS_1.0.0_x64-setup.exe` (15,5 MB) con su `.sig`, firmado co
 una clave de humo.
 
 Lo que falta para publicar y que el usuario descargue e instale:
-- credenciales de R2 en el archivo de entorno de la raíz (`R2_ACCOUNT_ENDPOINT`,
-  `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET`) — el `--dry-run` las
-  lista como faltantes;
+- credenciales de R2 **del bucket del instalador** en el archivo de entorno de la
+  raíz (`R2_ACCOUNT_ENDPOINT`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`,
+  `R2_BUCKET`) — el `--dry-run` las lista como faltantes. OJO: las variables
+  `APP__R2_OBJECT_STORAGE__*` del servicio Backend_administrativo en Railway son
+  de otro bucket (PDFs y otros archivos), NO sirven para el instalador; el release
+  necesita su propio bucket y sus propias credenciales.
 - clave real de firma (`~/.tauri/mara.key`, hoy no existe) y `TAURI_UPDATER_PUBKEY`;
 - dominio público del bucket y `DESKTOP_UPDATE_BASE_URL` (hoy el endpoint es el
   placeholder `updates.marapos.invalid`);
