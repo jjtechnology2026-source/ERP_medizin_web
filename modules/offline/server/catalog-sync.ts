@@ -313,6 +313,7 @@ function mapearProducto(
   const stockRaw = numero(raw.stock);
   const stockServer = stockRaw === null ? 0 : Math.round(stockRaw);
   const lote = typeof raw.lote === "string" ? raw.lote.trim() : "";
+  const controlled = controladoDe(raw.controlled);
 
   return {
     productId,
@@ -323,10 +324,29 @@ function mapearProducto(
     price,
     basePrice,
     stockServer,
+    controlled,
     stockServerAt: syncedAt,
     syncedAt,
     ttlAt,
   };
+}
+
+function controladoDe(value: unknown): boolean | null {
+  if (typeof value === "boolean") {
+    return value;
+  }
+
+  if (value === 1 || value === 0) {
+    return value === 1;
+  }
+
+  if (typeof value === "string") {
+    const limpio = value.trim().toLowerCase();
+    if (limpio === "true" || limpio === "1") return true;
+    if (limpio === "false" || limpio === "0") return false;
+  }
+
+  return null;
 }
 
 function aCentimos(value: unknown): number | null {

@@ -30,6 +30,8 @@ export interface CatalogProduct {
   price: number;
   basePrice: number;
   stockServer: number;
+  /** Marca del backend; `null` si el catalogo no la trajo (se bloquea solo true). */
+  controlled: boolean | null;
   stockServerAt: string | null;
   syncedAt: string;
   ttlAt: string;
@@ -44,6 +46,7 @@ export interface ProductUpsert {
   price: number;
   basePrice: number;
   stockServer?: number;
+  controlled?: boolean | null;
   stockServerAt?: string | null;
   syncedAt?: string;
   /** Si no viene, se calcula `synced_at + DEFAULT_CATALOG_TTL_MS`. */
@@ -76,6 +79,7 @@ const SELECT_COLUMNS = `
   price,
   base_price AS basePrice,
   stock_server AS stockServer,
+  controlled,
   stock_server_at AS stockServerAt,
   synced_at AS syncedAt,
   ttl_at AS ttlAt
@@ -106,8 +110,8 @@ export function upsertProducts(
 
       driver.run(
         `INSERT INTO product_cache (product_id, pharmacy_id, lote, bar_code, name, price,
-           base_price, stock_server, stock_server_at, synced_at, ttl_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           base_price, stock_server, controlled, stock_server_at, synced_at, ttl_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(product_id, lote) DO UPDATE SET
            pharmacy_id = excluded.pharmacy_id,
            bar_code = excluded.bar_code,
@@ -115,6 +119,7 @@ export function upsertProducts(
            price = excluded.price,
            base_price = excluded.base_price,
            stock_server = excluded.stock_server,
+           controlled = excluded.controlled,
            stock_server_at = excluded.stock_server_at,
            synced_at = excluded.synced_at,
            ttl_at = excluded.ttl_at`,
@@ -127,6 +132,11 @@ export function upsertProducts(
           product.price,
           product.basePrice,
           product.stockServer ?? 0,
+          product.controlled === undefined || product.controlled === null
+            ? null
+            : product.controlled
+              ? 1
+              : 0,
           product.stockServerAt ?? null,
           syncedAt,
           ttlAt,
@@ -136,6 +146,20 @@ export function upsertProducts(
 
     return products.length;
   });
+}
+
+type CatalogRow = Omit<CatalogProduct, "controlled"> & {
+  controlled: number | boolean | null;
+};
+
+/** SQLite guarda la marca como 0/1/NULL; la interfaz publica usa booleano/null. */
+function toCatalogProduct(row: CatalogRow): CatalogProduct {
+  const controlled =
+    row.controlled === null || row.controlled === undefined
+      ? null
+      : row.controlled === true || row.controlled === 1;
+
+  return { ...row, controlled };
 }
 
 /**
@@ -152,18 +176,22 @@ export function findByBarcode(driver: SqlDriver, barCode: string): CatalogProduc
     return [];
   }
 
-  return driver.all<CatalogProduct>(
-    `SELECT ${SELECT_COLUMNS} FROM product_cache WHERE bar_code = ? ORDER BY lote ASC`,
-    [code],
-  );
+  return driver
+    .all<CatalogRow>(
+      `SELECT ${SELECT_COLUMNS} FROM product_cache WHERE bar_code = ? ORDER BY lote ASC`,
+      [code],
+    )
+    .map(toCatalogProduct);
 }
 
 /** Lotes cacheados de un producto, ordenados por lote. Vacio = no esta en cache (D8). */
 export function findByProductId(driver: SqlDriver, productId: string): CatalogProduct[] {
-  return driver.all<CatalogProduct>(
-    `SELECT ${SELECT_COLUMNS} FROM product_cache WHERE product_id = ? ORDER BY lote ASC`,
-    [productId],
-  );
+  return driver
+    .all<CatalogRow>(
+      `SELECT ${SELECT_COLUMNS} FROM product_cache WHERE product_id = ? ORDER BY lote ASC`,
+      [productId],
+    )
+    .map(toCatalogProduct);
 }
 
 /**
@@ -213,10 +241,12 @@ export function searchProducts(
 
   const clause = where.length === 0 ? "" : ` WHERE ${where.join(" AND ")}`;
 
-  return driver.all<CatalogProduct>(
-    `SELECT ${SELECT_COLUMNS} FROM product_cache${clause} ORDER BY product_id ASC, lote ASC`,
-    params,
-  );
+  return driver
+    .all<CatalogRow>(
+      `SELECT ${SELECT_COLUMNS} FROM product_cache${clause} ORDER BY product_id ASC, lote ASC`,
+      params,
+    )
+    .map(toCatalogProduct);
 }
 
 /**
@@ -224,11 +254,11 @@ export function searchProducts(
  * `null` = nunca se descargo catalogo o la tabla quedo vacia.
  */
 export function latestCatalogRow(driver: SqlDriver): CatalogProduct | null {
-  const row = driver.get<CatalogProduct>(
+  const row = driver.get<CatalogRow>(
     `SELECT ${SELECT_COLUMNS} FROM product_cache ORDER BY synced_at DESC, ttl_at DESC LIMIT 1`,
   );
 
-  return row === undefined ? null : row;
+  return row === undefined ? null : toCatalogProduct(row);
 }
 
 /**

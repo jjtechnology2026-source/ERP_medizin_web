@@ -24,11 +24,18 @@ import { resolveNotaCreditoPaymentMethod } from "../../facturas/lib/nota-credito
 import type { SqlDriver } from "../lib/db/driver.ts";
 import { localHandlerFor } from "../lib/gate.ts";
 import { enqueue, releaseBlocked } from "../lib/outbox/engine.ts";
-import { effectiveStock, findByBarcode, searchProducts, type CatalogProduct } from "../lib/repos/catalog.ts";
+import {
+  effectiveStock,
+  findByBarcode,
+  findByProductId,
+  searchProducts,
+  type CatalogProduct,
+} from "../lib/repos/catalog.ts";
 import { addCashMovement, saveArqueo } from "../lib/repos/cash-ledger.ts";
 import { loadLease } from "../lib/repos/lease.ts";
 import { requireOfflinePin, type PinCheckResult } from "../lib/pin.ts";
-import { getNumberMeta } from "../lib/repos/meta.ts";
+import { getMeta, getNumberMeta, RATE_META_KEY } from "../lib/repos/meta.ts";
+import { negativeStockGuard, sellGate } from "../lib/stock.ts";
 import { localSessionResponse } from "../lib/session-response.ts";
 import { createLocalOrder, getLocalOrder, type LocalOrderInput } from "../lib/repos/orders.ts";
 import { canOpenTray } from "../lib/pending-items.ts";
@@ -45,9 +52,10 @@ export const NEEDS_INTERNET_BODY = {
 
 /**
  * Clave de `meta` con la tasa congelada al abrir turno (D1, D2). La escribe el
- * arranque del turno (T10/T13); aca solo se lee.
+ * arranque del turno (`server/lease.ts`); aca solo se lee. Se reexporta para
+ * conservar el punto de importacion del dispatch.
  */
-export const RATE_META_KEY = "rate";
+export { RATE_META_KEY };
 
 /** El turno no esta abierto en esta terminal: no hay donde guardar (A1, A4). */
 const NO_SESSION_BODY = {
@@ -218,13 +226,43 @@ function guardarVenta(ctx: OfflineRequestContext, now: string): OfflineResponse 
     return ventaGuardada(orderId);
   }
 
+  // D4: una venta a crédito no se puede verificar sin red (el límite vive en el
+  // backend). Se rechaza antes de escribir una sola fila.
+  if (tienePagoACredito(modelo)) {
+    return {
+      status: 409,
+      body: {
+        success: false,
+        offline: true,
+        code: "CREDIT_NEEDS_INTERNET",
+        message:
+          "La venta a crédito necesita internet: el límite de crédito no se puede verificar sin conexión.",
+      },
+    };
+  }
+
   const sesionCajaId = sesionDe(ctx, modelo);
 
   if (sesionCajaId === null) {
     return { status: 409, body: NO_SESSION_BODY };
   }
 
-  const orden = leerOrden(ctx, modelo, orderId, sesionCajaId, now);
+  const lineas = leerLineas(ctx.driver, modelo);
+  const compuerta = evaluarCompuertasVenta(ctx, modelo, lineas, sesionCajaId, now);
+
+  if ("response" in compuerta) {
+    return compuerta.response;
+  }
+
+  const orden = leerOrden(
+    ctx,
+    modelo,
+    orderId,
+    sesionCajaId,
+    now,
+    lineas,
+    compuerta.negativeStock,
+  );
 
   // A5/B1: la venta y su lugar en la cola se guardan juntos o no se guarda nada.
   ctx.driver.transaction(() => {
@@ -263,9 +301,16 @@ function leerOrden(
   orderId: string,
   sesionCajaId: string,
   now: string,
+  lineas: LocalOrderInput["items"],
+  negativeStock: boolean,
 ): LocalOrderInput {
-  const tasa = tasaDe(modelo.rate);
+  const tasaCongelada = tasaCongeladaDe(ctx.driver);
+  const tasa = tasaCongelada ?? tasaDe(modelo.rate);
   const deviceTime = texto(modelo.date) ?? now;
+  // El body que viaja al backend lleva la misma tasa con la que se cobro local:
+  // si la tasa del POS cambio a mitad de turno manda la congelada (D1, D2).
+  const payload =
+    tasaCongelada === null ? modelo : { ...modelo, rate: Number(tasaCongelada) };
 
   return {
     id: orderId,
@@ -277,15 +322,270 @@ function leerOrden(
     // la tasa congelada).
     currency: texto(modelo.currency) ?? "USD",
     rate: tasa,
-    items: leerLineas(ctx.driver, modelo),
+    items: lineas,
     payments: leerPagos(modelo, tasa),
     status: "pending",
-    payload: modelo,
+    negativeStock,
+    payload,
     fiscalNumeroControl: texto(modelo.numeroControlInterno),
     fiscalSerie: texto(modelo.serieFiscal),
     deviceTime,
     createdAt: now,
   };
+}
+
+/* ------------------------------------------------------------------ */
+/* Compuertas de venta offline (S23, D4, D7, E1, E7, R12)              */
+/* ------------------------------------------------------------------ */
+
+interface LineaVenta {
+  productId: string;
+  lote: string;
+  qty: number;
+  price: number;
+  total: number;
+}
+
+interface CompuertaLinea {
+  productId: string;
+  lote: string;
+  stock: number;
+  gate: ReturnType<typeof sellGate>;
+}
+
+/** Modelo de venta con los pagos y sus metodos ya normalizados. */
+function tienePagoACredito(modelo: Record<string, unknown>): boolean {
+  const crudos = Array.isArray(modelo.payments) ? modelo.payments : [];
+
+  for (const crudo of crudos) {
+    const pago = registro(crudo);
+
+    if (pago === null) {
+      continue;
+    }
+
+    const metodo = texto(pago.method ?? pago.metodo);
+
+    if (metodo !== null && esMetodoCredito(metodo)) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+function esMetodoCredito(metodo: string): boolean {
+  const normalizado = metodo
+    .trim()
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase();
+
+  return normalizado === "credit" || normalizado === "credito";
+}
+
+/**
+ * Aplica `sellGate` linea por linea con el stock efectivo local y, si la venta
+ * entra con stock <= 0, el tope anti abuso del turno con `negativeStockGuard`.
+ * No escribe nada: si devuelve una respuesta, la venta no se guarda.
+ */
+function evaluarCompuertasVenta(
+  ctx: OfflineRequestContext,
+  modelo: Record<string, unknown>,
+  lineas: readonly LineaVenta[],
+  sesionCajaId: string,
+  now: string,
+): { response: OfflineResponse } | { negativeStock: boolean } {
+  const confirmStockZero =
+    modelo.confirmStockZero === true || modelo.confirm_stock_zero === true;
+  const comprobaciones: CompuertaLinea[] = [];
+
+  for (const linea of lineas) {
+    const filas = findByProductId(ctx.driver, linea.productId);
+    const isControlled = filas.some((fila) => fila.controlled === true);
+    const stock = effectiveStock(ctx.driver, linea.productId, linea.lote);
+    const gate = sellGate({
+      isControlled,
+      effectiveStock: stock,
+      offline: true,
+      zeroConfirmed: confirmStockZero,
+    });
+
+    comprobaciones.push({ productId: linea.productId, lote: linea.lote, stock, gate });
+  }
+
+  const controlada = comprobaciones.find(
+    (item) => item.gate.reason === "controlled_without_stock",
+  );
+
+  if (controlada !== undefined) {
+    return {
+      response: {
+        status: 409,
+        body: {
+          success: false,
+          offline: true,
+          code: "CONTROLLED_WITHOUT_STOCK",
+          reason: "controlled_without_stock",
+          message: `No se puede vender el producto controlado ${controlada.productId}: no tiene stock disponible y su libro no admite inventario negativo.`,
+          productId: controlada.productId,
+          lote: controlada.lote,
+        },
+      },
+    };
+  }
+
+  const sinConfirmacion = comprobaciones.find(
+    (item) => item.gate.reason === "needs_zero_confirmation",
+  );
+
+  if (sinConfirmacion !== undefined) {
+    const ubicacion =
+      sinConfirmacion.lote === "" ? "" : ` (lote ${sinConfirmacion.lote})`;
+
+    return {
+      response: {
+        status: 409,
+        body: {
+          success: false,
+          offline: true,
+          code: "STOCK_ZERO_CONFIRMATION_REQUIRED",
+          reason: "needs_zero_confirmation",
+          requiresConfirmation: true,
+          message: `El producto ${sinConfirmacion.productId}${ubicacion} no tiene stock efectivo disponible: confirma explícitamente la venta sin stock para continuar.`,
+          productId: sinConfirmacion.productId,
+          lote: sinConfirmacion.lote,
+        },
+      },
+    };
+  }
+
+  const sinCatalogo = comprobaciones.find(
+    (item) => item.gate.reason === "catalog_missing",
+  );
+
+  if (sinCatalogo !== undefined) {
+    return {
+      response: {
+        status: 409,
+        body: {
+          success: false,
+          offline: true,
+          code: "CATALOG_MISSING",
+          reason: "catalog_missing",
+          message: `No hay datos de catálogo local para ${sinCatalogo.productId}: busca y refresca el producto antes de venderlo.`,
+          productId: sinCatalogo.productId,
+          lote: sinCatalogo.lote,
+        },
+      },
+    };
+  }
+
+  const negativeStock = comprobaciones.some((item) => item.stock <= 0);
+
+  if (!negativeStock) {
+    return { negativeStock: false };
+  }
+
+  return evaluarTopeNegativos(ctx, modelo, sesionCajaId, now);
+}
+
+/**
+ * Tope anti abuso del turno: 3 ventas negativas o 15 % del turno. La primera
+ * venta negativa confirmada no es un patrón de abuso por sí sola; a partir de
+ * ahí manda `negativeStockGuard`, y solo una aprobación emitida por
+ * `requireOfflinePin` levanta el tope (nunca un booleano).
+ */
+function evaluarTopeNegativos(
+  ctx: OfflineRequestContext,
+  modelo: Record<string, unknown>,
+  sesionCajaId: string,
+  now: string,
+): { response: OfflineResponse } | { negativeStock: boolean } {
+  const total = ctx.driver.get<{ total: number }>(
+    "SELECT count(*) AS total FROM order_local WHERE sesion_caja_id = ?",
+    [sesionCajaId],
+  );
+  const negativas = ctx.driver.get<{ total: number }>(
+    "SELECT count(*) AS total FROM order_local WHERE sesion_caja_id = ? AND negative_stock = 1",
+    [sesionCajaId],
+  );
+  const priorTotal = total?.total ?? 0;
+  const priorNegatives = negativas?.total ?? 0;
+
+  if (priorNegatives === 0) {
+    return { negativeStock: true };
+  }
+
+  const entrada = {
+    negativesInTurn: priorNegatives + 1,
+    totalSalesInTurn: priorTotal + 1,
+  };
+  const guard = negativeStockGuard(entrada);
+
+  if (!guard.blocked) {
+    return { negativeStock: true };
+  }
+
+  const pin = pinDeSupervisor(modelo);
+
+  if (pin === null) {
+    return { response: respuestaDeTope(guard) };
+  }
+
+  const check = requireOfflinePin(ctx.driver, ctx.agent.id, pin, now);
+
+  if (!check.ok) {
+    return { response: respuestaDePin(check) };
+  }
+
+  const conAprobacion = negativeStockGuard({
+    ...entrada,
+    supervisorApproved: check.approval,
+  });
+
+  if (conAprobacion.blocked) {
+    return { response: respuestaDeTope(conAprobacion) };
+  }
+
+  return { negativeStock: true };
+}
+
+function pinDeSupervisor(modelo: Record<string, unknown>): string | null {
+  return (
+    texto(modelo.supervisorPin) ??
+    texto(modelo.supervisor_pin) ??
+    texto(modelo.pin)
+  );
+}
+
+function respuestaDeTope(guard: {
+  reason: "ok" | "max_negatives" | "max_ratio" | "supervisor_override";
+  message?: string;
+}): OfflineResponse {
+  return {
+    status: 409,
+    body: {
+      success: false,
+      offline: true,
+      code: "NEGATIVE_STOCK_LIMIT",
+      reason: guard.reason,
+      requiresSupervisorPin: true,
+      message:
+        guard.message ??
+        "Se alcanzó el tope de ventas con stock negativo del turno: necesita PIN de supervisor para continuar.",
+    },
+  };
+}
+
+function tasaCongeladaDe(driver: SqlDriver): string | null {
+  const crudo = getMeta(driver, RATE_META_KEY);
+
+  if (crudo === null) {
+    return null;
+  }
+
+  return tasaDe(crudo);
 }
 
 /**
@@ -297,7 +597,7 @@ function leerOrden(
  * cache; si el codigo no esta cacheado (D8) se usa el codigo normalizado como
  * identificador, porque la venta ya se cobro y perderla es peor.
  */
-function leerLineas(driver: SqlDriver, modelo: Record<string, unknown>): LocalOrderInput["items"] {
+function leerLineas(driver: SqlDriver, modelo: Record<string, unknown>): LineaVenta[] {
   const crudas = Array.isArray(modelo.medications) ? modelo.medications : [];
 
   if (crudas.length === 0) {
@@ -945,6 +1245,16 @@ function esRegistro(valor: unknown): valor is Record<string, unknown> {
 /* Caja y arqueo (S6, C3)                                              */
 /* ------------------------------------------------------------------ */
 
+/** Tipos de movimiento que el libro local del turno si administra (C8). */
+const TIPOS_TRANSACCION_LOCAL = new Set([
+  "apertura",
+  "venta",
+  "devolucion",
+  "anulacion",
+  "gasto",
+  "ajuste",
+]);
+
 /** `transaccion`: movimiento del turno (gasto, devolucion, apertura) local. */
 function guardarTransaccion(ctx: OfflineRequestContext, now: string): OfflineResponse {
   const cuerpo = registro(ctx.body);
@@ -953,14 +1263,42 @@ function guardarTransaccion(ctx: OfflineRequestContext, now: string): OfflineRes
     throw new Error("transaccion necesita el movimiento en el body");
   }
 
+  const tipoCrudo = requerirTexto(cuerpo.tipo, "tipo");
+  const tipo = tipoCrudo.trim().toLowerCase();
+
+  // C8: el traspaso entre cajas exige internet y aprobacion de otro usuario; no
+  // se inventa un movimiento local que despues no se pueda conciliar.
+  if (tipo === "traspaso") {
+    return {
+      status: 409,
+      body: {
+        success: false,
+        offline: true,
+        code: "TRASPASO_NOT_ALLOWED_OFFLINE",
+        message:
+          "El traspaso de efectivo entre cajas no se puede hacer sin conexión: necesita internet y la aprobación de otro usuario.",
+      },
+    };
+  }
+
+  if (!TIPOS_TRANSACCION_LOCAL.has(tipo)) {
+    return {
+      status: 400,
+      body: {
+        success: false,
+        offline: true,
+        code: "UNSUPPORTED_TRANSACTION_TYPE",
+        message: `El tipo de movimiento "${tipoCrudo}" no se administra en esta terminal sin conexión.`,
+      },
+    };
+  }
+
   const sesionCajaId =
     texto(cuerpo.sesion_caja_id) ?? texto(cuerpo.sesionCajaId) ?? sesionDelLease(ctx.driver);
 
   if (sesionCajaId === null) {
     return { status: 409, body: NO_SESSION_BODY };
   }
-
-  const tipo = requerirTexto(cuerpo.tipo, "tipo");
   const metodo = requerirTexto(cuerpo.metodo ?? cuerpo.method, "metodo");
   const moneda = texto(cuerpo.moneda) ?? texto(cuerpo.currency) ?? "VES";
   const tasa = tasaDe(cuerpo.tasa ?? cuerpo.rate);
@@ -1225,7 +1563,7 @@ function vistaDeCatalogo(fila: CatalogProduct, stock: number): VistaCatalogo {
     quantity: stock,
     stock,
     description: "",
-    controlled: false,
+    controlled: fila.controlled === true,
     vat: 0,
     antibiotic: false,
     minimum: 0,
@@ -1321,7 +1659,14 @@ function leerTasa(ctx: OfflineRequestContext): OfflineResponse {
   const tasa = getNumberMeta(ctx.driver, RATE_META_KEY);
 
   if (tasa === null) {
-    return { status: 503, body: NEEDS_INTERNET_BODY };
+    return {
+      status: 503,
+      body: {
+        ...NEEDS_INTERNET_BODY,
+        message:
+          "No hay una tasa congelada en esta terminal: se necesita internet para obtenerla al abrir el turno.",
+      },
+    };
   }
 
   return { status: 200, body: { success: true, offline: true, tipocambio: tasa } };

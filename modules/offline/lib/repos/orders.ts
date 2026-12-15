@@ -79,6 +79,8 @@ export interface LocalOrderInput {
   payload?: unknown;
   fiscalNumeroControl?: string | null;
   fiscalSerie?: string | null;
+  /** La venta entro con stock efectivo <= 0 (tope anti abuso R12). */
+  negativeStock?: boolean;
   deviceTime?: string;
   createdAt?: string;
 }
@@ -95,6 +97,7 @@ export interface LocalOrder {
   deviceTime: string;
   serverTime: string | null;
   status: LocalOrderStatus;
+  negativeStock: boolean;
   payload: unknown;
   attemptCount: number;
   lastError: string | null;
@@ -114,13 +117,17 @@ const SELECT_COLUMNS = `
   device_time AS deviceTime,
   server_time AS serverTime,
   status,
+  negative_stock AS negativeStock,
   payload_json AS payloadJson,
   attempt_count AS attemptCount,
   last_error AS lastError,
   created_at AS createdAt
 `;
 
-type OrderRow = Omit<LocalOrder, "payload" | "items"> & { payloadJson: string };
+type OrderRow = Omit<LocalOrder, "payload" | "items" | "negativeStock"> & {
+  payloadJson: string;
+  negativeStock: number | boolean;
+};
 
 export interface OrderStatusExtra {
   lastError?: string | null;
@@ -160,9 +167,9 @@ export function createLocalOrder(driver: SqlDriver, input: LocalOrderInput): Loc
   return driver.transaction(() => {
     driver.run(
       `INSERT INTO order_local (id, sesion_caja_id, agent_id, total, currency, rate,
-         fiscal_numero_control, fiscal_serie, device_time, server_time, status, payload_json,
-         attempt_count, last_error, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, 0, NULL, ?)`,
+         fiscal_numero_control, fiscal_serie, device_time, server_time, status, negative_stock,
+         payload_json, attempt_count, last_error, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, 0, NULL, ?)`,
       [
         input.id,
         input.sesionCajaId,
@@ -174,6 +181,7 @@ export function createLocalOrder(driver: SqlDriver, input: LocalOrderInput): Loc
         input.fiscalSerie ?? null,
         deviceTime,
         status,
+        input.negativeStock === true ? 1 : 0,
         JSON.stringify(input.payload ?? null),
         createdAt,
       ],
@@ -328,6 +336,7 @@ function toOrder(driver: SqlDriver, row: OrderRow): LocalOrder {
     deviceTime: row.deviceTime,
     serverTime: row.serverTime,
     status: row.status,
+    negativeStock: row.negativeStock === true || row.negativeStock === 1,
     payload: parseJson(row.payloadJson),
     attemptCount: row.attemptCount,
     lastError: row.lastError,

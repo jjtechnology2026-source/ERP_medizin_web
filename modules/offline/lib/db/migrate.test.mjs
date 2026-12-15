@@ -1,6 +1,6 @@
 import test from "node:test";
 
-const ESQUEMA_ACTUAL = 3;
+const ESQUEMA_ACTUAL = 4;
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";

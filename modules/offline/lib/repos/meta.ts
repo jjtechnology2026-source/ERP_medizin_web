@@ -8,6 +8,9 @@
 
 import type { SqlDriver } from "../db/driver.ts";
 
+/** Clave de `meta` con la tasa congelada al abrir turno (D1, D2). */
+export const RATE_META_KEY = "rate";
+
 /** Valor guardado, o `null` si la clave no existe. */
 export function getMeta(driver: SqlDriver, key: string): string | null {
   const row = driver.get<{ value: string }>("SELECT value FROM meta WHERE key = ?", [key]);

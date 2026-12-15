@@ -9,7 +9,7 @@
 import { hostname } from "node:os";
 import type { SqlDriver } from "../lib/db/driver.ts";
 import type { Forwarder } from "./forward.ts";
-import { getMeta, setMeta } from "../lib/repos/meta.ts";
+import { getMeta, RATE_META_KEY, setMeta } from "../lib/repos/meta.ts";
 import {
   isLeaseUsable,
   loadLease,
@@ -154,6 +154,11 @@ export async function issueLease(
 
   recordServerTimeSeen(driver, issuedAt);
 
+  // D1/D2/S23: la tasa vigente al abrir turno queda congelada en `meta.rate`.
+  // Es la que vende el turno completo aunque el POS reciba una tasa nueva; si la
+  // consulta falla no se bloquea el turno ni se pisa una tasa anterior.
+  await congelarTasa(driver, forwarder, input);
+
   // S22/S3: al abrir turno con red se baja el catalogo de la farmacia y se
   // guarda con su TTL. Un fallo de la descarga no bloquea el turno ni la venta:
   // queda el catalogo anterior (si habia) y el refresco periodico reintenta.
@@ -168,6 +173,73 @@ export async function issueLease(
   }
 
   return { ok: true, lease };
+}
+
+/**
+ * Pide la tasa al backend con la misma llamada que el POS online (`/Rate`,
+ * `Moneda: USD`, fecha valor) y la guarda como TEXT en `meta.rate`.
+ */
+async function congelarTasa(
+  driver: SqlDriver,
+  forwarder: Forwarder,
+  input: IssueLeaseInput,
+): Promise<void> {
+  try {
+    const respuesta = await forwarder.forward({
+      url: "/Rate",
+      method: "GET",
+      data: { Moneda: "USD", Fechavalor: fechaValor(input.now) },
+      headers: input.headers,
+    });
+
+    if (!respuesta.ok || respuesta.status < 200 || respuesta.status >= 300) {
+      return;
+    }
+
+    const tasa = extraerTasa(respuesta.body);
+
+    if (tasa !== null) {
+      setMeta(driver, RATE_META_KEY, tasa);
+    }
+  } catch {
+    // La tasa congelada es una mejora del turno: un fallo no tumba una apertura
+    // ya firmada. El POS conserva la tasa que ya traia en cada venta.
+  }
+}
+
+function extraerTasa(body: unknown): string | null {
+  if (typeof body !== "object" || body === null || Array.isArray(body)) {
+    return null;
+  }
+
+  const registro = body as Record<string, unknown>;
+  const anidado =
+    typeof registro.data === "object" &&
+    registro.data !== null &&
+    !Array.isArray(registro.data)
+      ? (registro.data as Record<string, unknown>)
+      : null;
+  const crudo = registro.tipocambio ?? registro.tipoCambio ?? anidado?.tipocambio ?? anidado?.tipoCambio;
+
+  if (typeof crudo !== "string" && typeof crudo !== "number") {
+    return null;
+  }
+
+  const texto = String(crudo).trim();
+  const numero = Number(texto);
+
+  if (texto === "" || !Number.isFinite(numero) || numero <= 0) {
+    return null;
+  }
+
+  return texto;
+}
+
+function fechaValor(nowIso: string): string {
+  const parsed = Date.parse(nowIso);
+  const fecha = Number.isNaN(parsed) ? new Date() : new Date(parsed);
+
+  return fecha.toISOString().slice(0, 10);
 }
 
 /**

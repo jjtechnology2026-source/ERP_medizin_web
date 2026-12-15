@@ -160,3 +160,16 @@ test("isCatalogFresh vence con ttl_at o con la ventana pedida (S5)", async (t) =
   // Sin fila no hay frescura que valga.
   assert.equal(isCatalogFresh(null, "2026-01-01T09:00:00.000Z", 300_000), false);
 });
+
+// S23/D7: la marca de controlado viaja al cache y por defecto queda nula (se
+// bloquea solo cuando el backend la declara true).
+test("upsertProducts guarda la marca de controlado por producto y lote (S23)", async (t) => {
+  const driver = await openBaseDePrueba(t, "catalogo-controlado");
+  upsertProducts(driver, [
+    producto({ productId: "prod-ctl", lote: "L1", controlled: true }),
+    producto({ productId: "prod-sin", lote: "L1" }),
+  ]);
+
+  assert.equal(findByProductId(driver, "prod-ctl")[0].controlled, true);
+  assert.equal(findByProductId(driver, "prod-sin")[0].controlled, null);
+});

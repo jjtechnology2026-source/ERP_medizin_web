@@ -10,6 +10,7 @@ import { loadAgent } from "../lib/repos/agent-cache.ts";
 import { clearLease } from "../lib/repos/lease.ts";
 import { findByBarcode } from "../lib/repos/catalog.ts";
 import { migrate } from "../lib/db/migrate.ts";
+import { getMeta } from "../lib/repos/meta.ts";
 import { canonicalLeasePayload } from "./lease-verify.ts";
 import { issueLease, leaseAllowsOffline } from "./lease.ts";
 
@@ -297,6 +298,69 @@ test("el verificador del PIN viaja firmado y se guarda en agent_cache (S18)", as
     });
     assert.equal(rechazado.ok, false);
     assert.equal(rechazado.code, "BAD_LEASE");
+  } finally {
+    cerrar();
+  }
+});
+
+// D1/D2/S23: al emitir el lease se congela la tasa vigente en meta.rate para que
+// todo el turno venda con ella aunque el POS reciba una tasa nueva. Un fallo de
+// la consulta de tasa no bloquea la apertura del turno.
+test("al emitir el lease se guarda la tasa congelada en meta.rate (D1, D2, S23)", async () => {
+  const { driver, cerrar } = await base();
+
+  try {
+    const { privateKey, publicKeyBase64 } = parDeClaves();
+    const lease = leaseFirmado(privateKey);
+    const llamadas = [];
+    const forwarder = {
+      async forward(req) {
+        llamadas.push(req);
+        if (req.url === "/admin/sesiones/lease-pubkey") {
+          return { ok: true, status: 200, body: { algorithm: "ed25519", publicKey: publicKeyBase64 } };
+        }
+        if (req.url.endsWith("/lease")) {
+          return { ok: true, status: 200, body: lease };
+        }
+        if (req.url === "/Rate") {
+          return { ok: true, status: 200, body: { tipocambio: 42.75, fechavalor: "2026-12-14" } };
+        }
+        return { ok: false, reason: "network", message: "sin red" };
+      },
+    };
+
+    const resultado = await issueLease(driver, forwarder, {
+      sesionCajaId: "SES-1",
+      now: "2026-12-14T10:00:00Z",
+      headers: { Authorization: "Bearer token-1" },
+    });
+
+    assert.equal(resultado.ok, true);
+    assert.equal(getMeta(driver, "rate"), "42.75");
+    const tasaCall = llamadas.find((req) => req.url === "/Rate");
+    assert.notEqual(tasaCall, undefined);
+    assert.equal(tasaCall.method, "GET");
+    assert.deepEqual(tasaCall.data, { Moneda: "USD", Fechavalor: "2026-12-14" });
+
+    // Reintento donde /Rate falla: conserva la tasa ya congelada y no bloquea.
+    const sinTasa = {
+      async forward(req) {
+        if (req.url === "/admin/sesiones/lease-pubkey") {
+          return { ok: true, status: 200, body: { algorithm: "ed25519", publicKey: publicKeyBase64 } };
+        }
+        if (req.url.endsWith("/lease")) {
+          return { ok: true, status: 200, body: lease };
+        }
+        return { ok: false, reason: "network", message: "sin red" };
+      },
+    };
+    const reintento = await issueLease(driver, sinTasa, {
+      sesionCajaId: "SES-1",
+      now: "2026-12-14T10:30:00Z",
+      headers: {},
+    });
+    assert.equal(reintento.ok, true);
+    assert.equal(getMeta(driver, "rate"), "42.75");
   } finally {
     cerrar();
   }

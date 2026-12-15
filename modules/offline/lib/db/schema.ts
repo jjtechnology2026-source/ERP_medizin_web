@@ -248,4 +248,16 @@ CREATE TABLE pin_attempt (
 CREATE INDEX idx_pin_attempt_agent ON pin_attempt(agent_id, id);
 `,
   },
+  {
+    version: 4,
+    name: "controlados-y-negativos",
+    // S23/D7: el listado de inventario del backend expone `controlled`; se
+    // conserva por lote para bloquear controlados sin stock antes de cobrar.
+    // `negative_stock` marca las ventas que entraron con stock efectivo <= 0
+    // para contar el tope anti abuso del turno (R12).
+    sql: `
+ALTER TABLE product_cache ADD COLUMN controlled INTEGER;
+ALTER TABLE order_local ADD COLUMN negative_stock INTEGER NOT NULL DEFAULT 0;
+`,
+  },
 ];

@@ -103,7 +103,7 @@ function cuerpoVenta(overrides = {}) {
   return [modeloOrden(overrides)];
 }
 
-function producto(productId, barCode, lote, stockServer) {
+function producto(productId, barCode, lote, stockServer, controlled = undefined) {
   return {
     productId,
     pharmacyId: "farm-1",
@@ -113,6 +113,7 @@ function producto(productId, barCode, lote, stockServer) {
     price: 617,
     basePrice: 500,
     stockServer,
+    ...(controlled === undefined ? {} : { controlled }),
     syncedAt: "2026-01-01T09:00:00.000Z",
     ttlAt: "2026-01-01T09:05:00.000Z",
   };
@@ -286,6 +287,8 @@ test("las lineas se resuelven contra el cache y caen al codigo de barras (D8)", 
       params: { sesion_caja_id: "ses-1" },
       body: [
         modeloOrden({
+          // La línea sin cache tiene stock efectivo 0 (D8/E1): se confirma explícitamente.
+          confirmStockZero: true,
           medications: [
             // Con lote: se ata al lote del cache.
             { barCode: "7590001", name: "Amoxicilina 500 mg", price: 6.17, quantity: 1, lote: "L2" },
@@ -354,6 +357,54 @@ test("transaccion guarda el movimiento de caja y lo encola (S6)", async (t) => {
   assert.equal(filas[0].kind, "transaccion");
   assert.equal(filas[0].entityId, movimiento.id);
   assert.equal(filas[0].idempotencyKey, movimiento.id);
+});
+
+// C8/S23: el traspaso de efectivo entre cajas no se hace offline. Se rechaza con
+// motivo explícito y no queda ni movimiento ni fila en la cola.
+test("traspaso y tipos desconocidos se rechazan sin movimiento local (C8, S23)", async (t) => {
+  const driver = await openBaseDePrueba(t, "dispatch-transaccion-traspaso");
+  saveLease(driver, leaseAbierto());
+
+  const traspaso = await handleOfflineRequest(
+    pedido(driver, {
+      path: "/admin/transacciones",
+      body: {
+        tipo: "traspaso",
+        metodo: "efectivo",
+        moneda: "VES",
+        monto_original: 10,
+        monto_ves: 365,
+        tasa: "36.5",
+      },
+    }),
+  );
+  assert.equal(traspaso.status, 409);
+  assert.equal(traspaso.body.success, false);
+  assert.equal(traspaso.body.offline, true);
+  assert.equal(traspaso.body.code, "TRASPASO_NOT_ALLOWED_OFFLINE");
+  assert.match(traspaso.body.message, /traspaso/i);
+  assert.equal(driver.get("SELECT count(*) AS total FROM cash_movement_local").total, 0);
+  assert.equal(driver.get("SELECT count(*) AS total FROM outbox").total, 0);
+
+  const desconocido = await handleOfflineRequest(
+    pedido(driver, {
+      path: "/admin/transacciones",
+      body: {
+        tipo: "tipo_inventado",
+        metodo: "efectivo",
+        moneda: "VES",
+        monto_original: 10,
+        monto_ves: 365,
+        tasa: "36.5",
+      },
+    }),
+  );
+  assert.equal(desconocido.status, 400);
+  assert.equal(desconocido.body.success, false);
+  assert.equal(desconocido.body.offline, true);
+  assert.equal(desconocido.body.code, "UNSUPPORTED_TRANSACTION_TYPE");
+  assert.equal(driver.get("SELECT count(*) AS total FROM cash_movement_local").total, 0);
+  assert.equal(driver.get("SELECT count(*) AS total FROM outbox").total, 0);
 });
 
 // C3/§8: el arqueo se calcula y se guarda local tal cual, con su diferencia. Se
@@ -433,7 +484,7 @@ test("session sin lease no inventa un turno (A1)", async (t) => {
 // POS (`medications`, `next_cursor`, `has_more`), no la forma vieja `products`.
 test("catalog lee del cache con stock efectivo y la forma que consume el POS (§6.1, S22)", async (t) => {
   const driver = await openBaseDePrueba(t, "dispatch-catalogo");
-  upsertProducts(driver, [producto("prod-1", "7590001", "L1", 10)]);
+  upsertProducts(driver, [producto("prod-1", "7590001", "L1", 10, true)]);
   await handleOfflineRequest(
     pedido(driver, { path: "/admin/Orders/insertorder", body: cuerpoVenta(), params: { sesion_caja_id: "ses-1" } }),
   );
@@ -460,6 +511,7 @@ test("catalog lee del cache con stock efectivo y la forma que consume el POS (§
   assert.equal(med.lote, "L1");
   assert.equal(med.stock, 8, "10 del server menos las 2 que se vendieron local");
   assert.equal(med.quantity, 8);
+  assert.equal(med.controlled, true, "la marca de controlado sale del cache local");
 
   const porProducto = await handleOfflineRequest(
     pedido(driver, {
@@ -585,6 +637,277 @@ test("rate devuelve la tasa congelada y avisa si no hay (D1, D2)", async (t) => 
   const sinTasa = await handleOfflineRequest(pedido(vacia, { path: "/Rate", method: "GET", body: {} }));
   assert.equal(sinTasa.status, 503);
   assert.equal(sinTasa.body.code, "NEEDS_INTERNET");
+  assert.match(sinTasa.body.message, /tasa congelada/i);
+});
+
+// D7/S23: un controlado con stock efectivo 0 se bloquea antes de cobrar, sin
+// tocar la base, y ni la confirmación de stock 0 lo habilita.
+test("un controlado con stock efectivo 0 se bloquea antes de cobrar y no guarda nada (D7, S23)", async (t) => {
+  const driver = await openBaseDePrueba(t, "dispatch-controlado-cero");
+  saveLease(driver, leaseAbierto());
+  upsertProducts(driver, [producto("prod-ctl", "7590100", "L1", 0, true)]);
+  const antes = estadoBase(driver);
+
+  for (const extra of [{}, { confirmStockZero: true }]) {
+    const res = await handleOfflineRequest(
+      pedido(driver, {
+        path: "/admin/Orders/insertorder",
+        params: { sesion_caja_id: "ses-1" },
+        body: cuerpoVenta({
+          ...extra,
+          medications: [
+            {
+              productId: "prod-ctl",
+              barCode: "7590100",
+              name: "Controlado",
+              price: 6.17,
+              quantity: 1,
+              lote: "L1",
+            },
+          ],
+        }),
+      }),
+    );
+
+    assert.equal(res.status, 409);
+    assert.equal(res.body.success, false);
+    assert.equal(res.body.offline, true);
+    assert.equal(res.body.code, "CONTROLLED_WITHOUT_STOCK");
+    assert.match(res.body.message, /controlado/i);
+    assert.deepEqual(estadoBase(driver), antes);
+    assert.equal(driver.get("SELECT count(*) AS total FROM pin_attempt").total, 0);
+  }
+});
+
+// E1/E7/S23: stock efectivo 0 no controlado exige confirmación explícita. Sin
+// ella no se guarda nada; con ella se guarda y el lote queda pendiente de conteo.
+test("stock efectivo 0 exige confirmación y con ella se guarda con conteo pendiente (E1, S23)", async (t) => {
+  const driver = await openBaseDePrueba(t, "dispatch-stock-cero");
+  saveLease(driver, leaseAbierto());
+  upsertProducts(driver, [producto("prod-zero", "7590101", "L1", 0)]);
+  const antes = estadoBase(driver);
+
+  const sinConfirmar = await handleOfflineRequest(
+    pedido(driver, {
+      path: "/admin/Orders/insertorder",
+      params: { sesion_caja_id: "ses-1" },
+      body: cuerpoVenta({
+        medications: [
+          { barCode: "7590101", name: "Sin stock", price: 6.17, quantity: 2, lote: "L1" },
+        ],
+      }),
+    }),
+  );
+
+  assert.equal(sinConfirmar.status, 409);
+  assert.equal(sinConfirmar.body.success, false);
+  assert.equal(sinConfirmar.body.offline, true);
+  assert.equal(sinConfirmar.body.code, "STOCK_ZERO_CONFIRMATION_REQUIRED");
+  assert.equal(sinConfirmar.body.reason, "needs_zero_confirmation");
+  assert.equal(sinConfirmar.body.requiresConfirmation, true);
+  assert.match(sinConfirmar.body.message, /stock/i);
+  assert.deepEqual(estadoBase(driver), antes);
+
+  const confirmada = await handleOfflineRequest(
+    pedido(driver, {
+      path: "/admin/Orders/insertorder",
+      params: { sesion_caja_id: "ses-1" },
+      body: cuerpoVenta({
+        confirmStockZero: true,
+        medications: [
+          { barCode: "7590101", name: "Sin stock", price: 6.17, quantity: 2, lote: "L1" },
+        ],
+      }),
+    }),
+  );
+
+  assert.equal(confirmada.status, 201);
+  assert.equal(confirmada.body.orderId, "ORD-0001");
+  const orden = getLocalOrder(driver, "ORD-0001");
+  assert.equal(orden.status, "pending");
+  assert.equal(driver.get("SELECT count(*) AS total FROM stock_movement_local").total, 1);
+  assert.equal(driver.get("SELECT count(*) AS total FROM outbox").total, 1);
+  // El negativo se audita y el lote sigue pendiente de conteo físico.
+  const efectivo = driver.get(
+    `SELECT stock_server + COALESCE((SELECT sum(delta) FROM stock_movement_local
+       WHERE product_id = pc.product_id AND lote = pc.lote AND synced_at IS NULL), 0) AS stock
+       FROM product_cache pc WHERE product_id = 'prod-zero' AND lote = 'L1'`,
+  );
+  assert.equal(efectivo.stock, -2);
+  const contado = driver.get(
+    "SELECT counted_at AS countedAt FROM product_cache WHERE product_id = 'prod-zero' AND lote = 'L1'",
+  );
+  assert.equal(contado.countedAt, null);
+});
+
+// R12/S23: el tope anti abuso bloquea la cuarta venta negativa del turno con la
+// guía de PIN de supervisor. Un booleano suelto no lo levanta; un PIN real sí.
+test("el tope de negativos bloquea, un booleano no lo levanta y un PIN real sí (R12, S23)", async (t) => {
+  const driver = await openBaseDePrueba(t, "dispatch-tope-negativos");
+  configurarPin(driver);
+  saveLease(driver, leaseAbierto());
+  upsertProducts(driver, [
+    producto("prod-ok", "7590200", "L1", 100),
+    producto("prod-neg", "7590201", "L1", 0),
+  ]);
+  await handleOfflineRequest(
+    pedido(driver, {
+      path: "/admin/Orders/insertorder",
+      params: { sesion_caja_id: "ses-1" },
+      body: cuerpoVenta({
+        id: "ORD-PRE-VENTA",
+        medications: [
+          { productId: "prod-ok", barCode: "7590200", name: "Normal", price: 6.17, quantity: 1, lote: "L1" },
+        ],
+      }),
+    }),
+  );
+  // 20 ventas normales dejan la proporción del turno por debajo del 15 %.
+  for (let i = 1; i <= 20; i += 1) {
+    const res = await handleOfflineRequest(
+      pedido(driver, {
+        path: "/admin/Orders/insertorder",
+        params: { sesion_caja_id: "ses-1" },
+        body: cuerpoVenta({
+          id: `ORD-OK-${i}`,
+          medications: [
+            { productId: "prod-ok", barCode: "7590200", name: "Normal", price: 6.17, quantity: 1, lote: "L1" },
+          ],
+        }),
+      }),
+    );
+    assert.equal(res.status, 201);
+  }
+
+  for (let i = 1; i <= 3; i += 1) {
+    const res = await handleOfflineRequest(
+      pedido(driver, {
+        path: "/admin/Orders/insertorder",
+        params: { sesion_caja_id: "ses-1" },
+        body: cuerpoVenta({
+          id: `ORD-NEG-${i}`,
+          confirmStockZero: true,
+          medications: [
+            { productId: "prod-neg", barCode: "7590201", name: "Negativo", price: 6.17, quantity: 1, lote: "L1" },
+          ],
+        }),
+      }),
+    );
+    assert.equal(res.status, 201, `la venta negativa ${i} debe guardarse`);
+  }
+
+  const antes = estadoBase(driver);
+  const cuarta = modeloOrden({
+    id: "ORD-NEG-4",
+    confirmStockZero: true,
+    medications: [
+      { productId: "prod-neg", barCode: "7590201", name: "Negativo", price: 6.17, quantity: 1, lote: "L1" },
+    ],
+  });
+
+  // Sin PIN: bloqueada con la guía explícita y sin guardar.
+  const sinPin = await handleOfflineRequest(
+    pedido(driver, {
+      path: "/admin/Orders/insertorder",
+      params: { sesion_caja_id: "ses-1" },
+      body: [cuarta],
+    }),
+  );
+  assert.equal(sinPin.status, 409);
+  assert.equal(sinPin.body.code, "NEGATIVE_STOCK_LIMIT");
+  assert.equal(sinPin.body.requiresSupervisorPin, true);
+  assert.match(sinPin.body.message, /PIN de supervisor/i);
+  assert.deepEqual(estadoBase(driver), antes);
+
+  // Un booleano o una forma falsa no levantan el tope.
+  for (const extra of [{ supervisorApproved: true }, { supervisor: { approved: true } }]) {
+    const res = await handleOfflineRequest(
+      pedido(driver, {
+        path: "/admin/Orders/insertorder",
+        params: { sesion_caja_id: "ses-1" },
+        body: [modeloOrden({ ...cuarta, ...extra })],
+      }),
+    );
+    assert.equal(res.status, 409);
+    assert.equal(res.body.code, "NEGATIVE_STOCK_LIMIT");
+    assert.deepEqual(estadoBase(driver), antes);
+  }
+
+  // PIN incorrecto: no guarda y audita el intento.
+  const pinMalo = await handleOfflineRequest(
+    pedido(driver, {
+      path: "/admin/Orders/insertorder",
+      params: { sesion_caja_id: "ses-1" },
+      body: [modeloOrden({ ...cuarta, supervisorPin: "0000" })],
+    }),
+  );
+  assert.equal(pinMalo.status, 403);
+  assert.equal(pinMalo.body.code, "PIN_INVALID");
+  assert.deepEqual(estadoBase(driver), antes);
+
+  // PIN correcto del agente: levanta el tope para esta venta.
+  const conPin = await handleOfflineRequest(
+    pedido(driver, {
+      path: "/admin/Orders/insertorder",
+      params: { sesion_caja_id: "ses-1" },
+      body: [modeloOrden({ ...cuarta, supervisorPin: PIN })],
+    }),
+  );
+  assert.equal(conPin.status, 201);
+  assert.equal(conPin.body.orderId, "ORD-NEG-4");
+  assert.equal(getLocalOrder(driver, "ORD-NEG-4").status, "pending");
+});
+
+// D4/S23: una venta a crédito no se puede verificar sin red. Se rechaza con
+// motivo explícito y no se guarda nada.
+test("la venta a crédito se rechaza sin internet y no guarda nada (D4, S23)", async (t) => {
+  const driver = await openBaseDePrueba(t, "dispatch-credito");
+  saveLease(driver, leaseAbierto());
+  upsertProducts(driver, [producto("prod-1", "7590001", "L1", 10)]);
+  const antes = estadoBase(driver);
+
+  for (const method of ["credit", "credito", "crédito", "CRÉDITO"]) {
+    const res = await handleOfflineRequest(
+      pedido(driver, {
+        path: "/admin/Orders/insertorder",
+        params: { sesion_caja_id: "ses-1" },
+        body: cuerpoVenta({ payments: [{ method, amount: 12.34, currency: "USD" }] }),
+      }),
+    );
+
+    assert.equal(res.status, 409, method);
+    assert.equal(res.body.success, false);
+    assert.equal(res.body.offline, true);
+    assert.equal(res.body.code, "CREDIT_NEEDS_INTERNET");
+    assert.match(res.body.message, /crédito/i);
+    assert.match(res.body.message, /internet|verificar/i);
+    assert.deepEqual(estadoBase(driver), antes);
+  }
+});
+
+// D1/D2/S23: con tasa congelada en meta la venta usa esa tasa como base, no la
+// que manda el POS (que pudo cambiar a mitad del turno).
+test("la venta usa la tasa congelada del turno sobre la que manda el POS (D1, D2, S23)", async (t) => {
+  const driver = await openBaseDePrueba(t, "dispatch-tasa-congelada-venta");
+  setMeta(driver, "rate", "50.5");
+  upsertProducts(driver, [producto("prod-1", "7590001", "L1", 10)]);
+
+  const res = await handleOfflineRequest(
+    pedido(driver, {
+      path: "/admin/Orders/insertorder",
+      params: { sesion_caja_id: "ses-1" },
+      body: cuerpoVenta({ rate: 36.5 }),
+    }),
+  );
+
+  assert.equal(res.status, 201);
+  const orden = getLocalOrder(driver, "ORD-0001");
+  assert.equal(orden.rate, "50.5");
+  const caja = driver.get(
+    "SELECT monto_ves AS montoVes, tasa FROM cash_movement_local WHERE tipo = 'venta'",
+  );
+  assert.equal(caja.tasa, "50.5");
+  assert.equal(caja.montoVes, Math.round(12.34 * 50.5 * 100));
 });
 
 /* ------------------------------------------------------------------ */

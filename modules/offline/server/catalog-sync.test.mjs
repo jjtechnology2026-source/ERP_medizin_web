@@ -295,3 +295,22 @@ async function esperarHasta(condicion, timeoutMs) {
     await new Promise((resolve) => setTimeout(resolve, 5));
   }
 }
+
+// S23/D7: el listado de inventario del backend expone `controlled`; el cache
+// local lo conserva para bloquear controlados sin stock antes de cobrar.
+test("el catalogo guarda la marca de controlado del backend (S23, D7)", async (t) => {
+  const driver = await openBaseDePrueba(t, "catalog-sync-controlado");
+  const forwarder = forwarderDeCatalogo({
+    inicio: respuestaCatalogo([
+      medicamento({ product_id: "prod-ctl", barCode: "7590300", controlled: true }),
+      medicamento({ product_id: "prod-libre", barCode: "7590301", controlled: false }),
+      medicamento({ product_id: "prod-viejo", barCode: "7590302" }),
+    ]),
+  });
+
+  const res = await refreshCatalog(driver, forwarder, { pharmacyId: "F-1", now: NOW });
+  assert.equal(res.ok, true);
+  assert.equal(findByBarcode(driver, "7590300")[0].controlled, true);
+  assert.equal(findByBarcode(driver, "7590301")[0].controlled, false);
+  assert.equal(findByBarcode(driver, "7590302")[0].controlled, null);
+});
