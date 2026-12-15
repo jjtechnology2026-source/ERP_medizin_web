@@ -8,7 +8,7 @@ import { useCurrencyStore } from "@/modules/core/store/currency.store";
 import { useAuthStore } from "@/modules/auth/store/useAuthStore";
 import { resolveModoFacturacion } from "@/modules/auth/api/auth.services";
 import { useProductsStore } from "@/modules/products/store/products.store";
-import { customerService } from "@/modules/customers/api/customer.service";
+import { customerService, esRif } from "@/modules/customers/api/customer.service";
 import api from "@/modules/core/api/client";
 import { prepairPrinter } from "@/modules/cash-register/lib/pos80-print";
 import { useChannelStatus } from "@/modules/cash-register/hooks/useChannelStatus";
@@ -648,7 +648,9 @@ export default function PaymentDialog({
                 <p className="text-sm font-black font-mono text-blue-700">{formatBs(rate)}</p>
               </div>
               <div className="text-right flex-shrink-0">
-                <p className="text-[10px] font-black text-blue-400 uppercase tracking-wider">Cédula</p>
+                <p className="text-[10px] font-black text-blue-400 uppercase tracking-wider">
+                  {esRif(currentClient.tipo_documento, currentClient.documento) ? "RIF" : "Cédula"}
+                </p>
                 <p className="text-sm font-black font-mono text-blue-700">{currentClient.documento ? formatDocumento(currentClient.documento) : "—"}</p>
               </div>
             </div>
