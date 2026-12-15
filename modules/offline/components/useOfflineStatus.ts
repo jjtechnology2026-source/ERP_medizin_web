@@ -68,7 +68,7 @@ async function leerEstadoLocal(): Promise<OfflineTraySnapshot | null> {
 
     if (typeof datos !== "object" || datos === null) return null;
 
-    const { items, counts, lastSync, readOnly, saleIntent, leaseTrust } =
+    const { items, counts, lastSync, readOnly, saleIntent, leaseTrust, appVersionBlock } =
       datos as Partial<OfflineTraySnapshot>;
 
     if (!Array.isArray(items) || typeof counts !== "object" || counts === null) return null;
@@ -83,6 +83,8 @@ async function leerEstadoLocal(): Promise<OfflineTraySnapshot | null> {
       ...(saleIntent !== undefined ? { saleIntent } : {}),
       // S27/H2: el ancla de confianza del lease tambien lo decide el sidecar.
       ...(leaseTrust !== undefined ? { leaseTrust } : {}),
+      // S28/F6: el corte por `min_app_version` del lease firmado.
+      ...(appVersionBlock !== undefined ? { appVersionBlock } : {}),
     };
   } catch {
     return null;

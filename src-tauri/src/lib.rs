@@ -22,6 +22,23 @@
 // llamadas a la LAN/fiscal, y romperia el POS sin ganancia real mientras el
 // unico origen cargado sea el sidecar local. Endurecerla es deuda explicita:
 // ver `docs/desktop-build.md`.
+//
+// S28 (T31) — ACTUALIZACIONES Y ANCLA DEL LEASE:
+// - El shell expone `update_check` / `update_gate` / `update_install`. Antes de
+//   instalar se pide por loopback al sidecar el portero de actualizacion
+//   (`/api/offline` con la ruta local `/offline/update-gate`): turno abierto o
+//   cola con pendientes difieren la instalacion (F1). Si el updater no responde
+//   el estado es `unreachable`, nunca "al dia" (F5); la maquina de estados vive
+//   en `modules/offline/lib/update-state.ts`.
+// - El ancla de confianza de la clave publica del lease se exporta al sidecar
+//   (`MARA_POS_LEASE_PUBKEY`) y se escribe `lease-pubkey.txt` junto a `pos.db`
+//   cuando esta configurada en el build (`option_env!("MARA_POS_LEASE_PUBKEY")`)
+//   o en el entorno del lanzador. Sin ancla configurada NO se inventa una: el
+//   sidecar cae a la copia editable de la base (estado degradado) y queda anotado
+//   en `sidecar.log`.
+// - La version de la app viaja al sidecar como `MARA_POS_APP_VERSION` (el
+//   `productVersion` de `tauri.conf.json`) para comparar contra el
+//   `min_app_version` firmado en el lease (F6).
 
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
@@ -30,7 +47,9 @@ use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
+use serde_json::{json, Value};
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
+use tauri_plugin_updater::UpdaterExt;
 
 /// Espera maxima a que el sidecar conteste el primer HTTP. El primer arranque
 /// en frio de Next standalone puede tardar varios segundos en un disco lento.
@@ -39,8 +58,28 @@ const PROBE_INTERVAL: Duration = Duration::from_millis(200);
 const PROBE_CONNECT_TIMEOUT: Duration = Duration::from_millis(300);
 const PROBE_IO_TIMEOUT: Duration = Duration::from_millis(500);
 
+/// Ruta del sidecar donde se postean las rutas locales reservadas.
+const SIDECAR_API_PATH: &str = "/api/offline";
+/// Ruta local reservada que contesta si la terminal puede actualizarse (F1).
+const UPDATE_GATE_PATH: &str = "/offline/update-gate";
+
+/// Variable de entorno con la clave publica ed25519 del lease (la lee el sidecar).
+const LEASE_PUBKEY_ENV: &str = "MARA_POS_LEASE_PUBKEY";
+/// Archivo del ancla de confianza junto a la base local (`pos.db`).
+const LEASE_PUBKEY_FILE: &str = "lease-pubkey.txt";
+/// Variable con la version de la app para el `min_app_version` del lease (F6).
+const APP_VERSION_ENV: &str = "MARA_POS_APP_VERSION";
+
+/// Ancla del lease fijada al compilar (mismo patron que la pubkey del updater:
+/// se exporta `MARA_POS_LEASE_PUBKEY` antes del build).
+const BUILD_LEASE_PUBKEY: Option<&str> = option_env!("MARA_POS_LEASE_PUBKEY");
+
 /// Handle del proceso sidecar. Se guarda para matarlo en `RunEvent::Exit`.
 struct SidecarState(Mutex<Option<Child>>);
+
+/// Puerto de loopback del sidecar: lo usan los comandos del updater para
+/// preguntarle el portero de actualizacion.
+struct SidecarPort(u16);
 
 fn err_box(message: impl Into<String>) -> Box<dyn std::error::Error> {
     Box::new(std::io::Error::other(message.into()))
@@ -124,6 +163,53 @@ fn sidecar_log_file(app: &AppHandle) -> Option<std::fs::File> {
         .ok()
 }
 
+/// Anota una linea del shell en el mismo log del sidecar. En Windows no hay
+/// consola, asi que el archivo es el unico lugar donde soporte ve los avisos.
+fn log_line(app: &AppHandle, message: &str) {
+    if let Some(mut file) = sidecar_log_file(app) {
+        let _ = writeln!(file, "[mara-pos] {message}");
+    }
+}
+
+/// Clave publica del lease configurada para esta instalacion: el entorno del
+/// lanzador manda sobre la del build. `None` si no hay ninguna.
+fn pick_lease_pubkey(runtime: Option<&str>, build: Option<&str>) -> Option<String> {
+    for candidate in [runtime, build] {
+        if let Some(raw) = candidate {
+            let trimmed = raw.trim();
+            if !trimmed.is_empty() {
+                return Some(trimmed.to_string());
+            }
+        }
+    }
+    None
+}
+
+/// Ancla configurada para este arranque (`MARA_POS_LEASE_PUBKEY` de entorno o de
+/// build). `None` = instalacion sin ancla: el sidecar queda en modo degradado.
+fn lease_pubkey_configured() -> Option<String> {
+    let from_env = std::env::var(LEASE_PUBKEY_ENV).ok();
+    pick_lease_pubkey(from_env.as_deref(), BUILD_LEASE_PUBKEY)
+}
+
+/// Escribe `lease-pubkey.txt` junto a la base local, que es donde lo busca el
+/// sidecar (`modules/offline/server/trust-anchor.ts`). Si el archivo ya tiene la
+/// misma clave no se toca. Devuelve la ruta escrita.
+fn write_lease_pubkey_file(dir: &Path, key: &str) -> Result<PathBuf, String> {
+    let path = dir.join(LEASE_PUBKEY_FILE);
+
+    if let Ok(existing) = std::fs::read_to_string(&path) {
+        if existing.trim() == key {
+            return Ok(path);
+        }
+    }
+
+    std::fs::write(&path, format!("{key}\n"))
+        .map_err(|error| format!("no se pudo escribir {}: {error}", path.display()))?;
+
+    Ok(path)
+}
+
 fn spawn_sidecar(app: &AppHandle, port: u16) -> Result<Child, String> {
     let dir = sidecar_dir(app)?;
     let db_path = offline_db_path(app)?;
@@ -139,7 +225,41 @@ fn spawn_sidecar(app: &AppHandle, port: u16) -> Result<Child, String> {
         .env("NODE_ENV", "production")
         .env("NEXT_PUBLIC_BUILD_TARGET", "desktop")
         .env("OFFLINE_DB_PATH", &db_path)
+        // F6: la version de la app para comparar contra `min_app_version`.
+        .env(APP_VERSION_ENV, app.package_info().version.to_string())
         .stdin(Stdio::null());
+
+    // S28/H2: el ancla de confianza del lease vive FUERA de la base editable. Se
+    // exporta al sidecar y se escribe junto a `pos.db` cuando esta configurada.
+    // Si no lo esta, no se inventa una: el sidecar lee la copia de la base y el
+    // estado queda marcado como degradado (`leaseTrust.degraded`).
+    if let Some(pubkey) = lease_pubkey_configured() {
+        command.env(LEASE_PUBKEY_ENV, &pubkey);
+
+        match db_path.parent().map(|folder| write_lease_pubkey_file(folder, &pubkey)) {
+            Some(Ok(path)) => log_line(
+                app,
+                &format!(
+                    "ancla de confianza del lease exportada al sidecar ({})",
+                    path.display()
+                ),
+            ),
+            Some(Err(message)) => log_line(
+                app,
+                &format!("AVISO: no se pudo escribir el ancla del lease: {message}"),
+            ),
+            None => log_line(
+                app,
+                "AVISO: no se pudo resolver la carpeta de la base local para el ancla del lease",
+            ),
+        }
+    } else {
+        log_line(
+            app,
+            "AVISO: ancla de confianza del lease sin configurar (MARA_POS_LEASE_PUBKEY): \
+             el sidecar lee la clave publica de la base local (estado degradado)",
+        );
+    }
 
     if let Some(log) = sidecar_log_file(app) {
         let stderr = log.try_clone().ok();
@@ -221,6 +341,241 @@ fn stop_sidecar(app: &AppHandle) {
     }
 }
 
+/* ------------------------------------------------------------------ */
+/* S28 (T31): actualizaciones y portero local                          */
+/* ------------------------------------------------------------------ */
+
+/// Codigo HTTP de una linea de estado (`HTTP/1.1 200 OK`).
+fn parse_status_code(status_line: &str) -> Option<u16> {
+    let mut partes = status_line.split_whitespace();
+    let _version = partes.next()?;
+    partes.next()?.parse::<u16>().ok()
+}
+
+/// Valor de una cabecera HTTP (busqueda sin distinguir mayusculas).
+fn header_value(headers: &str, name: &str) -> Option<String> {
+    for linea in headers.lines() {
+        if let Some((clave, valor)) = linea.split_once(':') {
+            if clave.trim().eq_ignore_ascii_case(name) {
+                return Some(valor.trim().to_string());
+            }
+        }
+    }
+    None
+}
+
+/// Decodifica un cuerpo `Transfer-Encoding: chunked` (formato `tamano\r\ndatos\r\n`).
+fn decode_chunked(body: &str) -> Result<String, String> {
+    let mut restante = body;
+    let mut salida = String::new();
+
+    loop {
+        let Some((linea_tamano, despues)) = restante.split_once("\r\n") else {
+            return Err("chunked truncado: falta la linea de tamano".to_string());
+        };
+
+        // Un `;extension` despues del tamano se ignora.
+        let hex = linea_tamano.split(';').next().unwrap_or("").trim();
+        let tamano = usize::from_str_radix(hex, 16)
+            .map_err(|_| format!("chunked invalido: tamano {hex:?}"))?;
+
+        if tamano == 0 {
+            return Ok(salida);
+        }
+
+        if despues.len() < tamano + 2 {
+            return Err("chunked truncado: faltan datos".to_string());
+        }
+
+        salida.push_str(&despues[..tamano]);
+        restante = &despues[tamano + 2..];
+    }
+}
+
+/// Separa una respuesta HTTP cruda en (estado, cuerpo), resolviendo chunked.
+fn parse_http_response(raw: &str) -> Result<(u16, String), String> {
+    let Some((cabecera, cuerpo)) = raw.split_once("\r\n\r\n") else {
+        return Err("respuesta HTTP sin cabecera".to_string());
+    };
+
+    let (linea_estado, headers) = cabecera
+        .split_once("\r\n")
+        .map(|(linea, resto)| (linea, resto))
+        .unwrap_or((cabecera, ""));
+
+    let estado = parse_status_code(linea_estado)
+        .ok_or_else(|| format!("linea de estado invalida: {linea_estado:?}"))?;
+
+    let chunked = header_value(headers, "transfer-encoding")
+        .map(|valor| valor.to_ascii_lowercase().contains("chunked"))
+        .unwrap_or(false);
+
+    if chunked {
+        return Ok((estado, decode_chunked(cuerpo)?));
+    }
+
+    Ok((estado, cuerpo.to_string()))
+}
+
+/// POST minimo de JSON al sidecar por loopback (sin dependencias HTTP extra: el
+/// unico consumidor es el portero de actualizacion).
+fn sidecar_post_json(port: u16, path: &str, body: &str) -> Result<(u16, String), String> {
+    let address: SocketAddr = format!("127.0.0.1:{port}")
+        .parse()
+        .map_err(|error| format!("direccion del sidecar invalida: {error}"))?;
+
+    let mut stream = TcpStream::connect_timeout(&address, Duration::from_secs(2))
+        .map_err(|error| format!("no se pudo conectar al sidecar: {error}"))?;
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
+
+    let request = format!(
+        "POST {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Type: application/json\r\n\
+         Accept: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    );
+
+    stream
+        .write_all(request.as_bytes())
+        .map_err(|error| format!("no se pudo enviar el pedido al sidecar: {error}"))?;
+    let _ = stream.flush();
+
+    let mut raw = Vec::new();
+    stream
+        .read_to_end(&mut raw)
+        .map_err(|error| format!("no se pudo leer la respuesta del sidecar: {error}"))?;
+
+    parse_http_response(&String::from_utf8_lossy(&raw))
+}
+
+/// Rechazo conservador del portero: no se pudo leer el estado local (F1).
+fn fail_closed_gate(detail: &str) -> Value {
+    json!({
+        "allowed": false,
+        "turnOpen": false,
+        "counts": { "pending": 0, "conflicts": 0, "zPending": 0, "uncountedNegatives": 0 },
+        "reasons": [{
+            "code": "LOCAL_STATUS_UNKNOWN",
+            "message": format!(
+                "no se pudo leer el estado local del turno y la cola; la actualización se difiere hasta poder verificarlo ({detail})"
+            ),
+        }],
+        "readError": detail,
+    })
+}
+
+fn sidecar_port(app: &AppHandle) -> Option<u16> {
+    app.try_state::<SidecarPort>().map(|state| state.0)
+}
+
+/// Pide al sidecar el veredicto del portero de actualizacion (F1). Cualquier
+/// fallo de comunicacion se traduce en un rechazo con motivo, nunca en un "si".
+fn request_update_gate(port: u16) -> Value {
+    let body = json!({ "url": UPDATE_GATE_PATH, "method": "GET" }).to_string();
+
+    match sidecar_post_json(port, SIDECAR_API_PATH, &body) {
+        Ok((200, respuesta)) => match serde_json::from_str::<Value>(&respuesta) {
+            Ok(json) => match json.get("data") {
+                Some(data) if data.get("allowed").map(Value::is_boolean).unwrap_or(false) => {
+                    data.clone()
+                }
+                _ => fail_closed_gate("respuesta del sidecar sin datos del portero"),
+            },
+            Err(error) => fail_closed_gate(&format!("respuesta ilegible: {error}")),
+        },
+        Ok((estado, _)) => fail_closed_gate(&format!("el sidecar respondio {estado}")),
+        Err(error) => fail_closed_gate(&error),
+    }
+}
+
+/// Consulta el endpoint firmado del updater (F1, F5).
+///
+/// Devuelve `available`, `up_to_date` o `unreachable`. Un fallo del endpoint o
+/// del bucket NUNCA se reporta como `up_to_date`.
+#[tauri::command]
+async fn update_check(app: AppHandle) -> Value {
+    let current = app.package_info().version.to_string();
+
+    let updater = match app.updater() {
+        Ok(updater) => updater,
+        Err(error) => {
+            return json!({
+                "status": "unreachable",
+                "currentVersion": current,
+                "detail": error.to_string(),
+            })
+        }
+    };
+
+    match updater.check().await {
+        Ok(Some(update)) => {
+            let current_version = if update.current_version.trim().is_empty() {
+                current
+            } else {
+                update.current_version.clone()
+            };
+
+            json!({
+                "status": "available",
+                "version": update.version,
+                "currentVersion": current_version,
+            })
+        }
+        Ok(None) => json!({ "status": "up_to_date", "currentVersion": current }),
+        Err(error) => json!({
+            "status": "unreachable",
+            "currentVersion": current,
+            "detail": error.to_string(),
+        }),
+    }
+}
+
+/// Portero de actualizacion del lado del shell: pregunta al sidecar si hay turno
+/// abierto o pendientes en la cola antes de dejar instalar (F1).
+#[tauri::command]
+fn update_gate(app: AppHandle) -> Value {
+    match sidecar_port(&app) {
+        Some(port) => request_update_gate(port),
+        None => fail_closed_gate("el sidecar no tiene puerto asignado"),
+    }
+}
+
+/// Descarga e instala la actualizacion, volviendo a pasar el portero (F1).
+///
+/// Si el portero la difiere, responde `deferred: true` sin descargar nada. Si
+/// no hay actualizacion, `upToDate: true`. Si instala, relanza la aplicacion.
+#[tauri::command]
+async fn update_install(app: AppHandle) -> Result<Value, String> {
+    let Some(port) = sidecar_port(&app) else {
+        return Ok(json!({ "installed": false, "deferred": true }));
+    };
+
+    let gate = request_update_gate(port);
+
+    if gate.get("allowed").and_then(Value::as_bool) != Some(true) {
+        return Ok(json!({
+            "installed": false,
+            "deferred": true,
+            "gate": gate,
+        }));
+    }
+
+    let updater = app.updater().map_err(|error| error.to_string())?;
+
+    let Some(update) = updater.check().await.map_err(|error| error.to_string())? else {
+        return Ok(json!({ "installed": false, "deferred": false, "upToDate": true }));
+    };
+
+    update
+        .download_and_install(|_chunk, _total| {}, || {})
+        .await
+        .map_err(|error| error.to_string())?;
+
+    // F2/F3: el reinicio es lo que aplica el instalador; el turno ya se guardo en
+    // SQLite (WAL) y se rearma al volver a abrir.
+    app.restart();
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -228,10 +583,14 @@ pub fn run() {
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(SidecarState(Mutex::new(None)))
+        .invoke_handler(tauri::generate_handler![update_check, update_gate, update_install])
         .setup(|app| {
             let handle = app.handle().clone();
             let port = free_loopback_port()
                 .map_err(|error| err_box(format!("no se pudo reservar un puerto local libre: {error}")))?;
+
+            // S28: el puerto queda disponible para los comandos del updater.
+            app.manage(SidecarPort(port));
 
             let mut child = spawn_sidecar(&handle, port).map_err(err_box)?;
             if let Err(message) = wait_for_sidecar(port, &mut child) {
@@ -270,4 +629,100 @@ pub fn run() {
                 stop_sidecar(app_handle);
             }
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parsea_el_codigo_de_estado_http() {
+        assert_eq!(parse_status_code("HTTP/1.1 200 OK"), Some(200));
+        assert_eq!(parse_status_code("HTTP/1.1 409 Conflict"), Some(409));
+        assert_eq!(parse_status_code("basura"), None);
+    }
+
+    #[test]
+    fn separa_una_respuesta_con_content_length() {
+        let raw = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 17\r\n\r\n{\"allowed\":true}\n";
+        let (status, body) = parse_http_response(raw).expect("respuesta valida");
+
+        assert_eq!(status, 200);
+        assert_eq!(body, "{\"allowed\":true}\n");
+    }
+
+    #[test]
+    fn decodifica_una_respuesta_chunked() {
+        // `{"ok":` son 6 bytes; `true}\n` son otros 6.
+        let raw = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n6\r\n{\"ok\":\r\n6\r\ntrue}\n\r\n0\r\n\r\n";
+        let (status, body) = parse_http_response(raw).expect("respuesta valida");
+
+        assert_eq!(status, 200);
+        assert_eq!(body, "{\"ok\":true}\n");
+    }
+
+    #[test]
+    fn una_respuesta_truncada_es_error_y_no_un_falso_exito() {
+        assert!(parse_http_response("sin cabecera").is_err());
+        assert!(parse_http_response("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nab").is_err());
+    }
+
+    #[test]
+    fn el_entorno_manda_sobre_la_clave_del_build() {
+        assert_eq!(
+            pick_lease_pubkey(Some(" clave-entorno "), Some("clave-build")),
+            Some("clave-entorno".to_string())
+        );
+        assert_eq!(
+            pick_lease_pubkey(Some("   "), Some("clave-build")),
+            Some("clave-build".to_string())
+        );
+        assert_eq!(pick_lease_pubkey(None, None), None);
+    }
+
+    #[test]
+    fn escribe_el_ancla_junto_a_la_base_y_no_duplica() {
+        let dir = std::env::temp_dir().join(format!(
+            "mara-pos-ancla-{}-{:?}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        std::fs::create_dir_all(&dir).expect("carpeta temporal");
+
+        let path = write_lease_pubkey_file(&dir, "ancla-base64").expect("escribe el ancla");
+        assert_eq!(path, dir.join(LEASE_PUBKEY_FILE));
+        assert_eq!(
+            std::fs::read_to_string(&path).expect("lee el ancla"),
+            "ancla-base64\n"
+        );
+
+        // Reescribir con la misma clave es idempotente.
+        let otra = write_lease_pubkey_file(&dir, "ancla-base64").expect("idempotente");
+        assert_eq!(otra, path);
+        assert_eq!(
+            std::fs::read_to_string(&path).expect("lee el ancla"),
+            "ancla-base64\n"
+        );
+
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn el_rechazo_conservador_nunca_habilita_la_instalacion() {
+        let gate = fail_closed_gate("sidecar caido");
+
+        assert_eq!(gate.get("allowed").and_then(Value::as_bool), Some(false));
+        assert_eq!(
+            gate.pointer("/reasons/0/code").and_then(Value::as_str),
+            Some("LOCAL_STATUS_UNKNOWN")
+        );
+        assert!(gate
+            .pointer("/reasons/0/message")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .contains("sidecar caido"));
+    }
 }

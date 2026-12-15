@@ -22,6 +22,7 @@ import { cn } from "@/modules/core/utils/ui";
 import { CAPABILITIES } from "../lib/platform.ts";
 import { describePending, resolveStatusView, type OfflineStatusView } from "../lib/offline-status.ts";
 import OfflineNeedsInternetDialog from "./OfflineNeedsInternetDialog.tsx";
+import OfflineUpdateBadge from "./OfflineUpdateBadge.tsx";
 import { useOfflineStatus } from "./useOfflineStatus.ts";
 
 /** Clases completas por estado: Tailwind no compone nombres dinamicos. */
@@ -101,6 +102,25 @@ function OfflineStatusBadgeActive() {
             {status.counts.incidents}
           </div>
         )}
+
+        {/* S28/F6: la aplicacion es anterior al `min_app_version` del lease. La
+            terminal no vende sin red hasta actualizar; el mensaje completo dice
+            que version se exige y como actualizar. */}
+        {status.appVersionBlock != null && (
+          <div
+            role="alert"
+            className="flex items-center gap-1 rounded-xl border border-rose-200 bg-rose-50 px-2 py-1.5 text-[10px] font-black text-rose-700"
+            title={status.appVersionBlock.message}
+          >
+            <HiOutlineExclamationCircle size={13} aria-hidden="true" />
+            Actualiza la aplicación ({status.appVersionBlock.currentVersion} →{" "}
+            {status.appVersionBlock.requiredVersion})
+          </div>
+        )}
+
+        {/* S28/F1/F5: estado de la actualizacion del ejecutable. En web el
+            componente no monta nada. */}
+        <OfflineUpdateBadge />
       </div>
 
       <OfflineNeedsInternetDialog notice={status.notice} />

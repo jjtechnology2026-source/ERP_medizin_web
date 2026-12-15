@@ -13,7 +13,13 @@ import { findByBarcode } from "../lib/repos/catalog.ts";
 import { migrate } from "../lib/db/migrate.ts";
 import { getMeta } from "../lib/repos/meta.ts";
 import { canonicalLeasePayload } from "./lease-verify.ts";
-import { leaseAllowsOffline, leaseGate, issueLease } from "./lease.ts";
+import {
+  APP_UPDATE_REQUIRED_CODE,
+  leaseAllowsOffline,
+  leaseGate,
+  leaseAppVersionBlock,
+  issueLease,
+} from "./lease.ts";
 import { readTraySnapshot } from "./status.ts";
 
 // Reglas S3, S4, S6 y casos A1, A4, H1, H2 de `odd/tasks/pos-offline-desktop.md`:
@@ -726,6 +732,81 @@ test("sin ancla externa se usa la clave de la base y el snapshot lo marca degrad
     // Sin variables ni archivo: cae a la copia editable de la base.
     assert.equal(leaseAllowsOffline(driver, "2026-12-14T11:00:00Z"), true);
     assert.deepEqual(readTraySnapshot(driver).leaseTrust, { source: "db", degraded: true });
+  } finally {
+    cerrar();
+  }
+});
+
+/* ------------------------------------------------------------------ */
+/* F6 (S28): min_app_version del lease corta la terminal vieja         */
+/* ------------------------------------------------------------------ */
+
+test("un lease que exige una version mayor corta las ventas offline (F6)", async (t) => {
+  const { driver, cerrar } = await base();
+
+  conEntorno(t, { MARA_POS_APP_VERSION: "1.0.0", MARA_POS_LEASE_PUBKEY: undefined });
+
+  try {
+    const { privateKey, publicKeyBase64 } = parDeClaves();
+    const lease = leaseFirmado(privateKey, { min_app_version: "2.0.0" });
+
+    const resultado = await emitir(driver, forwarderFalso(publicKeyBase64, lease));
+
+    // La firma es valida, pero la aplicacion es anterior al minimo exigido: la
+    // apertura se rechaza con el motivo explicito y el lease queda como traza.
+    assert.equal(resultado.ok, false);
+    assert.equal(resultado.code, APP_UPDATE_REQUIRED_CODE);
+    assert.match(resultado.message, /actualiza la aplicación/i);
+    assert.match(resultado.message, /2\.0\.0/);
+    assert.match(resultado.message, /1\.0\.0/);
+
+    const gate = leaseGate(driver, "2026-12-14T11:00:00Z");
+
+    assert.equal(gate.ok, false);
+    assert.equal(gate.code, APP_UPDATE_REQUIRED_CODE);
+    assert.match(gate.message, /actualiza la aplicación/i);
+    assert.equal(leaseAllowsOffline(driver, "2026-12-14T11:00:00Z"), false);
+
+    const bloqueo = leaseAppVersionBlock(driver);
+    assert.notEqual(bloqueo, null);
+    assert.equal(bloqueo.requiredVersion, "2.0.0");
+    assert.equal(bloqueo.currentVersion, "1.0.0");
+    assert.deepEqual(readTraySnapshot(driver).appVersionBlock, bloqueo);
+  } finally {
+    cerrar();
+  }
+});
+
+test("con la version exigida o superior el turno sigue operando (F6)", async (t) => {
+  const { driver, cerrar } = await base();
+
+  conEntorno(t, { MARA_POS_APP_VERSION: "1.4.0", MARA_POS_LEASE_PUBKEY: undefined });
+
+  try {
+    const { privateKey, publicKeyBase64 } = parDeClaves();
+    const lease = leaseFirmado(privateKey, { min_app_version: "1.0.0" });
+
+    assert.equal((await emitir(driver, forwarderFalso(publicKeyBase64, lease))).ok, true);
+    assert.equal(leaseAllowsOffline(driver, "2026-12-14T11:00:00Z"), true);
+    assert.equal(leaseAppVersionBlock(driver), null);
+    assert.equal(readTraySnapshot(driver).appVersionBlock, null);
+  } finally {
+    cerrar();
+  }
+});
+
+test("un lease sin min_app_version no bloquea por version (F6)", async (t) => {
+  const { driver, cerrar } = await base();
+
+  conEntorno(t, { MARA_POS_APP_VERSION: "1.0.0", MARA_POS_LEASE_PUBKEY: undefined });
+
+  try {
+    const { privateKey, publicKeyBase64 } = parDeClaves();
+    const lease = leaseFirmado(privateKey, { min_app_version: "" });
+
+    assert.equal((await emitir(driver, forwarderFalso(publicKeyBase64, lease))).ok, true);
+    assert.equal(leaseAllowsOffline(driver, "2026-12-14T11:00:00Z"), true);
+    assert.equal(leaseAppVersionBlock(driver), null);
   } finally {
     cerrar();
   }

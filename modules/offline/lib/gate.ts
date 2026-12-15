@@ -18,6 +18,14 @@
 /** Ruta local reservada: estado de la cola del turno, sin salir a la red. */
 export const LOCAL_STATUS_PATH = "/offline/status";
 
+/**
+ * Ruta local reservada: veredicto del portero de actualizacion (S28 / F1). Es
+ * lectura local y la consulta el shell de Tauri antes de instalar; no necesita
+ * sesion de agente porque solo devuelve si hay turno abierto y cuantos pendientes
+ * hay.
+ */
+export const UPDATE_GATE_PATH = "/offline/update-gate";
+
 /** Ruta local reservada: emite y guarda el permiso del turno (necesita red). */
 export const LEASE_PATH = "/offline/lease";
 

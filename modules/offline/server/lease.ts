@@ -18,6 +18,12 @@ import type { SqlDriver } from "../lib/db/driver.ts";
 import type { Forwarder } from "./forward.ts";
 import { getMeta, RATE_META_KEY, setMeta } from "../lib/repos/meta.ts";
 import {
+  APP_UPDATE_REQUIRED_CODE,
+  appVersionBlock,
+  resolveAppVersion,
+  type AppVersionBlock,
+} from "../lib/app-version.ts";
+import {
   CLOCK_TAMPERED_CODE,
   CLOCK_TAMPERED_MESSAGE,
   LEASE_PHARMACY_MISMATCH_CODE,
@@ -57,6 +63,11 @@ export const LEASE_INVALID_MESSAGE =
 /** Codigo del rechazo cuando la base local no deja verificar el turno. */
 export const LEASE_UNVERIFIABLE_CODE = "LEASE_UNVERIFIABLE";
 
+/** Codigo del corte cuando la aplicacion es anterior al `min_app_version` (F6). */
+export { APP_UPDATE_REQUIRED_CODE };
+
+export type { AppVersionBlock };
+
 export interface IssueLeaseInput {
   sesionCajaId: string;
   terminalId?: string;
@@ -68,7 +79,11 @@ export interface IssueLeaseInput {
 
 export type IssueLeaseResult =
   | { ok: true; lease: OfflineLease }
-  | { ok: false; code: "BACKEND" | "NOT_CONFIGURED" | "BAD_LEASE"; message: string };
+  | {
+      ok: false;
+      code: "BACKEND" | "NOT_CONFIGURED" | "BAD_LEASE" | "APP_UPDATE_REQUIRED";
+      message: string;
+    };
 
 interface LeasePayload {
   sesion_caja_id?: string;
@@ -81,6 +96,8 @@ interface LeasePayload {
   issued_at?: string;
   expires_at?: string;
   max_offline_hours?: number;
+  /** Contrato minimo del backend: una app anterior no opera sin red (F6). */
+  min_app_version?: string;
   signature?: string;
 }
 
@@ -213,6 +230,19 @@ export async function issueLease(
     hostname: currentMachineName(),
     createdAt: issuedAt,
   });
+
+  // F6/S28: el lease trae el `min_app_version` firmado. Si esta aplicacion es
+  // anterior, la terminal queda cortada con el mensaje explicito de actualizar.
+  // El lease y la identidad local quedan guardados como traza (y para que el
+  // portero pueda repetir el mismo corte en cada operacion offline).
+  const bloqueoVersion = appVersionBlock(
+    payload.min_app_version,
+    resolveAppVersion(),
+  );
+
+  if (bloqueoVersion !== null) {
+    return { ok: false, code: APP_UPDATE_REQUIRED_CODE, message: bloqueoVersion.message };
+  }
 
   // S18: el verificador PBKDF2 del PIN viene dentro del payload firmado. Se
   // guarda en el agente del lease (o se limpia si el agente no tiene PIN) para
@@ -430,11 +460,44 @@ export function leaseGate(
     return permisoInvalido();
   }
 
+  // F6/S28: `min_app_version` viaja en el payload firmado. Si esta terminal es
+  // anterior, se corta antes de mirar el vencimiento: el cajero tiene que ver
+  // que actualice, no un mensaje de turno vencido que no puede resolver.
+  const bloqueoVersion = leaseAppVersionBlock(driver);
+
+  if (bloqueoVersion !== null) {
+    return { ok: false, code: bloqueoVersion.code, message: bloqueoVersion.message };
+  }
+
   if (!isLeaseUsable(lease, nowIso)) {
     return sinTurno();
   }
 
   return { ok: true, code: "OK", message: "" };
+}
+
+/**
+ * Bloqueo por `min_app_version` del lease guardado (F6/S28), o `null` si la
+ * terminal cumple el contrato o no hay minimo declarado.
+ *
+ * Se lee del payload FIRMADO que guarda la emision (`meta.lease_payload`): un
+ * valor editado a mano en la base no verifica la firma y no llega hasta aca. Un
+ * payload ilegible no inventa un bloqueo.
+ */
+export function leaseAppVersionBlock(driver: SqlDriver): AppVersionBlock | null {
+  try {
+    const payload = getMeta(driver, PAYLOAD_KEY);
+
+    if (payload === null) {
+      return null;
+    }
+
+    const parsed = JSON.parse(payload) as { min_app_version?: unknown };
+
+    return appVersionBlock(parsed?.min_app_version, resolveAppVersion());
+  } catch {
+    return null;
+  }
 }
 
 /**

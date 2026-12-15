@@ -103,6 +103,20 @@ export interface OfflineStatus {
   saleIntent?: OfflineSaleIntentInfo | null;
   /** Ancla de confianza de la clave del lease (S27/H2). */
   leaseTrust?: OfflineLeaseTrust | null;
+  /** Corte por `min_app_version` del lease firmado (S28/F6), o `null` si cumple. */
+  appVersionBlock?: OfflineAppVersionBlock | null;
+}
+
+/**
+ * Bloqueo de la terminal por `min_app_version` (S28 / caso F6): la aplicacion es
+ * anterior al minimo que exige el lease firmado. La terminal no vende sin red
+ * hasta actualizar.
+ */
+export interface OfflineAppVersionBlock {
+  code: string;
+  requiredVersion: string;
+  currentVersion: string;
+  message: string;
 }
 
 /**
@@ -138,6 +152,8 @@ export interface OfflineTraySnapshot {
   saleIntent?: OfflineSaleIntentInfo | null;
   /** Ancla de confianza de la clave del lease (S27/H2). */
   leaseTrust?: OfflineLeaseTrust;
+  /** Corte por `min_app_version` del lease firmado (S28/F6), o `null`. */
+  appVersionBlock?: OfflineAppVersionBlock | null;
   /** La lectura de la cola fallo (base danada): el snapshot viene vacio y lo dice. */
   readError?: string;
 }
@@ -442,6 +458,7 @@ export function mergeTraySnapshot(status: OfflineStatus, snapshot: OfflineTraySn
     readOnly: snapshot.readOnly ?? null,
     saleIntent: snapshot.saleIntent ?? null,
     leaseTrust: snapshot.leaseTrust ?? status.leaseTrust ?? null,
+    appVersionBlock: snapshot.appVersionBlock ?? status.appVersionBlock ?? null,
     counts: {
       pending: assertContador(snapshot.counts.pending, "pending"),
       conflicts: assertContador(snapshot.counts.conflicts, "conflicts"),

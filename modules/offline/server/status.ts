@@ -17,6 +17,7 @@ import type {
 } from "../lib/offline-status.ts";
 import { offlineReadOnly } from "./store.ts";
 import { describeLeaseTrust } from "./trust-anchor.ts";
+import { leaseAppVersionBlock } from "./lease.ts";
 
 /**
  * Estados de `order_local` que la bandeja muestra.
@@ -99,6 +100,8 @@ export function readTraySnapshot(driver: SqlDriver): OfflineTraySnapshot {
       readOnly,
       saleIntent: null,
       leaseTrust: describeLeaseTrust(driver),
+      // F6/S28: sin base legible no se puede leer el `min_app_version` del lease.
+      appVersionBlock: null,
       readError: error instanceof Error ? error.message : String(error),
     };
   }
@@ -171,6 +174,9 @@ function leerCola(driver: SqlDriver, readOnly: OfflineTraySnapshot["readOnly"]):
     // S27/H2: de donde salio la clave publica que verifica el lease. Si es la
     // copia editable de la base, el ancla esta degradada y el snapshot lo dice.
     leaseTrust: describeLeaseTrust(driver),
+    // F6/S28: corte por `min_app_version` del lease firmado, o `null` si la
+    // terminal cumple el contrato. La UI lo muestra como bloqueo explicito.
+    appVersionBlock: leaseAppVersionBlock(driver),
   };
 }
 

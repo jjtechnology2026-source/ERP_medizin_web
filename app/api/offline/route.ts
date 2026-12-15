@@ -36,6 +36,7 @@ import {
   TRAY_COMPLETE_PATH,
   TRAY_REFUND_PATH,
   TRAY_SUBSTITUTE_PATH,
+  UPDATE_GATE_PATH,
   localHandlerFor,
 } from "@/modules/offline/lib/gate.ts";
 import { CAPABILITIES } from "@/modules/offline/lib/platform.ts";
@@ -99,6 +100,14 @@ export async function POST(req: NextRequest) {
       : "GET";
     const params = esRegistro(payload.params) ? payload.params : {};
     const headersDelCliente = cabecerasDeTexto(payload.headers);
+
+    // S28/F1: portero de actualizacion. Es lectura local del turno y la cola, sin
+    // datos del agente: la consulta el shell de Tauri por loopback antes de
+    // instalar. Se responde antes de exigir sesion para que funcione tambien en
+    // la pantalla de login (una terminal sin turno abierto puede actualizarse).
+    if (url === UPDATE_GATE_PATH) {
+      return await resolverPorteroActualizacion();
+    }
 
     // El agente ya esta autenticado por next-auth (cookie httpOnly, mismo origen
     // que la web: §4). Sin token no hay agente al que atribuir la venta.
@@ -392,6 +401,41 @@ async function resolverEstadoLocal(): Promise<NextResponse> {
     // convierte en `sync-result` una sola vez.
     data: { ...readTraySnapshot(driver), lastSync: lastSyncSummary() },
   });
+}
+
+/**
+ * Portero de la actualizacion del ejecutable (S28 / caso F1): turno abierto y
+ * cola con pendientes difieren la instalacion, con el motivo explicito.
+ *
+ * Falla cerrado: si la base local no se puede abrir o leer, la respuesta es un
+ * rechazo con motivo, nunca un "se puede actualizar".
+ */
+async function resolverPorteroActualizacion(): Promise<NextResponse> {
+  const [{ getOfflineDriver }, { readUpdateGate }, { unknownUpdateGate }] = await Promise.all([
+    import("@/modules/offline/server/store.ts"),
+    import("@/modules/offline/server/update-gate.ts"),
+    import("@/modules/offline/lib/update-state.ts"),
+  ]);
+
+  try {
+    const driver = await getOfflineDriver();
+    const gate = readUpdateGate(driver);
+
+    return NextResponse.json({ success: true, offline: true, data: gate });
+  } catch (error) {
+    const detalle = error instanceof Error ? error.message : String(error);
+
+    return NextResponse.json({
+      success: true,
+      offline: true,
+      data: {
+        ...unknownUpdateGate(detalle),
+        turnOpen: false,
+        counts: { pending: 0, conflicts: 0, zPending: 0, uncountedNegatives: 0 },
+        readError: detalle,
+      },
+    });
+  }
 }
 
 /**
