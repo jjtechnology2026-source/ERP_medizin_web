@@ -30,10 +30,10 @@ export default function ProductSearchDialog({ onClose }: { onClose: () => void }
   const [stockFilter, setStockFilter] = useState<"in" | "out" | null>(null);
 
   // Orden de la lista para el mostrador:
-  //  1) primero los que tienen descuento (se catalogan así porque van a vencer),
+  //  1) primero los que tienen descuento (esos se catalogan así porque van a vencer),
   //  2) después, de mayor a menor existencia.
   // El feed llega paginado por stock desde el backend, así que el orden se aplica
-  // sobre lo acumulado; al cargar más secciones los rebajados suben igual.
+  // sobre lo acumulado; al cargar más secciones, los rebajados suben igual.
   const ordenados = useMemo(() => {
     const conDescuento = (med: Medication) => (Number(med.discount ?? 0) > 0 ? 1 : 0);
     return [...items].sort(

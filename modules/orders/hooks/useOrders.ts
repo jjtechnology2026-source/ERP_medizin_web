@@ -1,7 +1,10 @@
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { useState, useEffect, useCallback, useRef, useMemo } from "react";
 import api from "@/modules/core/api/client";
-import { buildDateRangeParams } from "@/modules/core/utils/date";
+import {
+  businessDayStartIso,
+  businessDayEndIso,
+} from "@/modules/core/utils/date";
 
 /**
  * Whole-scope return totals, broken down per product. `name` is
@@ -89,17 +92,11 @@ export function useOrders(idGroup: string, idPharmacy: string) {
       if (idPharmacy && idPharmacy !== "undefined") {
         body.id_pharmacy = String(idPharmacy);
       }
-      // El handler compara `date < $end` (borde exclusivo): el fin es la medianoche
-      // del día siguiente en Caracas, así «del 7 al 7» cubre el día completo.
-      const range = buildDateRangeParams(
-        { desde: filters.date_start, hasta: filters.date_end },
-        "exclusive",
-      );
-      if (range.start) {
-        body["date.start"] = range.start;
+      if (filters.date_start) {
+        body["date.start"] = businessDayStartIso(filters.date_start);
       }
-      if (range.end) {
-        body["date.end"] = range.end;
+      if (filters.date_end) {
+        body["date.end"] = businessDayEndIso(filters.date_end);
       }
       const response = await api.post<Array<{ name_agent?: string }>>(
         "/admin/Orders/SearchOrdersAgents",
@@ -140,16 +137,11 @@ export function useOrders(idGroup: string, idPharmacy: string) {
       if (filters.id_pharmacy && filters.id_pharmacy !== "undefined") {
         cleanParams.id_pharmacy = filters.id_pharmacy;
       }
-      // Mismo borde exclusivo que la query de agentes: un solo constructor.
-      const range = buildDateRangeParams(
-        { desde: filters.date_start, hasta: filters.date_end },
-        "exclusive",
-      );
-      if (range.start) {
-        cleanParams["date.start"] = range.start;
+      if (filters.date_start) {
+        cleanParams["date.start"] = businessDayStartIso(filters.date_start);
       }
-      if (range.end) {
-        cleanParams["date.end"] = range.end;
+      if (filters.date_end) {
+        cleanParams["date.end"] = businessDayEndIso(filters.date_end);
       }
       if (filters.type_sale) {
         cleanParams.type_sale = filters.type_sale;
