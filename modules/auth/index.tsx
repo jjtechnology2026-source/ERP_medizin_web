@@ -10,7 +10,13 @@ import { useRouter } from "next/navigation";
 import { useSession } from "next-auth/react";
 import { useAuth } from "@/modules/core/hooks/useAuth";
 
-export default function LoginForm() {
+export interface DesktopInstallerUrls {
+  windows?: string | null;
+  linux?: string | null;
+  deb?: string | null;
+}
+
+export default function LoginForm({ desktopUrls }: { desktopUrls?: DesktopInstallerUrls } = {}) {
   const { status, data: session } = useSession();
   const { logout } = useAuth();
   const { username, setUsername, password, setPassword, showPassword, togglePassword, isLoading, error: loginError, handleLogin } = useLoginForm();
@@ -55,7 +61,7 @@ export default function LoginForm() {
   };
 
   return (
-    <LoginWrapper>
+    <LoginWrapper installerUrls={desktopUrls}>
       <div className="w-full relative">
         {((status === "loading" && !sessionStuck) || isLoading) && (
           <LoadingOverlay 

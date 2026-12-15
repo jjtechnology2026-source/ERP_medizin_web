@@ -9,8 +9,16 @@ import { resolveInstallerOffers } from "../lib/installer-offers.ts";
 import { INSTALLER_URLS } from "../lib/installer-config.ts";
 import { CAPABILITIES } from "../lib/platform.ts";
 
-export default function InstallersCard() {
-  const offers = resolveInstallerOffers(CAPABILITIES, INSTALLER_URLS);
+export interface InstallersCardUrls {
+  windows?: string | null;
+  linux?: string | null;
+  deb?: string | null;
+}
+
+export default function InstallersCard({ urls }: { urls?: InstallersCardUrls } = {}) {
+  // Si la pagina pasa las URLs leidas en el servidor, mandan esas; si no, las
+  // del build (INSTALLER_URLS). Sin URLs no se renderiza nada.
+  const offers = resolveInstallerOffers(CAPABILITIES, urls ?? INSTALLER_URLS);
   if (offers.length === 0) return null;
 
   return (

@@ -1,10 +1,17 @@
 import InstallersCard from "@/modules/offline/components/InstallersCard";
 
-interface LoginWrapperProps {
-  children: React.ReactNode;
+export interface LoginWrapperInstallerUrls {
+  windows?: string | null;
+  linux?: string | null;
+  deb?: string | null;
 }
 
-export default function LoginWrapper({ children }: LoginWrapperProps) {
+interface LoginWrapperProps {
+  children: React.ReactNode;
+  installerUrls?: LoginWrapperInstallerUrls;
+}
+
+export default function LoginWrapper({ children, installerUrls }: LoginWrapperProps) {
   return (
     <div className="relative flex min-h-screen w-full flex-col items-center justify-center bg-white overflow-x-hidden p-4">
       {/* Fondo de marca (degradado Mara POS) */}
@@ -26,7 +33,7 @@ export default function LoginWrapper({ children }: LoginWrapperProps) {
       </div>
 
       {/* Descarga del ejecutable: solo en la web, nunca desde el ejecutable (S13) */}
-      <InstallersCard />
+      <InstallersCard urls={installerUrls} />
 
       {/* Versión del sistema */}
       <div className="absolute bottom-4 left-0 w-full text-center z-20">
