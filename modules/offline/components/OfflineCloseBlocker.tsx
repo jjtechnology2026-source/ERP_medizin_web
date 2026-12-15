@@ -18,6 +18,8 @@ import { HiOutlineCheckCircle, HiOutlineExclamationCircle, HiOutlineRefresh } fr
 
 import { CAPABILITIES } from "../lib/platform.ts";
 import { CLOSE_REASON_LABELS, canClose, type CloseSummary } from "../lib/close-guard.ts";
+import type { OfflineTrayItem } from "../lib/offline-status.ts";
+import { toPendingRows } from "../lib/pending-items.ts";
 
 export interface OfflineCloseBlockerProps {
   /** Resumen del turno que ya calculo la pantalla de cierre. */
@@ -26,6 +28,8 @@ export interface OfflineCloseBlockerProps {
   openConflicts: number;
   /** Lotes con stock negativo sin conteo fisico (§6.3). */
   uncountedNegatives: number;
+  /** Filas locales del turno para listar pendientes y conflictos con id y monto. */
+  items?: readonly OfflineTrayItem[];
   /** Reintento del cierre. Sin esto, la salida es esperar la conexion. */
   onRetry?: () => void;
 }
@@ -41,9 +45,13 @@ function OfflineCloseBlockerActive({
   summary,
   openConflicts,
   uncountedNegatives,
+  items,
   onRetry,
 }: OfflineCloseBlockerProps) {
   const veredicto = canClose(summary, openConflicts, uncountedNegatives);
+  const filas = toPendingRows(items ?? []).filter(
+    (fila) => fila.state === "pending" || fila.state === "conflict",
+  );
 
   // Un turno cerrable no necesita cartel: la pantalla de cierre ya muestra lo suyo.
   if (veredicto.canClose) {
@@ -72,6 +80,28 @@ function OfflineCloseBlockerActive({
               </li>
             ))}
           </ul>
+
+          {filas.length > 0 && (
+            <div className="mt-2 rounded-xl border border-amber-200 bg-white/70 px-2.5 py-2">
+              <p className="text-[10px] font-black uppercase tracking-wider text-amber-700">
+                Pendientes y conflictos del turno
+              </p>
+              <ul className="mt-1 space-y-0.5">
+                {filas.map((fila) => (
+                  <li
+                    key={fila.orderId}
+                    className="flex items-center justify-between gap-2 text-[10px] font-bold text-amber-900"
+                  >
+                    <span className="truncate font-mono" title={fila.orderId}>
+                      {fila.orderId}
+                    </span>
+                    <span className="shrink-0 font-mono">{fila.amount}</span>
+                    <span className="shrink-0 uppercase">{fila.stateLabel}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
         </div>
       </div>
 

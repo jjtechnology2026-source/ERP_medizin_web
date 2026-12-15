@@ -24,6 +24,18 @@ import type {
  */
 const TRAY_STATUSES = "('pending','syncing','conflict','rejected')";
 
+/**
+ * Una venta ya acreditada con nota de credito (`refunded`) deja de ser conflicto
+ * (T27/S24). Se sigue mostrando como fila anulada mientras su devolucion este
+ * pendiente de subir, para que el cajero vea que existe; cuando la devolucion se
+ * sincroniza, sale de la bandeja.
+ */
+const REFUNDED_PENDING_TRANSACTION = `(status = 'refunded' AND EXISTS (
+  SELECT 1 FROM outbox
+   WHERE outbox.idempotency_key = 'devolucion:' || order_local.id
+     AND outbox.state NOT IN ('done')
+))`;
+
 /** Tope de filas: la bandeja es para resolver el turno, no para auditar el ano. */
 const TRAY_LIMIT = 50;
 
@@ -56,6 +68,7 @@ function toNumber(value: number | bigint | null | undefined): number {
 
 /** Traduce el estado local a lo que la UI sabe pintar. */
 function trayState(status: string): OfflineTrayItemState {
+  if (status === "refunded") return "refunded";
   return status === "conflict" || status === "rejected" ? "conflict" : "pending";
 }
 
@@ -71,7 +84,7 @@ export function readTraySnapshot(driver: SqlDriver): OfflineTraySnapshot {
     `SELECT id, status, total, created_at,
             fiscal_numero_control, fiscal_serie
        FROM order_local
-      WHERE status IN ${TRAY_STATUSES}
+      WHERE status IN ${TRAY_STATUSES} OR ${REFUNDED_PENDING_TRANSACTION}
       ORDER BY created_at ASC
       LIMIT ${TRAY_LIMIT}`,
   );
@@ -82,6 +95,13 @@ export function readTraySnapshot(driver: SqlDriver): OfflineTraySnapshot {
     at: fila.created_at ?? "",
     state: trayState(fila.status),
     status: fila.status,
+    // D5/T27: la UI consulta esto para ofrecer solo las salidas legales. Una
+    // venta con la devolucion reservada o con nota de credito emitida no ofrece
+    // ninguna de las tres.
+    refundRequested:
+      driver.get("SELECT seq FROM outbox WHERE idempotency_key = ? LIMIT 1", [
+        `devolucion:${fila.id}`,
+      ]) !== undefined,
     fiscalNumeroControl: fila.fiscal_numero_control,
     fiscalSerie: fila.fiscal_serie,
     lines: driver.all<OrderLineRow>(

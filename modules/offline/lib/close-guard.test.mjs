@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { CLOSE_REASON_LABELS, canClose, closeGuard } from "./close-guard.ts";
+import { CLOSE_REASON_LABELS, canClose, closeGuard, closeRefusalMessage } from "./close-guard.ts";
 
 // Bloqueos del cierre de caja offline (S4 / casos C1, C9 de
 // `odd/tasks/pos-offline-desktop.md` y §11 de
@@ -126,4 +126,24 @@ test("cada razon del bloqueo tiene su texto para el cajero (§11)", () => {
     assert.ok(texto.length > 10, `texto demasiado corto: ${razon}`);
     assert.ok(!/outbox/i.test(texto), `texto tecnico para el cajero: ${razon}`);
   }
+});
+
+// C1: cuando el cierre esta bloqueado, la accion se rechaza con el texto exacto
+// de cada razon; si se puede cerrar no hay texto de rechazo.
+test("closeRefusalMessage arma el rechazo con las razones exactas (C1)", () => {
+  assert.equal(closeRefusalMessage(closeGuard(LIMPIO)), null);
+
+  const rechazo = closeRefusalMessage(
+    closeGuard({ ...LIMPIO, pending: 2, zPending: 1, conflicts: 1, offline: true }),
+  );
+
+  assert.equal(
+    rechazo,
+    [
+      CLOSE_REASON_LABELS.pending,
+      CLOSE_REASON_LABELS["z-pending"],
+      CLOSE_REASON_LABELS.conflicts,
+      CLOSE_REASON_LABELS.offline,
+    ].join(" "),
+  );
 });

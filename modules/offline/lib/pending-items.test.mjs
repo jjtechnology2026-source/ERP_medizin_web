@@ -69,6 +69,24 @@ test("un estado desconocido en la cola no se inventa: queda pendiente (§7.4)", 
   assert.equal(filas[0].stateLabel, "Pendiente");
 });
 
+// S24/T27: una venta anulada con nota de credito se muestra como anulada y lleva
+// refundRequested para que la bandeja no ofrezca ninguna salida legal.
+test("la fila anulada conserva refundRequested y su etiqueta propia (S24)", () => {
+  const filas = toPendingRows([
+    {
+      ...ITEM,
+      state: "refunded",
+      status: "refunded",
+      refundRequested: true,
+    },
+  ]);
+
+  assert.equal(filas[0].state, "refunded");
+  assert.equal(filas[0].stateLabel, "Anulada");
+  assert.equal(filas[0].refundRequested, true);
+  assert.equal(filas[0].amount, "$25.00");
+});
+
 /* ------------------------------------------------------------------ */
 /* Salidas legales (§6.3)                                              */
 /* ------------------------------------------------------------------ */

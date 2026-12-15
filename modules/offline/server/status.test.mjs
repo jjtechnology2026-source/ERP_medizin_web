@@ -156,3 +156,39 @@ test("un lote en negativo sin contar bloquea el cierre (S11)", async () => {
     cerrar();
   }
 });
+
+// S24/T27: la venta anulada con nota de credito ya no es un conflicto. La bandeja
+// la muestra como anulada mientras la devolucion siga en la cola y lleva
+// refundRequested para no ofrecer ninguna de las tres salidas.
+test("la venta anulada deja de ser conflicto y expone refundRequested (S24, T27)", async () => {
+  const { driver, cerrar } = await base();
+
+  try {
+    driver.run(
+      `INSERT INTO order_local
+         (id, sesion_caja_id, agent_id, total, currency, rate, device_time, status, payload_json, created_at)
+       VALUES ('ORD-1', 'SES-1', 'AGT-1', 1250, 'USD', '36.50',
+         '2026-12-14T10:00:00Z', 'refunded', '{}', '2026-12-14T10:00:00Z')`,
+    );
+    cola(driver, "devolucion:ORD-1", "transaccion", "pending", "devolucion:ORD-1");
+
+    const snapshot = readTraySnapshot(driver);
+
+    assert.equal(snapshot.counts.conflicts, 0);
+    assert.equal(snapshot.counts.pending, 1, "solo la devolucion queda pendiente");
+    assert.equal(snapshot.items.length, 1);
+    assert.equal(snapshot.items[0].orderId, "ORD-1");
+    assert.equal(snapshot.items[0].status, "refunded");
+    assert.equal(snapshot.items[0].state, "refunded");
+    assert.equal(snapshot.items[0].refundRequested, true);
+
+    // Cuando la devolucion se sube, la venta anulada deja de listarse.
+    driver.run("UPDATE outbox SET state = 'done' WHERE idempotency_key = 'devolucion:ORD-1'");
+    const despues = readTraySnapshot(driver);
+    assert.deepEqual(despues.items, []);
+    assert.equal(despues.counts.pending, 0);
+    assert.equal(despues.counts.conflicts, 0);
+  } finally {
+    cerrar();
+  }
+});

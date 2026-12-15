@@ -31,15 +31,17 @@ import {
   searchProducts,
   type CatalogProduct,
 } from "../lib/repos/catalog.ts";
-import { addCashMovement, saveArqueo } from "../lib/repos/cash-ledger.ts";
+import { addCashMovement, expectedTotals, saveArqueo } from "../lib/repos/cash-ledger.ts";
 import { loadLease } from "../lib/repos/lease.ts";
 import { requireOfflinePin, type PinCheckResult } from "../lib/pin.ts";
 import { getMeta, getNumberMeta, RATE_META_KEY } from "../lib/repos/meta.ts";
 import { negativeStockGuard, sellGate } from "../lib/stock.ts";
 import { localSessionResponse } from "../lib/session-response.ts";
-import { createLocalOrder, getLocalOrder, type LocalOrderInput } from "../lib/repos/orders.ts";
+import { createLocalOrder, getLocalOrder, setOrderStatus, type LocalOrderInput } from "../lib/repos/orders.ts";
 import { canOpenTray } from "../lib/pending-items.ts";
 import { completarVenta, hasFiscalReceipt, sustituirLinea } from "../lib/tray-exits.ts";
+import { findPendingZCapture, upsertZReport } from "../lib/repos/z-pending.ts";
+import { validarZPending, type ZModo, type ZPendingInput } from "../lib/z-report.ts";
 import type { Forwarder, ForwardRequest, ForwardResult } from "./forward.ts";
 
 /** Respuesta exacta de §8 para lo que exige backend. */
@@ -121,6 +123,10 @@ export async function handleOfflineRequest(ctx: OfflineRequestContext): Promise<
       return guardarTransaccion(ctx, now);
     case "arqueo":
       return guardarArqueo(ctx, now);
+    case "z.captura":
+      return guardarCapturaZMaquina(ctx, now);
+    case "z.report":
+      return guardarReporteZ(ctx, now);
     case "session":
       return leerSesion(ctx);
     case "catalog":
@@ -868,19 +874,9 @@ async function anularConDevolucion(
     return respuestaDeSalida(404, { message: `la venta ${orderId} no existe` });
   }
 
-  if (!hasFiscalReceipt(orden)) {
-    return respuestaDeSalida(409, {
-      message:
-        "La venta no tiene comprobante fiscal: no hay factura que anular; usa Completar o Sustituir.",
-    });
-  }
-
-  if (orden.status !== "conflict" && orden.status !== "rejected") {
-    return respuestaDeSalida(409, {
-      message: `Solo se puede anular una venta en conflicto o rechazada (estado actual: ${orden.status})`,
-    });
-  }
-
+  // T27/S24: tras la nota de credito la orden queda en su estado terminal
+  // `refunded`; un reintento del mismo clic tiene que seguir siendo idempotente
+  // y devolver la devolucion ya encolada, no un 409 de "estado actual refunded".
   const clave = `devolucion:${orderId}`;
   const yaEncolada = ctx.driver.get<{ seq: number }>(
     "SELECT seq FROM outbox WHERE idempotency_key = ?",
@@ -891,6 +887,19 @@ async function anularConDevolucion(
     return respuestaDeSalida(200, {
       data: { orderId, outboxSeq: yaEncolada.seq, alreadyRequested: true },
       message: "La devolución ya estaba encolada",
+    });
+  }
+
+  if (!hasFiscalReceipt(orden)) {
+    return respuestaDeSalida(409, {
+      message:
+        "La venta no tiene comprobante fiscal: no hay factura que anular; usa Completar o Sustituir.",
+    });
+  }
+
+  if (orden.status !== "conflict" && orden.status !== "rejected") {
+    return respuestaDeSalida(409, {
+      message: `Solo se puede anular una venta en conflicto o rechazada (estado actual: ${orden.status})`,
     });
   }
 
@@ -1091,8 +1100,14 @@ async function anularConDevolucion(
   const notaId = idDeRespuesta(nota.body);
 
   // La nota de credito ya existe en el backend: recien ahora la devolucion puede
-  // viajar en el proximo ciclo de sincronizacion.
-  releaseBlocked(ctx.driver, reserva.seq);
+  // viajar en el proximo ciclo de sincronizacion. En la MISMA transaccion se
+  // resuelve la venta y su fila order.created (T27/S24): la venta existe en el
+  // backend y fue acreditada, asi que deja de ser un conflicto y no vuelve a
+  // trabar el cierre ni a ofrecer salidas en la bandeja.
+  ctx.driver.transaction(() => {
+    releaseBlocked(ctx.driver, reserva.seq);
+    resolverVentaAcreditada(ctx.driver, orderId);
+  });
 
   return respuestaDeSalida(200, {
     data: {
@@ -1104,6 +1119,27 @@ async function anularConDevolucion(
     },
     message: "Nota de crédito emitida y devolución encolada",
   });
+}
+
+/**
+ * Estados terminales honestos despues de una nota de credito aceptada (T27/S24):
+ *
+ * - `order_local.status = "refunded"`: la venta existe en el backend y fue
+ *   acreditada; no es un conflicto ni se puede completar/sustituir (el marcador
+ *   `devolucion:<orderId>` sigue haciendo que `completarVenta` y `sustituirLinea`
+ *   la rechacen).
+ * - `outbox(kind='order.created').state = "done"`: la operacion queda resuelta y
+ *   deja de contar como pendiente o conflicto. `rearmConflict` solo mueve filas en
+ *   `conflict`, asi que el rearme de la bandeja no la vuelve a empujar.
+ */
+function resolverVentaAcreditada(driver: SqlDriver, orderId: string): void {
+  setOrderStatus(driver, orderId, "refunded");
+  driver.run(
+    `UPDATE outbox
+        SET state = 'done', next_attempt_at = NULL, last_error = NULL
+      WHERE entity_id = ? AND kind = 'order.created' AND state <> 'done'`,
+    [orderId],
+  );
 }
 
 /**
@@ -1363,9 +1399,11 @@ function guardarTransaccion(ctx: OfflineRequestContext, now: string): OfflineRes
 }
 
 /**
- * `arqueo`: el conteo fisico se guarda tal cual, con su diferencia (C3). Se sube
- * con el cierre, asi que no se encola solo (§7.1: ventas -> transacciones ->
- * arqueo -> Z -> cierre).
+ * `arqueo`: el conteo fisico se guarda tal cual, con su diferencia (C3). En la
+ * MISMA transaccion se encola la operacion `arqueo` (§7.1: ventas -> transacciones
+ * -> arqueo -> Z -> cierre) con una clave estable por turno, asi un reintento no
+ * duplica el envio. La respuesta expone el esperado del libro local del turno
+ * para que el cajero vea los mismos numeros offline y online.
  */
 function guardarArqueo(ctx: OfflineRequestContext, now: string): OfflineResponse {
   const cuerpo = registro(ctx.body);
@@ -1387,12 +1425,38 @@ function guardarArqueo(ctx: OfflineRequestContext, now: string): OfflineResponse
     throw new Error("arqueo necesita el conteo fisico en el body");
   }
 
-  const arqueo = saveArqueo(ctx.driver, {
-    sesionCajaId,
-    conteoFisico: conteo,
-    diferencia: cuerpo.diferencia ?? null,
-    now,
+  const clave = `arqueo:${sesionCajaId}`;
+  const payload = { ...cuerpo, sesion_caja_id: sesionCajaId, conteo_fisico: conteo };
+
+  const arqueo = ctx.driver.transaction(() => {
+    const guardado = saveArqueo(ctx.driver, {
+      sesionCajaId,
+      conteoFisico: conteo,
+      diferencia: cuerpo.diferencia ?? null,
+      now,
+    });
+
+    const fila = enqueue(ctx.driver, {
+      kind: "arqueo",
+      entityId: clave,
+      idempotencyKey: clave,
+      payload,
+      now,
+    });
+
+    // Si el arqueo todavia no viajo, un recuento del mismo turno actualiza el
+    // cuerpo que se subira; la fila sigue siendo una sola (idempotencia).
+    if (fila.state !== "done" && fila.state !== "conflict") {
+      ctx.driver.run("UPDATE outbox SET payload_json = ? WHERE seq = ?", [
+        JSON.stringify(payload),
+        fila.seq,
+      ]);
+    }
+
+    return guardado;
   });
+
+  const totales = expectedTotals(ctx.driver, sesionCajaId);
 
   return {
     status: 201,
@@ -1400,9 +1464,263 @@ function guardarArqueo(ctx: OfflineRequestContext, now: string): OfflineResponse
       success: true,
       offline: true,
       sesionCajaId: arqueo.sesionCajaId,
+      expectedTotals: totales,
       message: "guardada local",
     },
   };
+}
+
+/* ------------------------------------------------------------------ */
+/* Reporte Z offline (S15, C9, T27)                                    */
+/* ------------------------------------------------------------------ */
+
+const Z_MODOS: readonly ZModo[] = ["maquina_fiscal", "pos80", "libro"];
+
+/** Guarda la lectura del Z que imprimio la maquina fiscal (S15, §10). */
+function guardarCapturaZMaquina(ctx: OfflineRequestContext, now: string): OfflineResponse {
+  const cuerpo = registro(primerElemento(ctx.body));
+
+  if (cuerpo === null) {
+    return respuestaZInvalido("captura-maquina necesita la lectura del Z en el body");
+  }
+
+  const farmaciaId = farmaciaDeZPath(ctx.path);
+
+  if (farmaciaId === null) {
+    return respuestaZInvalido("la ruta del Z no trae la farmacia");
+  }
+
+  const lease = loadLease(ctx.driver);
+
+  if (lease === null) {
+    return { status: 409, body: NO_SESSION_BODY };
+  }
+
+  const fecha =
+    texto(cuerpo.fiscal_date) ?? texto(cuerpo.fiscalDate) ?? now.slice(0, 10);
+  const numeroCrudo = cuerpo.z_number_maquina ?? cuerpo.zNumberMaquina ?? cuerpo.z_number ?? cuerpo.zNumber;
+  const lecturaMaquina = registro(cuerpo.maquina);
+  const sesionCajaId =
+    texto(cuerpo.sesion_caja_id) ?? texto(cuerpo.sesionCajaId) ?? lease.sesionCajaId;
+
+  const input: ZPendingInput = {
+    modo: "maquina_fiscal",
+    farmaciaId,
+    fecha,
+    numeroZ: numeroZDe(numeroCrudo),
+    lecturaMaquina,
+    totales: totalesZ(ctx.driver, sesionCajaId, lecturaMaquina),
+    sesionCajaId,
+    cajaId: lease.cajaId,
+    agenteId: ctx.agent.id || lease.agentId,
+  };
+
+  return encolarZ(ctx, input, now);
+}
+
+/** Registra el Z en el libro de venta (S15, C9): cubre maquina_fiscal, pos80 y libro. */
+function guardarReporteZ(ctx: OfflineRequestContext, now: string): OfflineResponse {
+  const cuerpo = registro(primerElemento(ctx.body));
+
+  if (cuerpo === null) {
+    return respuestaZInvalido("el reporte Z necesita un cuerpo");
+  }
+
+  const farmaciaId = farmaciaDeZPath(ctx.path);
+
+  if (farmaciaId === null) {
+    return respuestaZInvalido("la ruta del Z no trae la farmacia");
+  }
+
+  const lease = loadLease(ctx.driver);
+
+  if (lease === null) {
+    return { status: 409, body: NO_SESSION_BODY };
+  }
+
+  const sesionCajaId =
+    texto(cuerpo.sesion_caja_id) ?? texto(cuerpo.sesionCajaId) ?? lease.sesionCajaId;
+  const fechaDeclarada = texto(cuerpo.fiscal_date) ?? texto(cuerpo.fiscalDate);
+  const captura = findPendingZCapture(ctx.driver, {
+    sesionCajaId,
+    fecha: fechaDeclarada ?? undefined,
+  });
+  const fecha =
+    fechaDeclarada ??
+    texto(captura?.registro.fiscal_date) ??
+    texto(captura?.capturaMaquina.fiscal_date) ??
+    now.slice(0, 10);
+  const numeroCrudo = cuerpo.z_number ?? cuerpo.zNumber;
+  const numeroZ =
+    numeroCrudo === undefined || numeroCrudo === null
+      ? numeroZDe(captura?.registro.z_number ?? captura?.capturaMaquina.z_number_maquina)
+      : numeroZDe(numeroCrudo);
+  const maquinaCuerpo = registro(cuerpo.maquina);
+  const maquina =
+    maquinaCuerpo ??
+    registro(captura?.capturaMaquina.maquina) ??
+    registro(captura?.registro.maquina);
+  const fiscalSerial =
+    texto(cuerpo.fiscal_serial) ??
+    texto(cuerpo.fiscalSerial) ??
+    texto(captura?.registro.fiscal_serial);
+  const modo = modoZDe(cuerpo.origen, farmaciaId, fecha, numeroZ, maquina, fiscalSerial, captura);
+
+  const input: ZPendingInput = {
+    modo,
+    farmaciaId,
+    fecha,
+    numeroZ,
+    lecturaMaquina: modo === "maquina_fiscal" ? maquina : null,
+    totales: totalesZ(ctx.driver, sesionCajaId, modo === "maquina_fiscal" ? maquina : null),
+    sesionCajaId,
+    cajaId: lease.cajaId,
+    agenteId: ctx.agent.id || lease.agentId,
+  };
+
+  return encolarZ(ctx, input, now);
+}
+
+/**
+ * Valida y guarda el Z en la cola. Si ya existe la misma operacion (mismo turno,
+ * fecha, origen y numero), actualiza su payload sin duplicar: la captura y el
+ * registro del mismo Z son una sola fila.
+ */
+function encolarZ(
+  ctx: OfflineRequestContext,
+  input: ZPendingInput,
+  now: string,
+): OfflineResponse {
+  const validacion = validarZPending(input);
+
+  if (!validacion.ok) {
+    return respuestaZInvalido(
+      `Z pendiente invalido: faltan ${validacion.missing.join(", ")}`,
+    );
+  }
+
+  const fila = upsertZReport(ctx.driver, input, {
+    now,
+    dependsOn: ultimoSeqOutbox(ctx.driver),
+  });
+  const payload = registro(fila.payload);
+  const reg = registro(payload?.registro) ?? {};
+  const maquina = registro(reg.maquina);
+  const numero = typeof reg.z_number === "number" ? reg.z_number : null;
+  const id = `Z-OFFLINE-${fila.seq}`;
+
+  return {
+    status: 201,
+    body: {
+      success: true,
+      offline: true,
+      pending: true,
+      maquina_presente: maquina !== null,
+      data: {
+        id,
+        pharmacy_id: input.farmaciaId,
+        z_number: numero,
+        fiscal_serial: texto(reg.fiscal_serial) ?? "",
+        fiscal_date: texto(reg.fiscal_date) ?? input.fecha,
+        origen: texto(reg.origen) ?? input.modo,
+        libro_estado: "Pendiente",
+        maquina,
+      },
+    },
+  };
+}
+
+function respuestaZInvalido(message: string): OfflineResponse {
+  return {
+    status: 400,
+    body: { success: false, offline: true, code: "Z_INVALID", message },
+  };
+}
+
+/**
+ * Modo de facturacion del Z. El cliente online manda `origen`; cuando no viene
+ * (fallback POS80 o carga manual del libro) se infiere de la lectura de maquina y
+ * del serial sintetico, sin inventar una captura donde no la hay.
+ */
+function modoZDe(
+  origenCrudo: unknown,
+  farmaciaId: string,
+  fecha: string,
+  numeroZ: string | number | null,
+  maquina: Record<string, unknown> | null,
+  fiscalSerial: string | null,
+  captura: ReturnType<typeof findPendingZCapture>,
+): ZModo {
+  const origen = texto(origenCrudo)?.trim().toLowerCase();
+
+  if (origen !== undefined && (Z_MODOS as readonly string[]).includes(origen)) {
+    return origen as ZModo;
+  }
+
+  if (maquina !== null) {
+    return "maquina_fiscal";
+  }
+
+  if (captura !== null && texto(captura.registro.origen) === "maquina_fiscal") {
+    return "maquina_fiscal";
+  }
+
+  if (
+    numeroZ !== null &&
+    fiscalSerial !== null &&
+    fiscalSerial === `${farmaciaId}-${fecha}-${String(numeroZ)}`
+  ) {
+    return "pos80";
+  }
+
+  return "libro";
+}
+
+function totalesZ(
+  driver: SqlDriver,
+  sesionCajaId: string,
+  maquina: Record<string, unknown> | null,
+): Record<string, unknown> {
+  if (maquina !== null && Object.keys(maquina).length > 0) {
+    return { ...maquina };
+  }
+
+  return { totalVes: expectedTotals(driver, sesionCajaId).totalVes };
+}
+
+function numeroZDe(valor: unknown): string | number | null {
+  if (typeof valor === "number") {
+    return Number.isFinite(valor) ? valor : null;
+  }
+
+  if (typeof valor === "string") {
+    const limpio = valor.trim();
+    return limpio === "" ? null : limpio;
+  }
+
+  return null;
+}
+
+function ultimoSeqOutbox(driver: SqlDriver): number | null {
+  const fila = driver.get<{ seq: number | null }>("SELECT MAX(seq) AS seq FROM outbox");
+
+  return fila?.seq ?? null;
+}
+
+/** Id de farmacia de `/admin/farmacias/{id}/z-reports[/captura-maquina]`. */
+function farmaciaDeZPath(path: string): string | null {
+  const limpio = path.split("?")[0].split("#")[0];
+  const match = /^\/admin\/farmacias\/([^/]+)\/z-reports(?:\/captura-maquina)?$/i.exec(limpio);
+
+  if (match === null || match[1] === "") {
+    return null;
+  }
+
+  try {
+    return decodeURIComponent(match[1]);
+  } catch {
+    return match[1];
+  }
 }
 
 /* ------------------------------------------------------------------ */

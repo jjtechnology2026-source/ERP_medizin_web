@@ -23,9 +23,9 @@ export default function OfflineCloseGate({ onRetry }: OfflineCloseGateProps) {
 
   if (!CAPABILITIES.offline || status === null) return null;
 
-  // TODO(T9/T12): `zPending` y `uncountedNegatives` entran al payload de estado
-  // cuando el backend exponga el registro del Z y el conteo por lote. Hoy el
-  // cierre se bloquea por red, pendientes y conflictos, que son los casos vivos.
+  // `zPending` y `uncountedNegatives` llegan del snapshot local del sidecar
+  // (status.ts): el veredicto usa los cinco bloqueos de §11 y la lista de
+  // pendientes/conflictos se muestra con id y monto, no solo con conteos.
   const summary = {
     pending: status.counts.pending,
     zPending: status.counts.zPending ?? 0,
@@ -45,6 +45,7 @@ export default function OfflineCloseGate({ onRetry }: OfflineCloseGateProps) {
       summary={summary}
       openConflicts={status.counts.conflicts}
       uncountedNegatives={status.counts.uncountedNegatives ?? 0}
+      items={status.items}
       onRetry={onRetry}
     />
   );

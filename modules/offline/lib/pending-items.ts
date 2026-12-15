@@ -36,6 +36,7 @@ export interface PendingRow {
 const STATE_LABELS: Record<OfflineTrayItemState, string> = {
   pending: "Pendiente",
   conflict: "Conflicto",
+  refunded: "Anulada",
 };
 
 /**
@@ -83,7 +84,8 @@ export function toPendingRows(items: readonly OfflineTrayItem[]): PendingRow[] {
   const filas = Array.isArray(items) ? items : [];
 
   return filas.map((item) => {
-    const state: OfflineTrayItemState = item?.state === "conflict" ? "conflict" : "pending";
+    const state: OfflineTrayItemState =
+      item?.state === "conflict" ? "conflict" : item?.state === "refunded" ? "refunded" : "pending";
 
     return {
       orderId: String(item?.orderId ?? ""),

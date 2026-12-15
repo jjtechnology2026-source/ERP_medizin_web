@@ -90,6 +90,18 @@ test("sin red una escritura con handler local se encola (§3, A5)", () => {
   assert.equal(decideRoute({ ...ON_OFFLINE, method: "POST", path: "/admin/Orders/orders/local" }), "queue");
   assert.equal(decideRoute({ ...ON_OFFLINE, method: "POST", path: "/admin/transacciones" }), "queue");
   assert.equal(decideRoute({ ...ON_OFFLINE, method: "POST", path: "/admin/arqueos" }), "queue");
+  assert.equal(
+    decideRoute({ ...ON_OFFLINE, method: "POST", path: "/admin/farmacias/farm-1/z-reports" }),
+    "queue",
+  );
+  assert.equal(
+    decideRoute({
+      ...ON_OFFLINE,
+      method: "POST",
+      path: "/admin/farmacias/farm-1/z-reports/captura-maquina",
+    }),
+    "queue",
+  );
 });
 
 // §6.1: las lecturas que el POS necesita para cobrar salen del cache local.
@@ -137,6 +149,8 @@ test("localHandlerFor mapea cada ruta local con su tipo y su escritura", () => {
     ["/admin/Orders/orders/local", "order.created", true],
     ["/admin/transacciones", "transaccion", true],
     ["/admin/arqueos", "arqueo", true],
+    ["/admin/farmacias/farm-1/z-reports/captura-maquina", "z.captura", true],
+    ["/admin/farmacias/farm-1/z-reports", "z.report", true],
     ["/admin/sesiones/activa", "session", false],
     ["/admin/Pharmacy/farm-1/medications/cursor", "catalog", false],
     ["/Rate", "rate", false],

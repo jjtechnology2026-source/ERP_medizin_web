@@ -62,6 +62,8 @@ export type LocalHandler =
         | "order.created"
         | "transaccion"
         | "arqueo"
+        | "z.report"
+        | "z.captura"
         | "tray.complete"
         | "tray.substitute"
         | "tray.refund";
@@ -76,6 +78,12 @@ export type LocalHandler =
  * literal.
  */
 const CATALOG_PATH = /^\/admin\/pharmacy\/[^/]+\/medications\/cursor$/;
+
+/** Captura de la lectura del Z que imprime la maquina fiscal (S15). */
+const Z_CAPTURE_PATH = /^\/admin\/farmacias\/[^/]+\/z-reports\/captura-maquina$/;
+
+/** Alta / registro del reporte Z en el libro (S15, C9). */
+const Z_REPORT_PATH = /^\/admin\/farmacias\/[^/]+\/z-reports$/;
 
 /**
  * Decide por donde sigue el request.
@@ -121,7 +129,9 @@ export function decideRoute(input: GateInput): GateRoute {
  * puede quedar sin handler.
  */
 export function localHandlerFor(path: string): LocalHandler | null {
-  switch (normalizePath(path)) {
+  const normalizado = normalizePath(path);
+
+  switch (normalizado) {
     case "/admin/orders/insertorder":
     case "/admin/orders/orders/local":
       // La venta del POS: `insertorder` es la digital y `orders/local` la local.
@@ -146,7 +156,13 @@ export function localHandlerFor(path: string): LocalHandler | null {
     case "/offline/tray/anular-devolucion":
       return { kind: "tray.refund", write: true };
     default:
-      return CATALOG_PATH.test(normalizePath(path)) ? { kind: "catalog", write: false } : null;
+      if (Z_CAPTURE_PATH.test(normalizado)) {
+        return { kind: "z.captura", write: true };
+      }
+      if (Z_REPORT_PATH.test(normalizado)) {
+        return { kind: "z.report", write: true };
+      }
+      return CATALOG_PATH.test(normalizado) ? { kind: "catalog", write: false } : null;
   }
 }
 

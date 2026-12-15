@@ -1,7 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { claim, markFailed } from "../outbox/engine.ts";
+import { claim, enqueue, markFailed } from "../outbox/engine.ts";
+import { enqueueZReport } from "../repos/z-pending.ts";
 import { listRecentSyncLog } from "../repos/sync-log.ts";
 import { runSyncCycle } from "./engine.ts";
 import { encolarVenta, filaOutbox, openBaseDePrueba, transporteFalso } from "./testing.mjs";
@@ -487,4 +488,50 @@ test("el ciclo rechaza una hora ilegible y un maxItems invalido (§7.1)", async 
   await assert.rejects(() => runSyncCycle(driver, transport, { now: "ayer" }), /fecha invalida/i);
   await assert.rejects(() => runSyncCycle(driver, transport, { now: T0, maxItems: 0 }), /maxItems/i);
   await assert.rejects(() => runSyncCycle(driver, transport, { now: T0, maxItems: 1.5 }), /maxItems/i);
+});
+
+// T27/S15: el ciclo respeta el orden de §7.1: primero las ventas, despues el Z
+// (captura + registro) y al final el cierre. Un Z sin sus ventas cerradas no viaja.
+test("el ciclo sube ventas, después el Z y al final el cierre (T27, §7.1)", async (t) => {
+  const driver = await openBaseDePrueba(t, "sync-orden-cierre");
+  const venta = encolarVenta(driver, "ORD-0001");
+  const z = enqueueZReport(
+    driver,
+    {
+      modo: "pos80",
+      farmaciaId: "farm-1",
+      fecha: "2026-11-14",
+      numeroZ: 7,
+      lecturaMaquina: null,
+      totales: { total: 100 },
+      sesionCajaId: "ses-1",
+      cajaId: "caja-1",
+      agenteId: "agente-1",
+    },
+    { now: T0, dependsOn: venta.seq },
+  );
+  enqueue(driver, {
+    kind: "cierre",
+    entityId: "ses-1",
+    payload: { sesion_caja_id: "ses-1" },
+    idempotencyKey: "cierre:ses-1",
+    dependsOn: z.seq,
+    now: T0,
+  });
+  const { transport, pushes } = transporteFalso();
+
+  const summary = await runSyncCycle(driver, transport, { now: T0 });
+
+  assert.deepEqual(
+    pushes.map((item) => item.kind),
+    ["order.created", "z.report", "cierre"],
+  );
+  assert.deepEqual(summary, {
+    processed: 3,
+    done: 3,
+    incidents: 0,
+    conflicts: 0,
+    retried: 0,
+    stoppedBy: "empty",
+  });
 });

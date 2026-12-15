@@ -20,7 +20,7 @@ import type { OfflineEvent } from "./offline-events.ts";
 import type { SyncCycleSummary } from "./sync/engine.ts";
 
 /** Estado de una fila de la bandeja. */
-export type OfflineTrayItemState = "pending" | "conflict";
+export type OfflineTrayItemState = "pending" | "conflict" | "refunded";
 
 /** Linea de una venta local tal como la necesita la bandeja. */
 export interface OfflineTrayLine {
@@ -43,6 +43,8 @@ export interface OfflineTrayItem {
   status?: string;
   fiscalNumeroControl?: string | null;
   fiscalSerie?: string | null;
+  /** La venta ya tiene la devolucion reservada o con nota de credito emitida (D5). */
+  refundRequested?: boolean;
   lines?: OfflineTrayLine[];
 }
 

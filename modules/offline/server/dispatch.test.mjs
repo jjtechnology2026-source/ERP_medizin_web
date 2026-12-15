@@ -4,7 +4,8 @@ import assert from "node:assert/strict";
 import { pbkdf2Sync } from "node:crypto";
 import { saveAgent } from "../lib/repos/agent-cache.ts";
 import { upsertProducts } from "../lib/repos/catalog.ts";
-import { loadArqueo } from "../lib/repos/cash-ledger.ts";
+import { addCashMovement, loadArqueo } from "../lib/repos/cash-ledger.ts";
+import { readTraySnapshot } from "./status.ts";
 import { saveLease } from "../lib/repos/lease.ts";
 import { setMeta } from "../lib/repos/meta.ts";
 import { getLocalOrder } from "../lib/repos/orders.ts";
@@ -407,30 +408,269 @@ test("traspaso y tipos desconocidos se rechazan sin movimiento local (C8, S23)",
   assert.equal(driver.get("SELECT count(*) AS total FROM outbox").total, 0);
 });
 
-// C3/§8: el arqueo se calcula y se guarda local tal cual, con su diferencia. Se
-// sube con el cierre, asi que NO se encola solo.
-test("arqueo guarda el conteo local sin encolar nada (C3)", async (t) => {
+// C3/S24: el arqueo se calcula y se guarda local tal cual, con su diferencia, y
+// se encola en la MISMA transaccion que lo guarda. La respuesta expone el
+// esperado del libro local para que el cajero vea los mismos numeros sin red.
+test("arqueo se encola una sola vez y devuelve expectedTotals del libro local (C3, S24)", async (t) => {
   const driver = await openBaseDePrueba(t, "dispatch-arqueo");
   saveLease(driver, leaseAbierto());
+  addCashMovement(driver, {
+    sesionCajaId: "ses-1",
+    orderId: "ORD-0001",
+    tipo: "venta",
+    metodo: "efectivo",
+    moneda: "VES",
+    montoOriginal: 10000,
+    montoVes: 10000,
+    tasa: "36.5",
+    deviceTime: NOW,
+  });
+  addCashMovement(driver, {
+    sesionCajaId: "ses-1",
+    orderId: "ORD-0002",
+    tipo: "venta",
+    metodo: "efectivo",
+    moneda: "USD",
+    montoOriginal: 1000,
+    montoVes: 36500,
+    tasa: "36.5",
+    deviceTime: NOW,
+  });
 
-  const conteo = { efectivo: { VES: 1000 }, observacion: "faltan 50" };
+  const conteo = { efectivo_ves: 100, efectivo_usd: 0, tarjeta_ves: 0, tarjeta_usd: 0, otros_ves: 0, otros_usd: 0 };
   const diferencia = { VES: -50 };
 
   const res = await handleOfflineRequest(
     pedido(driver, {
       path: "/admin/arqueos",
-      body: { conteo_fisico: conteo, diferencia },
+      body: { conteo_fisico: conteo, diferencia, observaciones: "faltan 50" },
     }),
   );
 
   assert.equal(res.status, 201);
   assert.equal(res.body.success, true);
   assert.equal(res.body.sesionCajaId, "ses-1");
+  assert.deepEqual(JSON.parse(JSON.stringify(res.body.expectedTotals)), {
+    sesionCajaId: "ses-1",
+    lines: [
+      { metodo: "efectivo", moneda: "USD", count: 1, montoOriginal: 1000, montoVes: 36500 },
+      { metodo: "efectivo", moneda: "VES", count: 1, montoOriginal: 10000, montoVes: 10000 },
+    ],
+    byMoneda: [
+      { moneda: "USD", count: 1, montoOriginal: 1000, montoVes: 36500 },
+      { moneda: "VES", count: 1, montoOriginal: 10000, montoVes: 10000 },
+    ],
+    totalVes: 46500,
+  });
 
   const guardado = loadArqueo(driver, "ses-1");
   assert.deepEqual(guardado.conteoFisico, conteo);
   assert.deepEqual(guardado.diferencia, diferencia);
-  assert.equal(filasOutbox(driver).length, 0);
+
+  const filas = filasOutbox(driver);
+  assert.equal(filas.length, 1);
+  assert.equal(filas[0].kind, "arqueo");
+  assert.equal(filas[0].state, "pending");
+  assert.equal(filas[0].idempotencyKey, "arqueo:ses-1");
+  assert.deepEqual(JSON.parse(filas[0].payloadJson), {
+    conteo_fisico: conteo,
+    diferencia,
+    observaciones: "faltan 50",
+    sesion_caja_id: "ses-1",
+  });
+
+  // Un reintento del arqueo actualiza el conteo local pero NO duplica la fila.
+  const reintento = await handleOfflineRequest(
+    pedido(driver, {
+      path: "/admin/arqueos",
+      body: { conteo_fisico: conteo, diferencia, observaciones: "faltan 50" },
+      now: "2026-01-01T10:05:00.000Z",
+    }),
+  );
+  assert.equal(reintento.status, 201);
+  const despues = filasOutbox(driver).filter((fila) => fila.kind === "arqueo");
+  assert.equal(despues.length, 1);
+  assert.equal(despues[0].seq, filas[0].seq);
+});
+
+/* ------------------------------------------------------------------ */
+/* Z offline (S15, C9, T27)                                           */
+/* ------------------------------------------------------------------ */
+
+// S15/C9: sin red el Z de maquina fiscal captura primero la lectura de la maquina
+// y despues el registro la reusa. Queda UNA fila `z.report` pendiente, contada en
+// el snapshot como `zPending`.
+test("Z offline de maquina fiscal guarda la captura y el registro en una sola fila (S15, C9)", async (t) => {
+  const driver = await openBaseDePrueba(t, "dispatch-z-maquina");
+  saveLease(driver, leaseAbierto());
+  const maquina = { total: 2420, exento: 1000, base: 1210, iva: 210, doc_to: "844" };
+
+  const captura = await handleOfflineRequest(
+    pedido(driver, {
+      path: "/admin/farmacias/farm-1/z-reports/captura-maquina",
+      body: {
+        fiscal_date: "2026-11-14",
+        z_number_maquina: 42,
+        fiscal_serial: "SER-1",
+        sesion_caja_id: "ses-1",
+        maquina,
+      },
+    }),
+  );
+
+  assert.equal(captura.status, 201);
+  assert.equal(captura.body.success, true);
+
+  const primeras = filasOutbox(driver);
+  assert.equal(primeras.length, 1);
+  assert.equal(primeras[0].kind, "z.report");
+  assert.equal(primeras[0].state, "pending");
+  const payloadCaptura = JSON.parse(primeras[0].payloadJson);
+  assert.deepEqual(payloadCaptura.capturaMaquina.maquina, maquina);
+  assert.equal(payloadCaptura.registro.origen, "maquina_fiscal");
+  assert.equal(payloadCaptura.registro.z_number, 42);
+  assert.equal(readTraySnapshot(driver).counts.zPending, 1);
+
+  // El registro online no trae `maquina` ni `fiscal_date`: la terminal los reusa
+  // de la captura local para no perder la lectura que el backend guarda verbatim.
+  const registro = await handleOfflineRequest(
+    pedido(driver, {
+      path: "/admin/farmacias/farm-1/z-reports",
+      body: {
+        z_number: 42,
+        fiscal_serial: "SER-1",
+        sesion_caja_id: "ses-1",
+        origen: "maquina_fiscal",
+      },
+    }),
+  );
+
+  assert.equal(registro.status, 201);
+  assert.equal(registro.body.success, true);
+  assert.equal(registro.body.data.z_number, 42);
+  assert.equal(registro.body.data.fiscal_date, "2026-11-14");
+  assert.equal(registro.body.data.libro_estado, "Pendiente");
+  assert.equal(registro.body.maquina_presente, true);
+
+  const filas = filasOutbox(driver);
+  assert.equal(filas.length, 1, "captura y registro comparten la misma fila");
+  assert.equal(filas[0].seq, primeras[0].seq);
+  const payload = JSON.parse(filas[0].payloadJson);
+  assert.deepEqual(payload.capturaMaquina.maquina, maquina);
+  assert.deepEqual(payload.registro.maquina, maquina);
+  assert.equal(payload.registro.fiscal_date, "2026-11-14");
+  assert.equal(payload.registro.origen, "maquina_fiscal");
+
+  // Reintentar el registro no duplica el Z.
+  const repetido = await handleOfflineRequest(
+    pedido(driver, {
+      path: "/admin/farmacias/farm-1/z-reports",
+      body: {
+        z_number: 42,
+        fiscal_serial: "SER-1",
+        sesion_caja_id: "ses-1",
+        origen: "maquina_fiscal",
+      },
+    }),
+  );
+  assert.equal(repetido.status, 201);
+  assert.equal(driver.get("SELECT count(*) AS total FROM outbox WHERE kind = 'z.report'").total, 1);
+});
+
+// S15: POS80 y libro no tienen lectura de maquina. El origen viaja explicito o se
+// infiere del serial sintetico / ausencia de maquina, sin inventar captura.
+test("Z offline de POS80 y libro se encola con su origen y sin lectura de maquina (S15)", async (t) => {
+  const driver = await openBaseDePrueba(t, "dispatch-z-otros");
+  saveLease(driver, leaseAbierto());
+
+  const pos80 = await handleOfflineRequest(
+    pedido(driver, {
+      path: "/admin/farmacias/farm-1/z-reports",
+      body: {
+        z_number: 7,
+        fiscal_serial: "farm-1-2026-11-14-7",
+        fiscal_date: "2026-11-14",
+        sesion_caja_id: "ses-1",
+        origen: "pos80",
+      },
+    }),
+  );
+  assert.equal(pos80.status, 201);
+
+  // El fallback online manda el serial sintetico sin `origen`: se infiere POS80.
+  const fallback = await handleOfflineRequest(
+    pedido(driver, {
+      path: "/admin/farmacias/farm-1/z-reports",
+      body: {
+        z_number: 8,
+        fiscal_serial: "farm-1-2026-11-14-8",
+        fiscal_date: "2026-11-14",
+      },
+    }),
+  );
+  assert.equal(fallback.status, 201);
+
+  const libro = await handleOfflineRequest(
+    pedido(driver, {
+      path: "/admin/farmacias/farm-1/z-reports",
+      body: {
+        fiscal_serial: "SER-L",
+        fiscal_date: "2026-11-14",
+        sesion_caja_id: "ses-1",
+        origen: "libro",
+      },
+    }),
+  );
+  assert.equal(libro.status, 201);
+
+  const filas = filasOutbox(driver).filter((fila) => fila.kind === "z.report");
+  assert.equal(filas.length, 3);
+  const payloads = filas.map((fila) => JSON.parse(fila.payloadJson));
+
+  assert.equal(payloads[0].capturaMaquina, null);
+  assert.deepEqual(payloads[0].registro, {
+    z_number: 7,
+    fiscal_date: "2026-11-14",
+    fiscal_serial: "farm-1-2026-11-14-7",
+    sesion_caja_id: "ses-1",
+    origen: "pos80",
+  });
+  assert.equal("maquina" in payloads[0].registro, false);
+
+  assert.equal(payloads[1].registro.origen, "pos80");
+  assert.equal(payloads[1].registro.fiscal_serial, "farm-1-2026-11-14-8");
+
+  assert.deepEqual(payloads[2].registro, {
+    fiscal_date: "2026-11-14",
+    sesion_caja_id: "ses-1",
+    origen: "libro",
+  });
+  assert.equal(payloads[2].capturaMaquina, null);
+  assert.equal(readTraySnapshot(driver).counts.zPending, 3);
+});
+
+// C9: un Z de maquina fiscal sin lectura no se encola vacio: el backend persiste
+// esa lectura tal cual y perderla es perder el respaldo del cierre.
+test("Z offline de maquina fiscal sin lectura se rechaza sin tocar la cola (C9)", async (t) => {
+  const driver = await openBaseDePrueba(t, "dispatch-z-sin-lectura");
+  saveLease(driver, leaseAbierto());
+
+  const res = await handleOfflineRequest(
+    pedido(driver, {
+      path: "/admin/farmacias/farm-1/z-reports",
+      body: {
+        z_number: 9,
+        fiscal_date: "2026-11-14",
+        sesion_caja_id: "ses-1",
+        origen: "maquina_fiscal",
+      },
+    }),
+  );
+
+  assert.equal(res.status, 400);
+  assert.equal(res.body.success, false);
+  assert.match(res.body.message, /lectura/i);
+  assert.equal(driver.get("SELECT count(*) AS total FROM outbox").total, 0);
 });
 
 /* ------------------------------------------------------------------ */
@@ -1307,7 +1547,13 @@ test("Anular con devolución emite la nota de crédito y encola la devolución c
       .map((fila) => ({ ...fila })),
     antesStock,
   );
-  assert.equal(getLocalOrder(driver, "ORD-0001").status, "conflict");
+  // T27/S24: la venta existe en el backend y fue acreditada. La orden pasa a su
+  // estado terminal `refunded` y la fila order.created deja de contar pendiente.
+  assert.equal(getLocalOrder(driver, "ORD-0001").status, "refunded");
+  assert.equal(
+    driver.get("SELECT state FROM outbox WHERE entity_id = 'ORD-0001' AND kind = 'order.created'").state,
+    "done",
+  );
 
   // Un segundo clic no emite otra nota de crédito ni duplica la solicitud.
   const repetida = await handleOfflineRequest(
@@ -1755,8 +2001,29 @@ test("tras anular con devolución, Completar y Sustituir se rechazan sin tocar l
   assert.match(completar.body.message, /nota de crédito/i);
   assert.equal(sustituir.status, 409);
   assert.match(sustituir.body.message, /nota de crédito/i);
-  assert.equal(getLocalOrder(driver, "ORD-0001").status, "conflict");
+  assert.equal(getLocalOrder(driver, "ORD-0001").status, "refunded");
   assert.deepEqual(driver.all("SELECT * FROM outbox ORDER BY seq").map((fila) => ({ ...fila })), antes);
+
+  // T27/S24: la venta anulada deja de trabar el cierre como conflicto, el
+  // snapshot expone refundRequested y la fila order.created ya no es pendiente.
+  const snapshot = readTraySnapshot(driver);
+  assert.equal(snapshot.counts.conflicts, 0);
+  assert.equal(
+    driver.get("SELECT state FROM outbox WHERE entity_id = 'ORD-0001' AND kind = 'order.created'").state,
+    "done",
+  );
+  const fila = snapshot.items.find((item) => item.orderId === "ORD-0001");
+  assert.ok(fila, "la venta anulada sigue visible mientras la devolucion esta pendiente");
+  assert.equal(fila.status, "refunded");
+  assert.equal(fila.refundRequested, true);
+
+  // Cuando la devolucion se sube al backend, el turno queda sin pendientes ni
+  // conflictos: el cierre deja de estar trabado por esta venta.
+  driver.run("UPDATE outbox SET state = 'done' WHERE idempotency_key = 'devolucion:ORD-0001'");
+  const final = readTraySnapshot(driver);
+  assert.equal(final.counts.pending, 0);
+  assert.equal(final.counts.conflicts, 0);
+  assert.deepEqual(final.items, []);
 });
 
 // 4a: la ruta arma el contexto con los permisos del token de next-auth

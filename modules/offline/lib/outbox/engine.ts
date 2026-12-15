@@ -169,7 +169,7 @@ export function enqueue(driver: SqlDriver, input: EnqueueInput): OutboxItem {
   }
 
   return driver.transaction(() => {
-    const existing = findByKey(driver, input.idempotencyKey);
+    const existing = getOutboxByKey(driver, input.idempotencyKey);
 
     if (existing !== null) {
       return existing;
@@ -194,7 +194,7 @@ export function enqueue(driver: SqlDriver, input: EnqueueInput): OutboxItem {
       ],
     );
 
-    const stored = findByKey(driver, input.idempotencyKey);
+    const stored = getOutboxByKey(driver, input.idempotencyKey);
 
     if (stored === null) {
       throw new Error(`la operacion ${input.idempotencyKey} no se guardo en el outbox`);
@@ -489,7 +489,8 @@ export function backoffDelayMs(attempts: number): number {
   return Math.min(BACKOFF_CAP_MS, Math.round(techo * factor));
 }
 
-function findByKey(driver: SqlDriver, idempotencyKey: string): OutboxItem | null {
+/** Fila del outbox por su clave de idempotencia, o `null` si no existe. */
+export function getOutboxByKey(driver: SqlDriver, idempotencyKey: string): OutboxItem | null {
   const row = driver.get<OutboxRow>(
     `SELECT ${columnas("outbox")} FROM outbox WHERE idempotency_key = ?`,
     [idempotencyKey],

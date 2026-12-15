@@ -9,6 +9,9 @@ import {
   computeDifference,
 } from "@/modules/cash-register/lib/cierre-caja";
 import OfflineCloseGate from "@/modules/offline/components/OfflineCloseGate";
+import { useOfflineStatus } from "@/modules/offline/components/useOfflineStatus";
+import { CAPABILITIES } from "@/modules/offline/lib/platform";
+import { closeGuard, closeRefusalMessage } from "@/modules/offline/lib/close-guard";
 import {
   HiOutlineDownload,
   HiOutlineLockClosed,
@@ -77,6 +80,27 @@ export default function CashClosurePage() {
   // El conteo fisico es un sheet en el telefono (T6): siete inputs en la
   // superficie dejaban la pantalla con nueve controles visibles (S6).
   const [showCountSheet, setShowCountSheet] = useState(false);
+  // S24/C1: el veredicto del cierre offline se calcula con la MISMA regla pura
+  // que el cartel; si esta bloqueado, la accion de cerrar se rechaza con el texto
+  // exacto en vez de dejar el boton habilitado.
+  const offlineStatus = useOfflineStatus();
+  const offlineVerdict = useMemo(() => {
+    if (!CAPABILITIES.offline || offlineStatus === null) return null;
+    return closeGuard({
+      pending: offlineStatus.counts.pending,
+      conflicts: offlineStatus.counts.conflicts,
+      uncountedNegatives: offlineStatus.counts.uncountedNegatives ?? 0,
+      zPending: offlineStatus.counts.zPending ?? 0,
+      offline: offlineStatus.offline,
+    });
+  }, [offlineStatus]);
+  const closeRefusal = offlineVerdict === null ? null : closeRefusalMessage(offlineVerdict);
+  const closeBlocked = closeRefusal !== null;
+  const [refusedCloseMessage, setRefusedCloseMessage] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!closeBlocked) setRefusedCloseMessage(null);
+  }, [closeBlocked]);
 
   // La clasificacion por metodo vive en el componente; la matematica del
   // cierre (neto, saldo teorico y diferencia) vive en el modulo puro.
@@ -145,6 +169,13 @@ export default function CashClosurePage() {
   const handleCloseSession = async () => {
     if (!activeSession) return;
 
+    if (closeRefusal !== null) {
+      setRefusedCloseMessage(closeRefusal);
+      return;
+    }
+
+    setRefusedCloseMessage(null);
+
     await requestCloseSession(
       {
         efectivo_ves: physicalCount.efectivo_ves,
@@ -208,7 +239,8 @@ export default function CashClosurePage() {
           </button>
           <button
             onClick={handleCloseSession}
-            disabled={!activeSession || isSubmitting}
+            disabled={!activeSession || isSubmitting || closeBlocked}
+            title={closeRefusal ?? undefined}
             className="flex-1 sm:flex-none flex items-center justify-center gap-2 bg-[#0057FF] hover:bg-[#004cd4] text-white px-6 py-3 rounded-2xl font-bold transition-all shadow-lg shadow-blue-200 active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed"
           >
             <HiOutlineLockClosed className="text-xl" />
@@ -219,6 +251,15 @@ export default function CashClosurePage() {
 
       {/* S4: sin red no se cierra. El cartel explica el motivo y la salida. */}
       <OfflineCloseGate onRetry={handleCloseSession} />
+
+      {refusedCloseMessage && (
+        <div
+          role="alert"
+          className="max-w-6xl mx-auto mb-6 px-4 py-3 bg-amber-50 border border-amber-200 rounded-2xl"
+        >
+          <span className="text-xs font-bold text-amber-800">{refusedCloseMessage}</span>
+        </div>
+      )}
 
       {errorMessage && (
         <div className="max-w-6xl mx-auto mb-6 px-4 py-3 bg-red-50 border border-red-100 rounded-2xl flex items-center justify-between">
@@ -588,7 +629,8 @@ export default function CashClosurePage() {
           <button
             type="button"
             onClick={handleCloseSession}
-            disabled={!activeSession || isSubmitting}
+            disabled={!activeSession || isSubmitting || closeBlocked}
+            title={closeRefusal ?? undefined}
             className="flex flex-col items-center justify-center rounded-2xl bg-[#0057FF] px-4 text-white transition-colors active:bg-[#0046CC] disabled:bg-slate-300 disabled:text-slate-500"
           >
             <span className="text-sm font-black leading-tight">

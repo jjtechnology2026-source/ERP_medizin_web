@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { enqueue, nextRunnable } from "../outbox/engine.ts";
 import { construirPayloadZ } from "../z-report.ts";
 import { openBaseDePrueba } from "./testing.mjs";
-import { enqueueZReport } from "./z-pending.ts";
+import { enqueueZReport, upsertZReport, zIdempotencyKey } from "./z-pending.ts";
 
 // Z pendiente en el outbox (S15, C9 / §10 de `pos-offline-desktop.md`).
 //
@@ -108,4 +108,81 @@ test("el Z encolado queda FIFO detras de las ventas (§7.1)", async (t) => {
   const primera = nextRunnable(driver, T0);
   assert.equal(primera.seq, venta1.seq);
   assert.equal(primera.kind, "order.created");
+});
+
+// S15/T27: la captura de la maquina y el registro posterior del mismo Z son UNA
+// sola fila. El registro actualiza el payload (conserva la lectura) sin duplicar.
+test("upsertZReport combina la captura y el registro en una sola fila (S15, T27)", async (t) => {
+  const driver = await openBaseDePrueba(t, "z-pending-upsert");
+
+  const captura = upsertZReport(
+    driver,
+    entradaZ({ lecturaMaquina: { total: 100, exento: 0, base: 100, iva: 0 } }),
+    { now: T0 },
+  );
+  const registro = upsertZReport(
+    driver,
+    entradaZ({
+      lecturaMaquina: { total: 100, exento: 0, base: 100, iva: 0, doc_to: "10" },
+      totales: { total: 100 },
+    }),
+    { now: "2026-01-01T10:01:00.000Z" },
+  );
+
+  assert.equal(registro.seq, captura.seq);
+  assert.equal(driver.get("SELECT count(*) AS total FROM outbox").total, 1);
+  assert.deepEqual(registro.payload.capturaMaquina.maquina, {
+    total: 100,
+    exento: 0,
+    base: 100,
+    iva: 0,
+    doc_to: "10",
+  });
+  assert.equal(registro.payload.registro.origen, "maquina_fiscal");
+});
+
+// S15/T27: la clave de idempotencia distingue el origen: dos Z del mismo turno y
+// fecha con el mismo numero pero de origenes distintos no se pisan.
+test("zIdempotencyKey separa los origenes (S15, T27)", () => {
+  const pos80 = zIdempotencyKey(entradaZ({ modo: "pos80", lecturaMaquina: null }));
+  const libro = zIdempotencyKey(entradaZ({ modo: "libro", lecturaMaquina: null }));
+  const igual = zIdempotencyKey(entradaZ({ modo: "pos80", lecturaMaquina: null }));
+
+  assert.equal(pos80, igual);
+  assert.notEqual(pos80, libro);
+});
+
+// §7.1/T27: el Z espera a las ventas y el cierre espera al Z. Un Z con dependencia
+// de la ultima venta no sale antes aunque la venta este en backoff.
+test("el Z con dependsOn no se adelanta a la venta pendiente (T27, §7.1)", async (t) => {
+  const driver = await openBaseDePrueba(t, "z-pending-depende");
+  const venta = enqueue(driver, {
+    kind: "order.created",
+    entityId: "ORD-0001",
+    payload: { id: "ORD-0001" },
+    idempotencyKey: "ORD-0001",
+    now: T0,
+  });
+  const z = enqueueZReport(driver, entradaZ(), { now: T0, dependsOn: venta.seq });
+  const cierre = enqueue(driver, {
+    kind: "cierre",
+    entityId: "SES-1",
+    payload: { sesion_caja_id: "SES-1" },
+    idempotencyKey: "cierre:SES-1",
+    now: T0,
+    dependsOn: z.seq,
+  });
+
+  // La venta en backoff no habilita al Z ni al cierre.
+  driver.run(
+    "UPDATE outbox SET state = 'failed', next_attempt_at = '2026-01-01T12:00:00.000Z' WHERE seq = ?",
+    [venta.seq],
+  );
+  assert.equal(nextRunnable(driver, T0), null);
+
+  driver.run("UPDATE outbox SET state = 'done' WHERE seq = ?", [venta.seq]);
+  assert.equal(nextRunnable(driver, T0).kind, "z.report");
+
+  driver.run("UPDATE outbox SET state = 'done' WHERE seq = ?", [z.seq]);
+  assert.equal(nextRunnable(driver, T0).seq, cierre.seq);
 });

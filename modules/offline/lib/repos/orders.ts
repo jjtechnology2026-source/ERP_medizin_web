@@ -23,7 +23,13 @@ export type LocalOrderStatus =
   | "synced"
   | "synced_incident"
   | "conflict"
-  | "rejected";
+  | "rejected"
+  /**
+   * Estado terminal de una venta en conflicto que ya existe en el backend y fue
+   * acreditada con una nota de credito (T27/S24). No vuelve a sincronizarse y
+   * `completarVenta`/`sustituirLinea` la siguen rechazando por `tieneDevolucion`.
+   */
+  | "refunded";
 
 export const LOCAL_ORDER_STATUSES: readonly LocalOrderStatus[] = [
   "draft",
@@ -33,6 +39,7 @@ export const LOCAL_ORDER_STATUSES: readonly LocalOrderStatus[] = [
   "synced_incident",
   "conflict",
   "rejected",
+  "refunded",
 ];
 
 export interface LocalOrderItemInput {

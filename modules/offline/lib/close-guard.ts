@@ -116,6 +116,19 @@ export function canClose(
  * Texto de cada razon para el cajero. Sin jerga: el que cierra la caja no sabe que
  * es un outbox, y "pendiente de sincronizar" es lo que ya vio en el indicador.
  */
+/**
+ * Texto de rechazo del cierre para la accion de la pantalla: `null` si el turno
+ * se puede cerrar; si no, las razones exactas en el orden de §11. La pantalla de
+ * cierre deshabilita el boton y usa este mismo texto al intentar cerrar.
+ */
+export function closeRefusalMessage(verdict: CloseGuardResult): string | null {
+  if (verdict.canClose) {
+    return null;
+  }
+
+  return verdict.reasons.map((razon) => CLOSE_REASON_LABELS[razon]).join(" ");
+}
+
 export const CLOSE_REASON_LABELS: Record<CloseBlockReason, string> = {
   pending: "Hay operaciones del turno sin sincronizar: se suben antes de cerrar.",
   "uncounted-negatives": "Hay lotes con stock negativo sin conteo físico: se cuentan antes de cerrar.",
