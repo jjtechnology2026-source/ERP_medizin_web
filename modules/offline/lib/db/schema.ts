@@ -277,4 +277,20 @@ CREATE TABLE sale_intent (
 );
 `,
   },
+  {
+    version: 6,
+    name: "reloj-y-terminal",
+    // S27/H1: cada chequeo local del lease anota la hora mas alta vista y avanza
+    // un contador monotono; si el reloj del equipo se atrasa respecto de esa
+    // marca, el turno falla cerrado. `terminal_id` ata el lease a la terminal que
+    // lo emitio.
+    // S27/H2: `hostname` ata la identidad local de la terminal a la maquina que
+    // la registro (una base copiada a otra PC no verifica el lease).
+    sql: `
+ALTER TABLE session_lease ADD COLUMN terminal_id TEXT NOT NULL DEFAULT '';
+ALTER TABLE session_lease ADD COLUMN highest_time_seen TEXT NOT NULL DEFAULT '';
+ALTER TABLE session_lease ADD COLUMN clock_checks INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE terminal ADD COLUMN hostname TEXT NOT NULL DEFAULT '';
+`,
+  },
 ];

@@ -5,6 +5,7 @@ import { useCurrencyStore } from "@/modules/core/store/currency.store";
 import { resolveAuthorizedCajaId } from "@/modules/cash-register/lib/cash-session-binding";
 import SessionMetrics from "@/modules/cash-register/components/SessionMetrics";
 import OfflinePendingPanel from "@/modules/offline/components/OfflinePendingPanel";
+import OfflineStartupBlocker from "@/modules/offline/components/OfflineStartupBlocker";
 import { useRouter } from "next/navigation";
 import { 
   HiOutlineCash, 
@@ -83,6 +84,10 @@ export default function CashierSessionCard() {
           </button>
         </div>
       </div>
+
+      {/* Bloqueo de arranque robusto del POS offline (S26/S27: base en solo
+          lectura B7 y comprobante sin venta B2). En la web no monta nada. */}
+      <OfflineStartupBlocker />
 
       {/* Atadura caja↔terminal (P2 cash-session-attribution) */}
       {boundCajaId ? (

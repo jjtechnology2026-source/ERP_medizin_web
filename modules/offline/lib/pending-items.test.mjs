@@ -135,15 +135,22 @@ test("las filas conservan estado, comprobante y lineas para las salidas legales 
 /* Permiso de la bandeja (H4)                                          */
 /* ------------------------------------------------------------------ */
 
-// H4: un agente sin permiso no abre la bandeja. Solo supervisor resuelve.
-test("la bandeja exige permiso de caja: el vendedor no la abre (H4)", () => {
+// H4/S27: un agente sin permiso no abre la bandeja. Solo el permiso de caja y el
+// rol de supervisor resuelven conflictos; los permisos administrativos o
+// contables NO alcanzan.
+test("la bandeja exige permiso de caja o de supervisor: el vendedor no la abre (H4)", () => {
   assert.equal(canOpenTray(["accounting.cash"]), true);
   assert.equal(canOpenTray(["ACCOUNTING.CASH"]), true);
   assert.equal(canOpenTray([" accounting.cash "]), true);
-  // Los permisos de administracion que ya existen en este repo tambien mandan.
-  assert.equal(canOpenTray(["contable"]), true);
-  assert.equal(canOpenTray(["admin"]), true);
-  assert.equal(canOpenTray(["administrativo"]), true);
+  assert.equal(canOpenTray(["supervisor"]), true);
+  assert.equal(canOpenTray(["SUPERVISOR"]), true);
+  assert.equal(canOpenTray([" supervisor "]), true);
+
+  // Los permisos administrativos y contables no son de quien resuelve caja.
+  assert.equal(canOpenTray(["contable"]), false);
+  assert.equal(canOpenTray(["admin"]), false);
+  assert.equal(canOpenTray(["administrativo"]), false);
+  assert.equal(canOpenTray(["admin", "administrativo", "contable"]), false);
 
   assert.equal(canOpenTray([]), false);
   assert.equal(canOpenTray(["vendedor"]), false);
@@ -167,7 +174,8 @@ test("los permisos de la sesion salen del token en la forma que espera la bandej
   assert.equal(canOpenTray(permitsFromSession({ id: "agente-1", permits: [] })), false);
   assert.deepEqual(permitsFromSession({ id: "agente-1" }), []);
   assert.deepEqual(permitsFromSession({ permits: "accounting.cash" }), []);
-  assert.deepEqual(permitsFromSession({ permits: [42, null, "admin"] }), ["admin"]);
+  assert.deepEqual(permitsFromSession({ permits: [42, null, "supervisor"] }), ["supervisor"]);
+  assert.equal(canOpenTray(permitsFromSession({ permits: ["admin"] })), false);
   assert.deepEqual(permitsFromSession(null), []);
   assert.deepEqual(permitsFromSession(undefined), []);
 });

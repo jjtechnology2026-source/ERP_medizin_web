@@ -101,6 +101,17 @@ export interface OfflineStatus {
   readOnly?: OfflineReadOnlyInfo | null;
   /** Comprobante impreso sin venta registrada (B2), o `null` si no hay. */
   saleIntent?: OfflineSaleIntentInfo | null;
+  /** Ancla de confianza de la clave del lease (S27/H2). */
+  leaseTrust?: OfflineLeaseTrust | null;
+}
+
+/**
+ * De donde salio la clave publica que verifica el lease (S27/H2).
+ * `degraded: true` = solo la copia editable de la base (o ninguna).
+ */
+export interface OfflineLeaseTrust {
+  source: "env" | "file" | "db" | "none";
+  degraded: boolean;
 }
 
 export interface OfflineStatusView {
@@ -125,6 +136,8 @@ export interface OfflineTraySnapshot {
   readOnly?: OfflineReadOnlyInfo | null;
   /** Intencion de venta sin resolver (B2), o `null`. */
   saleIntent?: OfflineSaleIntentInfo | null;
+  /** Ancla de confianza de la clave del lease (S27/H2). */
+  leaseTrust?: OfflineLeaseTrust;
   /** La lectura de la cola fallo (base danada): el snapshot viene vacio y lo dice. */
   readError?: string;
 }
@@ -428,6 +441,7 @@ export function mergeTraySnapshot(status: OfflineStatus, snapshot: OfflineTraySn
     // viajan con el snapshot: es el sidecar el que los conoce.
     readOnly: snapshot.readOnly ?? null,
     saleIntent: snapshot.saleIntent ?? null,
+    leaseTrust: snapshot.leaseTrust ?? status.leaseTrust ?? null,
     counts: {
       pending: assertContador(snapshot.counts.pending, "pending"),
       conflicts: assertContador(snapshot.counts.conflicts, "conflicts"),

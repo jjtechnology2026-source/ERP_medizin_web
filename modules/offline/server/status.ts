@@ -16,6 +16,7 @@ import type {
   OfflineTraySnapshot,
 } from "../lib/offline-status.ts";
 import { offlineReadOnly } from "./store.ts";
+import { describeLeaseTrust } from "./trust-anchor.ts";
 
 /**
  * Estados de `order_local` que la bandeja muestra.
@@ -97,6 +98,7 @@ export function readTraySnapshot(driver: SqlDriver): OfflineTraySnapshot {
       counts: { pending: 0, conflicts: 0, incidents: 0, zPending: 0, uncountedNegatives: 0 },
       readOnly,
       saleIntent: null,
+      leaseTrust: describeLeaseTrust(driver),
       readError: error instanceof Error ? error.message : String(error),
     };
   }
@@ -166,6 +168,9 @@ function leerCola(driver: SqlDriver, readOnly: OfflineTraySnapshot["readOnly"]):
     // S26/B2: una venta impresa que no llego a guardarse queda como intencion
     // viva; el snapshot la expone para que la UI muestre el aviso de reconciliación.
     saleIntent: loadSaleIntent(driver),
+    // S27/H2: de donde salio la clave publica que verifica el lease. Si es la
+    // copia editable de la base, el ancla esta degradada y el snapshot lo dice.
+    leaseTrust: describeLeaseTrust(driver),
   };
 }
 

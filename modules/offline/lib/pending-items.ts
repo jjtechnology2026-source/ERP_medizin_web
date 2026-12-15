@@ -126,17 +126,19 @@ export const LEGAL_EXITS: readonly LegalExit[] = [
 ];
 
 /**
- * Permisos que abren la bandeja (H4: un agente sin permiso no la abre; solo un
- * supervisor resuelve conflictos).
+ * Permisos que abren la bandeja (H4/S27: un agente sin permiso no la abre; solo
+ * un supervisor resuelve conflictos).
  *
- * `accounting.cash` es el permiso que nombra la especificacion. Mientras el lease
- * offline no emita su whitelist (T13), tambien mandan los permisos de administracion
- * que ya existen en este repo: si no, hoy nadie podria abrir la bandeja.
+ * La lista es acotada a proposito:
+ * - `accounting.cash`: el permiso de caja que nombra la especificacion.
+ * - `supervisor`: el rol explicito con el que este repo y el backend nombran a
+ *   quien aprueba y audita la operacion de caja.
  *
- * TODO(T13): dejar solo `accounting.cash` cuando el lease emita los permisos
- * offline, sin tocar los componentes.
+ * Quedan afuera los permisos administrativos y contables (`admin`,
+ * `administrativo`, `contable`): no son de quien resuelve un conflicto de caja.
+ * Las salidas siguen exigiendo el PIN del agente que llama (S18/H4, sin cambios).
  */
-const TRAY_PERMITS: readonly string[] = ["accounting.cash", "admin", "administrativo", "contable"];
+const TRAY_PERMITS: readonly string[] = ["accounting.cash", "supervisor"];
 
 export function canOpenTray(permits: readonly string[] | null | undefined): boolean {
   if (!Array.isArray(permits)) {

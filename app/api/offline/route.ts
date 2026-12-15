@@ -603,7 +603,7 @@ interface SalidaBandejaRequest {
 async function resolverSalidaBandeja(request: SalidaBandejaRequest): Promise<NextResponse> {
   const baseUrl = (process.env.NEXT_PUBLIC_API_URL ?? "").trim();
 
-  const [{ getOfflineDriver }, { handleOfflineRequest }, { leaseAllowsOffline }, { createAxiosForwarder }] =
+  const [{ getOfflineDriver }, { handleOfflineRequest }, { leaseGate }, { createAxiosForwarder }] =
     await Promise.all([
       import("@/modules/offline/server/store.ts"),
       import("@/modules/offline/server/dispatch.ts"),
@@ -614,14 +614,13 @@ async function resolverSalidaBandeja(request: SalidaBandejaRequest): Promise<Nex
   const driver = await getOfflineDriver();
   const now = new Date().toISOString();
 
-  if (!leaseAllowsOffline(driver, now)) {
+  // S27: el portero del lease devuelve el codigo y el mensaje exactos (turno
+  // ausente o vencido, reloj manipulado, lease de otra terminal o farmacia).
+  const gate = leaseGate(driver, now);
+
+  if (!gate.ok) {
     return NextResponse.json(
-      {
-        success: false,
-        offline: true,
-        code: "NO_SESSION",
-        message: "No hay turno offline vigente: se necesita internet para abrir caja",
-      },
+      { success: false, offline: true, code: gate.code, message: gate.message },
       { status: 409 },
     );
   }
@@ -687,16 +686,12 @@ async function resolverLocal(request: LocalRequest): Promise<NextResponse> {
       );
     }
 
-    const { leaseAllowsOffline } = await import("@/modules/offline/server/lease.ts");
+    const { leaseGate } = await import("@/modules/offline/server/lease.ts");
+    const gate = leaseGate(driver, new Date().toISOString());
 
-    if (!leaseAllowsOffline(driver, new Date().toISOString())) {
+    if (!gate.ok) {
       return NextResponse.json(
-        {
-          success: false,
-          offline: true,
-          code: "NO_SESSION",
-          message: "No hay turno offline vigente: se necesita internet para abrir caja",
-        },
+        { success: false, offline: true, code: gate.code, message: gate.message },
         { status: 409 },
       );
     }

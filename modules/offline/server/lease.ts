@@ -1,28 +1,61 @@
-// Emision y exigencia del permiso de turno (S3, S4, S6 / casos A1, A4, H1, H2
-// de `odd/tasks/pos-offline-desktop.md`).
+// Emision y exigencia del permiso de turno (S3, S4, S6, S27 / casos A1, A4, H1,
+// H2 de `odd/tasks/pos-offline-desktop.md`).
 //
 // Abrir caja exige internet: ahi el backend firma el lease con ed25519. El POS
 // verifica la firma y lo guarda; desde ese momento puede vender sin red hasta
 // que el lease venza. Sin lease verificable no hay venta offline: es la guarda
 // que impide un turno sin dueno.
+//
+// S27/H1: cada verificacion local anota el chequeo (`recordLeaseClockCheck`), que
+// avanza el contador monotono y la hora mas alta vista y falla cerrado si el
+// reloj del equipo va hacia atras.
+// S27/H2: el lease se exige contra la identidad local de la terminal (fila de
+// `terminal`, escrita al emitir: id, farmacia y nombre de la maquina), y la clave
+// publica sale de un ancla externa a la base cuando existe
+// (`server/trust-anchor.ts`).
 
-import { hostname } from "node:os";
 import type { SqlDriver } from "../lib/db/driver.ts";
 import type { Forwarder } from "./forward.ts";
 import { getMeta, RATE_META_KEY, setMeta } from "../lib/repos/meta.ts";
 import {
+  CLOCK_TAMPERED_CODE,
+  CLOCK_TAMPERED_MESSAGE,
+  LEASE_PHARMACY_MISMATCH_CODE,
+  LEASE_PHARMACY_MISMATCH_MESSAGE,
+  LEASE_TERMINAL_MISMATCH_CODE,
+  LEASE_TERMINAL_MISMATCH_MESSAGE,
   isLeaseUsable,
   loadLease,
+  recordLeaseClockCheck,
   recordServerTimeSeen,
   saveLease,
   type OfflineLease,
 } from "../lib/repos/lease.ts";
+import {
+  currentMachineName,
+  loadLocalTerminal,
+  resolveLocalTerminalId,
+  saveLocalTerminal,
+} from "../lib/repos/terminal.ts";
 import { setAgentPinVerifier } from "../lib/repos/agent-cache.ts";
 import { refreshCatalog } from "./catalog-sync.ts";
 import { verifyLeaseSignature } from "./lease-verify.ts";
+import { PUBKEY_META_KEY, resolveLeaseTrustAnchor } from "./trust-anchor.ts";
 
-const PUBKEY_KEY = "lease_pubkey";
 const PAYLOAD_KEY = "lease_payload";
+
+/** Codigo del rechazo cuando no hay turno offline vigente. */
+export const NO_SESSION_CODE = "NO_SESSION";
+export const NO_SESSION_MESSAGE =
+  "No hay turno offline vigente: se necesita internet para abrir caja";
+
+/** Codigo del rechazo cuando el permiso no verifica en esta terminal (H2). */
+export const LEASE_INVALID_CODE = "LEASE_INVALID";
+export const LEASE_INVALID_MESSAGE =
+  "El permiso de turno no es válido en esta terminal (firma no verificada): no se puede operar sin internet. Abre un turno nuevo con internet en esta terminal.";
+
+/** Codigo del rechazo cuando la base local no deja verificar el turno. */
+export const LEASE_UNVERIFIABLE_CODE = "LEASE_UNVERIFIABLE";
 
 export interface IssueLeaseInput {
   sesionCajaId: string;
@@ -42,6 +75,8 @@ interface LeasePayload {
   caja_id?: string;
   agent_id?: string;
   pharmacy_id?: string;
+  terminal_id?: string;
+  group_id?: string;
   agent_pin_verifier?: unknown;
   issued_at?: string;
   expires_at?: string;
@@ -54,17 +89,17 @@ function s(value: unknown): string {
 }
 
 /**
- * Pide la clave publica (una vez, queda en `meta`), pide el lease al backend,
- * verifica la firma y lo guarda.
+ * Pide el lease al backend, verifica la firma con el ancla de confianza y lo
+ * guarda junto con la identidad local de la terminal.
  */
 export async function issueLease(
   driver: SqlDriver,
   forwarder: Forwarder,
   input: IssueLeaseInput,
 ): Promise<IssueLeaseResult> {
-  let pubkey = getMeta(driver, PUBKEY_KEY);
+  let pubkey = resolveLeaseTrustAnchor(driver);
 
-  if (!pubkey) {
+  if (pubkey === null) {
     const respuesta = await forwarder.forward({
       url: "/admin/sesiones/lease-pubkey",
       method: "GET",
@@ -80,22 +115,25 @@ export async function issueLease(
     }
 
     const cuerpo = respuesta.body as { publicKey?: unknown } | null;
-    pubkey = s(cuerpo?.publicKey);
+    const recibida = s(cuerpo?.publicKey);
 
-    if (pubkey === "") {
+    if (recibida === "") {
       return { ok: false, code: "NOT_CONFIGURED", message: "el backend no devolvio clave publica" };
     }
 
-    setMeta(driver, PUBKEY_KEY, pubkey);
+    setMeta(driver, PUBKEY_META_KEY, recibida);
+    pubkey = { key: recibida, source: "db", degraded: true };
   }
+
+  // D8/S27: la terminal local es lo que se manda al backend y queda persistido
+  // como identidad propia. Si no viene explicita: entorno del equipo o hostname.
+  const localTerminalId = resolveLocalTerminalId(input.terminalId);
 
   const creado = await forwarder.forward({
     url: `/admin/sesiones/${encodeURIComponent(input.sesionCajaId)}/lease`,
     method: "POST",
     data: {
-      // D8: si el POS no manda terminal, se usa el nombre del equipo: el lease
-      // tiene que quedar atado a algo concreto para poder auditar despues.
-      terminal_id: input.terminalId ?? hostname(),
+      terminal_id: localTerminalId,
       max_offline_hours: input.maxOfflineHours ?? null,
     },
     headers: input.headers,
@@ -112,8 +150,29 @@ export async function issueLease(
   const payload = (creado.body ?? {}) as LeasePayload;
 
   // La firma cubre el objeto completo tal como lo devolvio el backend.
-  if (!verifyLeaseSignature(payload as Record<string, unknown>, pubkey)) {
+  if (!verifyLeaseSignature(payload as Record<string, unknown>, pubkey.key)) {
     return { ok: false, code: "BAD_LEASE", message: "la firma del permiso no verifica" };
+  }
+
+  const pharmacyId = s(payload.pharmacy_id).trim();
+  const terminalId = s(payload.terminal_id).trim();
+
+  // S27/H2: un permiso sin terminal o sin farmacia no queda atado a nada y no se
+  // acepta. Tampoco se acepta uno que el backend ato a otra terminal.
+  if (terminalId === "" || pharmacyId === "") {
+    return {
+      ok: false,
+      code: "BAD_LEASE",
+      message: "el permiso no esta atado a una terminal y una farmacia",
+    };
+  }
+
+  if (terminalId !== localTerminalId) {
+    return {
+      ok: false,
+      code: "BAD_LEASE",
+      message: "el permiso quedo atado a otra terminal que la local",
+    };
   }
 
   const sesionCajaId = s(payload.sesion_caja_id) || input.sesionCajaId;
@@ -123,7 +182,8 @@ export async function issueLease(
     sesionCajaId,
     cajaId: s(payload.caja_id),
     agentId: s(payload.agent_id),
-    pharmacyId: s(payload.pharmacy_id),
+    pharmacyId,
+    terminalId,
     serieFiscal: null,
     openedAt: issuedAt,
     expiresAt: s(payload.expires_at),
@@ -133,10 +193,26 @@ export async function issueLease(
     status: "open",
     saldoTeoricoApertura: 0,
     serverTimeSeen: issuedAt,
+    // H1: la marca del reloj arranca en la hora firmada por el backend.
+    highestTimeSeen: issuedAt,
+    clockChecks: 0,
   };
 
   saveLease(driver, lease);
   setMeta(driver, PAYLOAD_KEY, JSON.stringify(payload));
+
+  // S27/H2: identidad local de la terminal y de la maquina que abrio el turno.
+  // El lease solo verifica contra esta fila; una base copiada a otra PC o con
+  // otro id de terminal no verifica.
+  saveLocalTerminal(driver, {
+    id: localTerminalId,
+    pharmacyId,
+    groupId: s(payload.group_id),
+    cajaId: lease.cajaId,
+    fiscalSerie: null,
+    hostname: currentMachineName(),
+    createdAt: issuedAt,
+  });
 
   // S18: el verificador PBKDF2 del PIN viene dentro del payload firmado. Se
   // guarda en el agente del lease (o se limpia si el agente no tiene PIN) para
@@ -242,31 +318,134 @@ function fechaValor(nowIso: string): string {
   return fecha.toISOString().slice(0, 10);
 }
 
+/** Resultado del portero del lease: siempre con codigo y mensaje para el cajero. */
+export interface LeaseGateResult {
+  ok: boolean;
+  code: string;
+  message: string;
+}
+
+function sinTurno(): LeaseGateResult {
+  return { ok: false, code: NO_SESSION_CODE, message: NO_SESSION_MESSAGE };
+}
+
+function permisoInvalido(): LeaseGateResult {
+  return { ok: false, code: LEASE_INVALID_CODE, message: LEASE_INVALID_MESSAGE };
+}
+
+/**
+ * Portero unico del lease: `true` solo si el turno tiene un permiso vigente,
+ * firmado con el ancla de confianza, atado a esta terminal y farmacia y con el
+ * reloj del equipo coherente con la ultima hora observada.
+ *
+ * Cualquier duda devuelve `false` con su codigo y mensaje en espanol (A1, A4,
+ * H1, H2, S27). En cada llamada se anota el chequeo local (`clock_checks` y
+ * `highest_time_seen`), no solo al emitir.
+ */
+export function leaseGate(
+  driver: SqlDriver,
+  nowIso: string,
+  sesionCajaId?: string,
+): LeaseGateResult {
+  const lease = loadLease(driver, sesionCajaId);
+
+  if (lease === null) {
+    return sinTurno();
+  }
+
+  // H1: el reloj primero. Cada chequeo local avanza el contador monotono y la
+  // hora mas alta vista; ir hacia atras falla cerrado.
+  let reloj;
+  try {
+    reloj = recordLeaseClockCheck(driver, nowIso, lease.sesionCajaId);
+  } catch (error) {
+    return {
+      ok: false,
+      code: LEASE_UNVERIFIABLE_CODE,
+      message: `No se pudo verificar el turno offline en la base local: ${
+        error instanceof Error ? error.message : String(error)
+      }`,
+    };
+  }
+
+  if (reloj === null) {
+    return sinTurno();
+  }
+
+  if (!reloj.ok) {
+    return {
+      ok: false,
+      code: reloj.code ?? CLOCK_TAMPERED_CODE,
+      message: reloj.message ?? CLOCK_TAMPERED_MESSAGE,
+    };
+  }
+
+  // H2: el lease tiene que pertenecer a esta terminal y a esta farmacia. La
+  // identidad local incluye el nombre de la maquina: una base copiada a otra PC
+  // no verifica.
+  const local = loadLocalTerminal(driver);
+
+  if (
+    local === null ||
+    lease.terminalId === "" ||
+    lease.terminalId !== local.id ||
+    local.hostname !== currentMachineName()
+  ) {
+    return {
+      ok: false,
+      code: LEASE_TERMINAL_MISMATCH_CODE,
+      message: LEASE_TERMINAL_MISMATCH_MESSAGE,
+    };
+  }
+
+  if (lease.pharmacyId === "" || lease.pharmacyId !== local.pharmacyId) {
+    return {
+      ok: false,
+      code: LEASE_PHARMACY_MISMATCH_CODE,
+      message: LEASE_PHARMACY_MISMATCH_MESSAGE,
+    };
+  }
+
+  // H2: la firma se verifica con el ancla externa cuando existe; la copia en la
+  // base es solo el respaldo degradado.
+  const ancla = resolveLeaseTrustAnchor(driver);
+  const payload = getMeta(driver, PAYLOAD_KEY);
+
+  if (ancla === null || payload === null) {
+    return permisoInvalido();
+  }
+
+  let firmaValida = false;
+
+  try {
+    firmaValida = verifyLeaseSignature(
+      JSON.parse(payload) as Record<string, unknown>,
+      ancla.key,
+    );
+  } catch {
+    firmaValida = false;
+  }
+
+  if (!firmaValida) {
+    return permisoInvalido();
+  }
+
+  if (!isLeaseUsable(lease, nowIso)) {
+    return sinTurno();
+  }
+
+  return { ok: true, code: "OK", message: "" };
+}
+
 /**
  * `true` solo si el turno tiene un permiso vigente, con firma valida y sin
  * vencer. Cualquier duda devuelve `false`: sin lease verificado no se vende
- * offline (A1, A4, H2).
+ * offline (A1, A4, H2). Para el codigo y el mensaje explicitos usar `leaseGate`.
  */
 export function leaseAllowsOffline(
   driver: SqlDriver,
   nowIso: string,
   sesionCajaId?: string,
 ): boolean {
-  const lease = loadLease(driver, sesionCajaId);
-
-  if (lease === null || !isLeaseUsable(lease, nowIso)) return false;
-
-  const pubkey = getMeta(driver, PUBKEY_KEY);
-  const payload = getMeta(driver, PAYLOAD_KEY);
-
-  if (!pubkey || !payload) return false;
-
-  try {
-    return verifyLeaseSignature(
-      JSON.parse(payload) as Record<string, unknown>,
-      pubkey,
-    );
-  } catch {
-    return false;
-  }
+  return leaseGate(driver, nowIso, sesionCajaId).ok;
 }
