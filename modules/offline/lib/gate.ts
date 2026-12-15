@@ -36,6 +36,18 @@ export const TRAY_SUBSTITUTE_PATH = "/offline/tray/substitute";
 /** Ruta local reservada: Anular con devolucion (nota de credito online, D5/D6). */
 export const TRAY_REFUND_PATH = "/offline/tray/anular-devolucion";
 
+/** Ruta local reservada: anota la intencion de venta ANTES de imprimir (S26/B2). */
+export const SALE_INTENT_PATH = "/offline/sale-intent";
+
+/** Ruta local reservada: limpia la intencion cuando la venta se guardo o se cancelo. */
+export const SALE_INTENT_CLEAR_PATH = "/offline/sale-intent/clear";
+
+/** Ruta local reservada: enlaza el comprobante impreso con la venta ya guardada. */
+export const SALE_INTENT_LINK_PATH = "/offline/sale-intent/link";
+
+/** Ruta local reservada: descarta el comprobante pendiente con un motivo auditado. */
+export const SALE_INTENT_DISCARD_PATH = "/offline/sale-intent/discard";
+
 export type GateRoute = "backend" | "local" | "queue" | "unsupported";
 
 export interface GateInput {
@@ -66,7 +78,11 @@ export type LocalHandler =
         | "z.captura"
         | "tray.complete"
         | "tray.substitute"
-        | "tray.refund";
+        | "tray.refund"
+        | "intent.open"
+        | "intent.clear"
+        | "intent.link"
+        | "intent.discard";
       write: boolean;
     }
   | { kind: "catalog" | "session" | "rate"; write: false };
@@ -155,6 +171,16 @@ export function localHandlerFor(path: string): LocalHandler | null {
       return { kind: "tray.substitute", write: true };
     case "/offline/tray/anular-devolucion":
       return { kind: "tray.refund", write: true };
+    case "/offline/sale-intent":
+      // S26/B2/D11: la intencion de venta se escribe antes de imprimir. Es una
+      // escritura local (SQLite) y por eso pasa por la misma guarda de la base.
+      return { kind: "intent.open", write: true };
+    case "/offline/sale-intent/clear":
+      return { kind: "intent.clear", write: true };
+    case "/offline/sale-intent/link":
+      return { kind: "intent.link", write: true };
+    case "/offline/sale-intent/discard":
+      return { kind: "intent.discard", write: true };
     default:
       if (Z_CAPTURE_PATH.test(normalizado)) {
         return { kind: "z.captura", write: true };

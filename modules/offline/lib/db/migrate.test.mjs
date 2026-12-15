@@ -1,6 +1,4 @@
 import test from "node:test";
-
-const ESQUEMA_ACTUAL = 4;
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -8,7 +6,11 @@ import { join } from "node:path";
 
 import { openSqliteDriver } from "./driver.ts";
 import { MIGRATIONS } from "./schema.ts";
-import { migrate } from "./migrate.ts";
+import { latestSchemaVersion, migrate } from "./migrate.ts";
+
+// La version que conoce este build: se deriva de las migraciones para que agregar
+// una no obligue a editar la prueba (y no quede mintiendo).
+const ESQUEMA_ACTUAL = latestSchemaVersion();
 
 // Migraciones de la base local (casos F3, F4 y B1 de
 // `odd/tasks/pos-offline-desktop.md`). El sidecar llama a `migrate()` en cada

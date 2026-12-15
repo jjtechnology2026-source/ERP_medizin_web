@@ -260,4 +260,21 @@ ALTER TABLE product_cache ADD COLUMN controlled INTEGER;
 ALTER TABLE order_local ADD COLUMN negative_stock INTEGER NOT NULL DEFAULT 0;
 `,
   },
+  {
+    version: 5,
+    name: "intencion-venta",
+    // S26/B2: intencion de venta escrita ANTES de imprimir el ticket. Si el
+    // proceso muere entre imprimir y persistir, la fila queda viva y al arrancar
+    // la terminal bloquea ventas nuevas hasta reconciliar el comprobante
+    // (enlazarlo a la venta guardada o descartarlo con un motivo auditado).
+    // Mientras exista una intencion sin resolver no se cobra otra venta, asi que
+    // la tabla tiene a lo sumo una fila viva por terminal.
+    sql: `
+CREATE TABLE sale_intent (
+  order_id TEXT PRIMARY KEY,
+  agent_id TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+`,
+  },
 ];

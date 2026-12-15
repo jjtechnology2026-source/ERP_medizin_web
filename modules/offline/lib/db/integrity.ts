@@ -6,7 +6,10 @@
 // cualquier migracion se hace un respaldo, y si la migracion falla se vuelve a
 // ese archivo (F3).
 
+import { copyFileSync } from "node:fs";
+
 import type { SqlDriver } from "./driver.ts";
+import { openSqliteDriver } from "./driver.ts";
 
 export interface IntegrityReport {
   ok: boolean;
@@ -75,4 +78,44 @@ export function backupBeforeMigrate(
       `No se pudo respaldar la base local (version ${fromVersion}) en ${targetPath}: ${reason}`,
     );
   }
+}
+
+/**
+ * Verifica el respaldo recien escrito (F3): lo vuelve a abrir con el driver real
+ * y le corre `integrity_check`. Un respaldo que no se puede leer no es un
+ * respaldo, y migrar encima de el deja la terminal sin red de seguridad.
+ *
+ * No lanza: un archivo roto se reporta como `ok: false` con el motivo.
+ */
+export async function verifyBackupFile(targetPath: string): Promise<IntegrityReport> {
+  try {
+    const copia = await openSqliteDriver(targetPath);
+
+    try {
+      return checkIntegrity(copia);
+    } finally {
+      copia.close();
+    }
+  } catch (error) {
+    return {
+      ok: false,
+      details: [error instanceof Error ? error.message : String(error)],
+    };
+  }
+}
+
+/**
+ * Devuelve el respaldo verificado al lugar de la base (F3).
+ *
+ * El llamador cierra primero la conexion abierta: con una sola conexion por
+ * proceso (el sidecar es el unico escritor, §4.2), al cerrarla SQLite ya consolido
+ * el WAL, asi que copiar el archivo alcanza para dejar la base exactamente como
+ * estaba antes de migrar.
+ */
+export function restoreBackupFile(backupPath: string, dbPath: string): void {
+  if (backupPath.trim() === "" || dbPath.trim() === "") {
+    throw new Error("restoreBackupFile necesita la ruta del respaldo y la de la base");
+  }
+
+  copyFileSync(backupPath, dbPath);
 }

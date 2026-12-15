@@ -157,6 +157,11 @@ test("localHandlerFor mapea cada ruta local con su tipo y su escritura", () => {
     ["/offline/tray/complete", "tray.complete", true],
     ["/offline/tray/substitute", "tray.substitute", true],
     ["/offline/tray/anular-devolucion", "tray.refund", true],
+    // S26/B2: rutas locales de la intencion de venta (todas escriben en SQLite).
+    ["/offline/sale-intent", "intent.open", true],
+    ["/offline/sale-intent/clear", "intent.clear", true],
+    ["/offline/sale-intent/link", "intent.link", true],
+    ["/offline/sale-intent/discard", "intent.discard", true],
   ];
 
   for (const [path, kind, write] of tabla) {

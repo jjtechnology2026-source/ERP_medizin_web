@@ -89,6 +89,14 @@ export function migrate(
   };
 }
 
+/**
+ * Ultima version que conoce este build. La usa el arranque para decidir si hay
+ * algo que migrar (y por lo tanto si hay que respaldar antes, F3).
+ */
+export function latestSchemaVersion(migrations: ReadonlyArray<Migration> = MIGRATIONS): number {
+  return migrations.reduce((maxima, migracion) => Math.max(maxima, migracion.version), 0);
+}
+
 /** Version del esquema en la base. 0 cuando la base es nueva (sin `meta`). */
 export function readSchemaVersion(driver: SqlDriver): number {
   const hasMeta = driver.get<{ name: string }>(

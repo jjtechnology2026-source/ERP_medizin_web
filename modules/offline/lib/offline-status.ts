@@ -66,6 +66,26 @@ export type OfflineNotice =
   | { kind: "needs-internet"; operation: string }
   | { kind: "no-session" };
 
+/**
+ * Motivo del modo solo lectura (S26 / caso B7): la base local fallo
+ * `integrity_check` al arrancar. Se puede consultar y exportar el turno, no cobrar.
+ */
+export interface OfflineReadOnlyInfo {
+  code: string;
+  message: string;
+  details?: string[];
+}
+
+/**
+ * Venta impresa que no llego a persistir (S26 / caso B2). Mientras exista, la
+ * terminal bloquea ventas nuevas hasta enlazarla o descartarla con un motivo.
+ */
+export interface OfflineSaleIntentInfo {
+  orderId: string;
+  agentId: string;
+  createdAt: string;
+}
+
 export interface OfflineStatus {
   /** La terminal esta sin red (A3). */
   offline: boolean;
@@ -77,6 +97,10 @@ export interface OfflineStatus {
   counts: OfflineStatusCounts;
   /** Ultimo ciclo de sincronizacion que llego a correr. */
   lastSyncAt: string | null;
+  /** Base local en modo solo lectura (B7), o `null` si esta sana. */
+  readOnly?: OfflineReadOnlyInfo | null;
+  /** Comprobante impreso sin venta registrada (B2), o `null` si no hay. */
+  saleIntent?: OfflineSaleIntentInfo | null;
 }
 
 export interface OfflineStatusView {
@@ -97,6 +121,12 @@ export interface OfflineTraySnapshot {
   counts: OfflineStatusCounts;
   /** Ultimo resumen del loop de sync del sidecar (D11, S21). */
   lastSync?: OfflineLastSync;
+  /** Motivo del modo solo lectura (B7), o `null`. */
+  readOnly?: OfflineReadOnlyInfo | null;
+  /** Intencion de venta sin resolver (B2), o `null`. */
+  saleIntent?: OfflineSaleIntentInfo | null;
+  /** La lectura de la cola fallo (base danada): el snapshot viene vacio y lo dice. */
+  readError?: string;
 }
 
 /**
@@ -146,6 +176,8 @@ export function emptyOfflineStatus(): OfflineStatus {
     items: [],
     counts: { pending: 0, conflicts: 0, incidents: 0 },
     lastSyncAt: null,
+    readOnly: null,
+    saleIntent: null,
   };
 }
 
@@ -392,6 +424,10 @@ export function mergeTraySnapshot(status: OfflineStatus, snapshot: OfflineTraySn
   return {
     ...status,
     items: [...snapshot.items],
+    // S26: el modo solo lectura (B7) y la intencion de venta sin resolver (B2)
+    // viajan con el snapshot: es el sidecar el que los conoce.
+    readOnly: snapshot.readOnly ?? null,
+    saleIntent: snapshot.saleIntent ?? null,
     counts: {
       pending: assertContador(snapshot.counts.pending, "pending"),
       conflicts: assertContador(snapshot.counts.conflicts, "conflicts"),

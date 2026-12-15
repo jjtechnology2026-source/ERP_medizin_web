@@ -8,12 +8,14 @@
 // Esta lectura es local y barata: no toca el backend y la usa solo el sidecar.
 
 import type { SqlDriver } from "../lib/db/driver.ts";
+import { loadSaleIntent } from "../lib/repos/sale-intent.ts";
 import type {
   OfflineStatusCounts,
   OfflineTrayItem,
   OfflineTrayItemState,
   OfflineTraySnapshot,
 } from "../lib/offline-status.ts";
+import { offlineReadOnly } from "./store.ts";
 
 /**
  * Estados de `order_local` que la bandeja muestra.
@@ -80,6 +82,27 @@ function trayState(status: string): OfflineTrayItemState {
  * tiene que decidir.
  */
 export function readTraySnapshot(driver: SqlDriver): OfflineTraySnapshot {
+  // S26/B7: el motivo del modo solo lectura es estado del proceso (lo decide el
+  // arranque de la base), no una tabla.
+  const readOnly = offlineReadOnly();
+
+  try {
+    return leerCola(driver, readOnly);
+  } catch (error) {
+    // Con la base danada una lectura puede fallar. El estado tiene que seguir
+    // respondiendo igual para poder mostrar el bloqueo y el motivo, en vez de
+    // caerse con un 500.
+    return {
+      items: [],
+      counts: { pending: 0, conflicts: 0, incidents: 0, zPending: 0, uncountedNegatives: 0 },
+      readOnly,
+      saleIntent: null,
+      readError: error instanceof Error ? error.message : String(error),
+    };
+  }
+}
+
+function leerCola(driver: SqlDriver, readOnly: OfflineTraySnapshot["readOnly"]): OfflineTraySnapshot {
   const filas = driver.all<OrderRow>(
     `SELECT id, status, total, created_at,
             fiscal_numero_control, fiscal_serie
@@ -136,7 +159,14 @@ export function readTraySnapshot(driver: SqlDriver): OfflineTraySnapshot {
     uncountedNegatives: countUncountedNegatives(driver),
   };
 
-  return { items, counts };
+  return {
+    items,
+    counts,
+    readOnly,
+    // S26/B2: una venta impresa que no llego a guardarse queda como intencion
+    // viva; el snapshot la expone para que la UI muestre el aviso de reconciliación.
+    saleIntent: loadSaleIntent(driver),
+  };
 }
 
 /** Z impreso y no registrado en el backend (C9): tambien bloquea el cierre. */

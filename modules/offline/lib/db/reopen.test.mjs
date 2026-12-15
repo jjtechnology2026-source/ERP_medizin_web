@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { openSqliteDriver } from "./driver.ts";
-import { migrate, SchemaDowngradeError } from "./migrate.ts";
+import { latestSchemaVersion, migrate, SchemaDowngradeError } from "./migrate.ts";
 
 // Casos B9/S7 y F4 de `odd/tasks/pos-offline-desktop.md`: cerrar la app sin
 // internet y volver a abrirla conserva el turno; y un ejecutable viejo NUNCA toca
@@ -64,7 +64,8 @@ test("cerrar y reabrir la app conserva la orden guardada (B9, S7)", async (t) =>
   assert.equal(guardada.total, 1234);
 
   const segundaCorrida = migrate(segunda);
-  assert.deepEqual(segundaCorrida, { from: 4, to: 4, applied: [] });
+  const version = latestSchemaVersion();
+  assert.deepEqual(segundaCorrida, { from: version, to: version, applied: [] });
 });
 
 // F4: rollback a una version mas vieja que la base local. Se bloquea y la base
@@ -96,7 +97,7 @@ test("una base mas nueva que la aplicacion se bloquea sin tocarse (F4)", async (
     `se esperaba SchemaDowngradeError y llego ${error}`,
   );
   assert.match(error.message, /99/);
-  assert.match(error.message, /4/);
+  assert.match(error.message, new RegExp(String(latestSchemaVersion())));
 
   const version = driver.get("SELECT value FROM meta WHERE key = 'schema_version'");
   assert.equal(version.value, "99");

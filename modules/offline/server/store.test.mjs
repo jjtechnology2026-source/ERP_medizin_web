@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { OFFLINE_DB_PATH_ENV, getOfflineDriver } from "./store.ts";
+import { latestSchemaVersion } from "../lib/db/migrate.ts";
 
 // Apertura de la base local del sidecar (S7, S8 / casos B1, B9, F4 de
 // `odd/tasks/pos-offline-desktop.md`).
@@ -58,7 +59,7 @@ test("abre la base una sola vez y la entrega ya migrada (B9, F4)", async (t) => 
   assert.equal(segunda, primera, "el sidecar abre la base una sola vez por proceso");
 
   const version = primera.get("SELECT value FROM meta WHERE key = 'schema_version'");
-  assert.equal(version.value, "4", "migrate corre en la apertura");
+  assert.equal(version.value, String(latestSchemaVersion()), "migrate corre en la apertura");
 
   // La base sirve para operar: el schema inicial ya tiene las tablas del turno.
   const tablas = primera

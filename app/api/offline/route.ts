@@ -28,6 +28,10 @@ import {
   COUNT_PATH,
   LEASE_PATH,
   LOCAL_STATUS_PATH,
+  SALE_INTENT_CLEAR_PATH,
+  SALE_INTENT_DISCARD_PATH,
+  SALE_INTENT_LINK_PATH,
+  SALE_INTENT_PATH,
   SYNC_PATH,
   TRAY_COMPLETE_PATH,
   TRAY_REFUND_PATH,
@@ -36,6 +40,7 @@ import {
 } from "@/modules/offline/lib/gate.ts";
 import { CAPABILITIES } from "@/modules/offline/lib/platform.ts";
 import { permitsFromSession } from "@/modules/offline/lib/pending-items.ts";
+import { describeStorageFailure } from "@/modules/offline/lib/db/failures.ts";
 import type { SqlDriver } from "@/modules/offline/lib/db/driver.ts";
 
 /** G1: la web no tiene modo offline. Ni siquiera revela que la ruta existe. */
@@ -168,6 +173,17 @@ export async function POST(req: NextRequest) {
       return await resolverLease(payload.data, cabecerasBackend);
     }
 
+    // Intencion de venta antes de imprimir/cobrar (S26 / B2, D11). Es local y
+    // barata: no necesita red ni turno abierto, solo el agente autenticado.
+    if (
+      url === SALE_INTENT_PATH ||
+      url === SALE_INTENT_CLEAR_PATH ||
+      url === SALE_INTENT_LINK_PATH ||
+      url === SALE_INTENT_DISCARD_PATH
+    ) {
+      return await resolverIntencionVenta({ url, method, data: payload.data, agent });
+    }
+
     // Salidas legales de la bandeja (S16, S17): exigen turno abierto y red.
     // Completar y Sustituir rearman la venta local; Anular con devolucion emite
     // la nota de credito online y encola la devolucion como solicitud.
@@ -250,6 +266,16 @@ export async function POST(req: NextRequest) {
       headers: cabecerasBackend,
     });
   } catch (error) {
+    // S26: los fallos de la base local tienen su propia respuesta (codigo +
+    // mensaje en espanol): base en solo lectura, respaldo o migracion fallidos,
+    // base mas nueva que la aplicacion, disco lleno. Nunca el 500 generico.
+    const fallo = describeStorageFailure(error);
+
+    if (fallo !== null) {
+      console.error("❌ [Offline] Fallo de la base local:", fallo.body.code, fallo.body.message);
+      return NextResponse.json(fallo.body, { status: fallo.status });
+    }
+
     // Nunca se filtra un stack trace al cliente. El detalle queda en el log del
     // sidecar, que es donde lo mira el soporte.
     console.error("❌ [Offline] Error:", error instanceof Error ? error.message : error);
@@ -287,15 +313,61 @@ async function resolverConteo(data: unknown): Promise<NextResponse> {
     );
   }
 
-  const [{ getOfflineDriver }, { markLotCounted }] = await Promise.all([
+  const [{ getOfflineDriver, checkWriteAllowed }, { markLotCounted }] = await Promise.all([
     import("@/modules/offline/server/store.ts"),
     import("@/modules/offline/lib/repos/catalog.ts"),
   ]);
 
   const driver = await getOfflineDriver();
+  // S26/B7/B8: marcar un lote como contado es una escritura local.
+  const rechazo = checkWriteAllowed();
+
+  if (rechazo !== null) {
+    return NextResponse.json(
+      { success: false, offline: true, code: rechazo.code, message: rechazo.message },
+      { status: rechazo.status },
+    );
+  }
+
   const marcados = markLotCounted(driver, productId, lote, new Date().toISOString());
 
   return NextResponse.json({ success: true, offline: true, data: { counted: marcados > 0 } });
+}
+
+interface IntencionVentaRequest {
+  url: string;
+  method: string;
+  data: unknown;
+  agent: { id: string; pharmacyId: string };
+}
+
+/**
+ * Intencion de venta antes de imprimir/cobrar (S26 / casos B2 y D11).
+ *
+ * Es una escritura local barata que el POS hace antes de imprimir el ticket: no
+ * exige turno abierto (el lease se emite al abrir caja y una venta online puede
+ * cobrarse con el turno ya abierto), pero pasa por la misma guarda de escritura
+ * de la base: en modo solo lectura o sin espacio se rechaza con codigo y mensaje
+ * en vez de cobrar una venta que no se va a poder guardar.
+ */
+async function resolverIntencionVenta(request: IntencionVentaRequest): Promise<NextResponse> {
+  const [{ getOfflineDriver }, { handleOfflineRequest }] = await Promise.all([
+    import("@/modules/offline/server/store.ts"),
+    import("@/modules/offline/server/dispatch.ts"),
+  ]);
+
+  const driver = await getOfflineDriver();
+  const resultado = await handleOfflineRequest({
+    driver,
+    path: request.url,
+    method: request.method,
+    body: request.data,
+    params: {},
+    agent: request.agent,
+    now: new Date().toISOString(),
+  });
+
+  return NextResponse.json(resultado.body, { status: resultado.status });
 }
 
 /**
@@ -348,13 +420,17 @@ async function resolverSonda(): Promise<NextResponse> {
  * de sincronizacion. Corre en cualquier request local, no solo en el lease.
  */
 async function prepararArranqueSync(accessToken: string | null): Promise<void> {
-  const [{ getOfflineDriver }, { saveAgentToken, resumeSyncForBoot, loadAgentToken }] =
+  const [{ getOfflineDriver, offlineReadOnly }, { saveAgentToken, resumeSyncForBoot, loadAgentToken }] =
     await Promise.all([
       import("@/modules/offline/server/store.ts"),
       import("@/modules/offline/server/sync-runner.ts"),
     ]);
 
   const driver = await getOfflineDriver();
+
+  // S26/B7: con la base en modo solo lectura no se guarda token ni se enciende
+  // ningun loop que escriba en SQLite: la terminal solo consulta y exporta.
+  if (offlineReadOnly() !== null) return;
 
   if (accessToken !== null) {
     saveAgentToken(driver, accessToken);
@@ -407,7 +483,7 @@ async function resolverLease(
     );
   }
 
-  const [{ getOfflineDriver }, { issueLease }, { createAxiosForwarder }] = await Promise.all([
+  const [{ getOfflineDriver, checkWriteAllowed }, { issueLease }, { createAxiosForwarder }] = await Promise.all([
     import("@/modules/offline/server/store.ts"),
     import("@/modules/offline/server/lease.ts"),
     import("@/modules/offline/server/forward.ts"),
@@ -430,6 +506,16 @@ async function resolverLease(
 
   const driver = await getOfflineDriver();
   const forwarder = createAxiosForwarder(baseUrl);
+
+  // S26/B7/B8: emitir el lease escribe en la base local (lease, tasa, catalogo).
+  const rechazo = checkWriteAllowed();
+
+  if (rechazo !== null) {
+    return NextResponse.json(
+      { success: false, offline: true, code: rechazo.code, message: rechazo.message },
+      { status: rechazo.status },
+    );
+  }
 
   const resultado = await issueLease(driver, forwarder, {
     sesionCajaId,
@@ -580,7 +666,7 @@ async function resolverLocal(request: LocalRequest): Promise<NextResponse> {
     return NextResponse.json(NEEDS_INTERNET_BODY, { status: 503 });
   }
 
-  const [{ getOfflineDriver }, { handleOfflineRequest }] = await Promise.all([
+  const [{ getOfflineDriver, checkWriteAllowed }, { handleOfflineRequest }] = await Promise.all([
     import("@/modules/offline/server/store.ts"),
     import("@/modules/offline/server/dispatch.ts"),
   ]);
@@ -590,6 +676,17 @@ async function resolverLocal(request: LocalRequest): Promise<NextResponse> {
   // A1/A4: sin permiso de turno vigente y firmado no se vende sin red. Abrir caja
   // exige internet, y ese es el unico momento en que se emite el permiso.
   if (handler.write === true) {
+    // S26/B7/B8: la base en solo lectura o sin espacio rechaza la escritura
+    // antes de mirar el turno: el motivo real es lo que el cajero necesita ver.
+    const rechazo = checkWriteAllowed();
+
+    if (rechazo !== null) {
+      return NextResponse.json(
+        { success: false, offline: true, code: rechazo.code, message: rechazo.message },
+        { status: rechazo.status },
+      );
+    }
+
     const { leaseAllowsOffline } = await import("@/modules/offline/server/lease.ts");
 
     if (!leaseAllowsOffline(driver, new Date().toISOString())) {
@@ -631,11 +728,16 @@ async function refrescarCatalogoEnSegundoPlano(
 
     if (baseUrl === "") return;
 
-    const [{ createAxiosForwarder }, { refreshCatalogIfStale }, { loadLease }] = await Promise.all([
-      import("@/modules/offline/server/forward.ts"),
-      import("@/modules/offline/server/catalog-sync.ts"),
-      import("@/modules/offline/lib/repos/lease.ts"),
-    ]);
+    const [{ offlineReadOnly }, { createAxiosForwarder }, { refreshCatalogIfStale }, { loadLease }] =
+      await Promise.all([
+        import("@/modules/offline/server/store.ts"),
+        import("@/modules/offline/server/forward.ts"),
+        import("@/modules/offline/server/catalog-sync.ts"),
+        import("@/modules/offline/lib/repos/lease.ts"),
+      ]);
+
+    // S26/B7: el refresco escribe el cache; en solo lectura no se intenta.
+    if (offlineReadOnly() !== null) return;
     const pharmacyId = loadLease(driver)?.pharmacyId || request.agent.pharmacyId;
 
     if (pharmacyId === "") return;

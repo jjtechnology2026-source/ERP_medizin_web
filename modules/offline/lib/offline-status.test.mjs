@@ -341,6 +341,36 @@ test("el snapshot del lector reemplaza los numeros del bus (C1, S11)", async () 
   assert.equal(despues.offline, true);
 });
 
+// S26/B7/B2: el modo solo lectura y la intencion de venta sin resolver viajan con
+// el snapshot del sidecar; la UI los muestra sin decidirlos.
+test("el snapshot trae el modo solo lectura y la intencion de venta pendiente (S26)", () => {
+  const conBloqueos = mergeTraySnapshot(emptyOfflineStatus(), {
+    items: [],
+    counts: { pending: 0, conflicts: 0, incidents: 0 },
+    readOnly: { code: "LOCAL_DB_READ_ONLY", message: "La base local está dañada", details: ["ok"] },
+    saleIntent: { orderId: "ORD-1", agentId: "agente-1", createdAt: AHORA },
+  });
+
+  assert.deepEqual(conBloqueos.readOnly, {
+    code: "LOCAL_DB_READ_ONLY",
+    message: "La base local está dañada",
+    details: ["ok"],
+  });
+  assert.deepEqual(conBloqueos.saleIntent, {
+    orderId: "ORD-1",
+    agentId: "agente-1",
+    createdAt: AHORA,
+  });
+
+  // Un snapshot sin bloqueos los limpia: la terminal se recupero.
+  const limpio = mergeTraySnapshot(conBloqueos, {
+    items: [],
+    counts: { pending: 0, conflicts: 0, incidents: 0 },
+  });
+  assert.equal(limpio.readOnly, null);
+  assert.equal(limpio.saleIntent, null);
+});
+
 /* ------------------------------------------------------------------ */
 /* Que se le dice al cajero (§8)                                       */
 /* ------------------------------------------------------------------ */

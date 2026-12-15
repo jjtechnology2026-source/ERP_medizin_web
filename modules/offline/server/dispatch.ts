@@ -22,8 +22,22 @@
 import { normalizeBarcode } from "../../cash-register/lib/barcode.ts";
 import { resolveNotaCreditoPaymentMethod } from "../../facturas/lib/nota-credito-flow.ts";
 import type { SqlDriver } from "../lib/db/driver.ts";
-import { localHandlerFor } from "../lib/gate.ts";
+import { DISK_FULL_STATUS, diskFullBody, isDiskFullError } from "../lib/db/disk.ts";
+import { localHandlerFor, type LocalHandler } from "../lib/gate.ts";
 import { enqueue, releaseBlocked } from "../lib/outbox/engine.ts";
+import {
+  clearSaleIntent,
+  discardSaleIntent,
+  findSaleIntent,
+  linkSaleIntent,
+  loadSaleIntent,
+  mensajeIntencionPendiente,
+  recordSaleIntent,
+  SALE_INTENT_ID_REQUIRED_CODE,
+  SALE_INTENT_PENDING_CODE,
+  SALE_INTENT_REASON_REQUIRED_CODE,
+} from "../lib/repos/sale-intent.ts";
+import { checkWriteAllowed } from "./store.ts";
 import {
   effectiveStock,
   findByBarcode,
@@ -114,8 +128,46 @@ export async function handleOfflineRequest(ctx: OfflineRequestContext): Promise<
     return { status: 503, body: NEEDS_INTERNET_BODY };
   }
 
+  // S26/B7/B8: con la base en modo solo lectura o sin espacio en disco no se
+  // escribe nada. El rechazo es explicito (codigo + mensaje) antes de tocar la
+  // base, y las lecturas no pasan por esta guarda.
+  if (handler.write === true) {
+    const rechazo = checkWriteAllowed();
+
+    if (rechazo !== null) {
+      return {
+        status: rechazo.status,
+        body: {
+          success: false,
+          offline: true,
+          code: rechazo.code,
+          message: rechazo.message,
+        },
+      };
+    }
+  }
+
   const now = canonical(ctx.now);
 
+  try {
+    return await ejecutarHandler(ctx, now, handler);
+  } catch (error) {
+    // B8: si SQLite se queda sin espacio mientras escribe, el cajero recibe el
+    // mismo aviso que el chequeo previo. La transaccion ya se revirtio sola: la
+    // venta en curso sigue en pantalla y no se guardo nada a medias.
+    if (isDiskFullError(error)) {
+      return { status: DISK_FULL_STATUS, body: diskFullBody() };
+    }
+
+    throw error;
+  }
+}
+
+async function ejecutarHandler(
+  ctx: OfflineRequestContext,
+  now: string,
+  handler: LocalHandler,
+): Promise<OfflineResponse> {
   switch (handler.kind) {
     case "order.created":
       return guardarVenta(ctx, now);
@@ -137,6 +189,14 @@ export async function handleOfflineRequest(ctx: OfflineRequestContext): Promise<
     case "tray.substitute":
     case "tray.refund":
       return await ejecutarSalidaBandeja(ctx, now, handler.kind);
+    case "intent.open":
+      return abrirIntencionVenta(ctx, now);
+    case "intent.clear":
+      return limpiarIntencionVenta(ctx);
+    case "intent.link":
+      return enlazarIntencionVenta(ctx, now);
+    case "intent.discard":
+      return descartarIntencionVenta(ctx, now);
   }
 }
 
@@ -204,6 +264,159 @@ function respuestaDePin(check: PinCheckResult): OfflineResponse {
 }
 
 /* ------------------------------------------------------------------ */
+/* Intencion de venta antes de imprimir (S26 / B2, D11)                */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Las cuatro rutas de la intencion de venta (B2).
+ *
+ * El POS imprime el ticket antes de persistir: la intencion se anota antes de
+ * imprimir y se limpia cuando la venta se guarda o el cajero cancela. Si queda
+ * viva al arrancar, la terminal bloquea ventas nuevas y solo deja resolverla por
+ * las dos salidas legales: enlazarla a la venta que lleva ese id o descartarla
+ * con un motivo auditado.
+ */
+function idDeIntencion(ctx: OfflineRequestContext): string | null {
+  const cuerpo = registro(primerElemento(ctx.body));
+
+  return cuerpo === null ? null : texto(cuerpo.orderId ?? cuerpo.order_id);
+}
+
+function respuestaSinIdIntencion(): OfflineResponse {
+  return {
+    status: 400,
+    body: {
+      success: false,
+      offline: true,
+      code: SALE_INTENT_ID_REQUIRED_CODE,
+      message:
+        "Falta el id de la orden que se está cobrando: sin eso no se puede anotar la intención de venta.",
+    },
+  };
+}
+
+function respuestaDeIntencion(code: string, message: string, status: number): OfflineResponse {
+  return { status, body: { success: false, offline: true, code, message } };
+}
+
+/** `intent.open`: anota la intencion ANTES de imprimir (B2, D11). */
+function abrirIntencionVenta(ctx: OfflineRequestContext, now: string): OfflineResponse {
+  const orderId = idDeIntencion(ctx);
+
+  if (orderId === null) {
+    return respuestaSinIdIntencion();
+  }
+
+  // La venta ya persistida no necesita intencion (reintento del mismo id tras un
+  // corte): si quedo una fila viva de esa orden, se limpia.
+  if (getLocalOrder(ctx.driver, orderId) !== null) {
+    clearSaleIntent(ctx.driver, orderId);
+
+    return {
+      status: 200,
+      body: { success: true, offline: true, data: { orderId, alreadyPersisted: true } },
+    };
+  }
+
+  const pendiente = loadSaleIntent(ctx.driver);
+
+  if (pendiente !== null && pendiente.orderId !== orderId) {
+    return {
+      status: 409,
+      body: {
+        success: false,
+        offline: true,
+        code: SALE_INTENT_PENDING_CODE,
+        orderId: pendiente.orderId,
+        message: mensajeIntencionPendiente(pendiente.orderId),
+      },
+    };
+  }
+
+  const existente = findSaleIntent(ctx.driver, orderId);
+
+  if (existente !== null) {
+    return { status: 200, body: { success: true, offline: true, data: { intent: existente } } };
+  }
+
+  const intent = recordSaleIntent(ctx.driver, {
+    orderId,
+    agentId: ctx.agent.id,
+    at: now,
+  });
+
+  return { status: 201, body: { success: true, offline: true, data: { intent } } };
+}
+
+/** `intent.clear`: la venta se guardo o el cajero cancelo antes de imprimir. */
+function limpiarIntencionVenta(ctx: OfflineRequestContext): OfflineResponse {
+  const orderId = idDeIntencion(ctx);
+
+  if (orderId === null) {
+    return respuestaSinIdIntencion();
+  }
+
+  const cleared = clearSaleIntent(ctx.driver, orderId);
+
+  return { status: 200, body: { success: true, offline: true, data: { orderId, cleared } } };
+}
+
+/** `intent.link`: salida legal 1, enlazar el comprobante con la venta guardada (B2). */
+function enlazarIntencionVenta(ctx: OfflineRequestContext, now: string): OfflineResponse {
+  const orderId = idDeIntencion(ctx);
+
+  if (orderId === null) {
+    return respuestaSinIdIntencion();
+  }
+
+  const resultado = linkSaleIntent(ctx.driver, orderId, now);
+
+  if (!resultado.ok) {
+    return respuestaDeIntencion(resultado.code, resultado.message, 409);
+  }
+
+  return {
+    status: 200,
+    body: {
+      success: true,
+      offline: true,
+      data: { orderId: resultado.intent.orderId, linked: true },
+      message: "El comprobante quedó enlazado a la venta guardada",
+    },
+  };
+}
+
+/** `intent.discard`: salida legal 2, descartar con motivo auditable (B2). */
+function descartarIntencionVenta(ctx: OfflineRequestContext, now: string): OfflineResponse {
+  const orderId = idDeIntencion(ctx);
+
+  if (orderId === null) {
+    return respuestaSinIdIntencion();
+  }
+
+  const cuerpo = registro(primerElemento(ctx.body));
+  const motivoCrudo = cuerpo?.reason ?? cuerpo?.motivo;
+  const reason = typeof motivoCrudo === "string" ? motivoCrudo : "";
+  const resultado = discardSaleIntent(ctx.driver, orderId, reason, now);
+
+  if (!resultado.ok) {
+    const status = resultado.code === SALE_INTENT_REASON_REQUIRED_CODE ? 400 : 409;
+
+    return respuestaDeIntencion(resultado.code, resultado.message, status);
+  }
+
+  return {
+    status: 200,
+    body: {
+      success: true,
+      offline: true,
+      data: { orderId: resultado.intent.orderId, discarded: true },
+      message: "El comprobante pendiente quedó descartado y auditado",
+    },
+  };
+}
+
+/* ------------------------------------------------------------------ */
 /* Venta (S2, A5, D12)                                                 */
 /* ------------------------------------------------------------------ */
 
@@ -230,6 +443,25 @@ function guardarVenta(ctx: OfflineRequestContext, now: string): OfflineResponse 
   // se escribe nada: ni segunda orden, ni doble descuento de stock.
   if (getLocalOrder(ctx.driver, orderId) !== null) {
     return ventaGuardada(orderId);
+  }
+
+  // S26/B2: mientras haya un comprobante impreso sin venta registrada no se cobra
+  // otra venta. Cobrar la MISMA orden de la intencion si vale: es la venta que
+  // quedo a medias, y al persistirse limpia la intencion (mas abajo, en la misma
+  // transaccion).
+  const intencionPendiente = loadSaleIntent(ctx.driver);
+
+  if (intencionPendiente !== null && intencionPendiente.orderId !== orderId) {
+    return {
+      status: 409,
+      body: {
+        success: false,
+        offline: true,
+        code: SALE_INTENT_PENDING_CODE,
+        orderId: intencionPendiente.orderId,
+        message: mensajeIntencionPendiente(intencionPendiente.orderId),
+      },
+    };
   }
 
   // D4: una venta a crédito no se puede verificar sin red (el límite vive en el
@@ -273,6 +505,11 @@ function guardarVenta(ctx: OfflineRequestContext, now: string): OfflineResponse 
   // A5/B1: la venta y su lugar en la cola se guardan juntos o no se guarda nada.
   ctx.driver.transaction(() => {
     createLocalOrder(ctx.driver, orden);
+
+    // S26/B2: la venta se persistio: la intencion dejo de estar pendiente. Va en
+    // la MISMA transaccion para que un corte no deje venta guardada con la
+    // intencion viva (o al reves).
+    clearSaleIntent(ctx.driver, orderId);
 
     enqueue(ctx.driver, {
       kind: "order.created",

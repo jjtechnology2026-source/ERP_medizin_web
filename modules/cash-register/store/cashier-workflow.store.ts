@@ -12,6 +12,7 @@ import { reconcileFiscalTotal } from "@/modules/cash-register/lib/money";
 import { facturacionRejected } from "@/modules/cash-register/lib/fiscal-fallback";
 import { runOrderFallback } from "@/modules/cash-register/lib/fiscal-fallback-flow";
 import { persistLocalSale, quoteBlockReasonForCart, issuedFiscalForCart, cartSignature, matchesControlNumber, type IssuedFiscalDocument } from "@/modules/cash-register/lib/local-sale-persist";
+import { offlineSaleIntentService } from "@/modules/cash-register/api/offline-sale-intent.service";
 import { printNoFiscalTicket } from "@/modules/cash-register/lib/pos80-print";
 import { describeApiError } from "@/modules/core/lib/error-message";
 import {
@@ -312,6 +313,25 @@ export const useCashierWorkflowStore = create<CashierWorkflowStore>((set, get) =
       return null;
     }
 
+    // S26/B2/D11: antes de imprimir ni cobrar, la terminal anota la intención de
+    // venta en la base local. Si la base no puede escribir (modo solo lectura,
+    // disco lleno) o hay un comprobante impreso sin reconciliar, la venta no se
+    // cobra y no se imprime nada: el cajero ve el codigo y el mensaje del sidecar.
+    const orderId = String(order.id);
+    const intencion = await offlineSaleIntentService.open(orderId);
+    if (!intencion.ok) {
+      set({
+        errorMessage:
+          intencion.message ??
+          "La terminal no puede guardar la venta: no se cobró ni se imprimió nada.",
+      });
+      return null;
+    }
+    // La intencion queda viva SOLO si el papel ya salio y la venta no se pudo
+    // registrar (B2): es el caso que al arrancar hay que reconciliar. En
+    // cualquier otro final (venta guardada, cancelada o sin imprimir) se limpia.
+    let mantenerIntencion = false;
+
     set({ isSubmitting: true, errorMessage: null });
 
     // S25/A5: la venta guardada local del sidecar no es un fallo. Se rastrea el
@@ -391,7 +411,9 @@ export const useCashierWorkflowStore = create<CashierWorkflowStore>((set, get) =
           // El papel ya salio y el backend no registro la orden. Es la
           // direccion inversa de R6 y la mas cara: la venta existe en el papel
           // y no en el sistema. Reimprimir duplicaria el comprobante, asi que
-          // se avisa y se para.
+          // se avisa y se para. La intencion queda viva (B2): al arrancar la
+          // terminal bloquea ventas hasta reconciliar este comprobante.
+          mantenerIntencion = true;
           set({
             isSubmitting: false,
             errorMessage: `El comprobante salió en la POS80 pero la venta no se pudo registrar: ${
@@ -600,6 +622,9 @@ export const useCashierWorkflowStore = create<CashierWorkflowStore>((set, get) =
             ? `La máquina fiscal emitió el comprobante ${controlNumber}, pero no se pudo confirmar si la venta quedó registrada. Verifique el libro de ventas antes de reintentar: reintentar a ciegas duplica el comprobante.`
             : `La máquina fiscal emitió el comprobante ${controlNumber} y la venta no se pudo registrar: ${persist.error ?? "error desconocido"}. Verifique el libro de ventas antes de reintentar: la orden pudo guardarse igual.`;
           console.error("❌ [registerSale] Persistencia local fallida:", mensaje);
+          // Comprobante impreso sin venta registrada (B2): la intencion queda viva
+          // para que al arrancar la terminal pida reconciliarla.
+          mantenerIntencion = true;
           set({ isSubmitting: false, errorMessage: mensaje });
           return null;
         }
@@ -690,6 +715,13 @@ export const useCashierWorkflowStore = create<CashierWorkflowStore>((set, get) =
       console.error("❌ [registerSale] Error:", mensaje);
       set({ isSubmitting: false, errorMessage: mensaje });
       return null;
+    } finally {
+      // S26/B2: la intencion se limpia en todo final que no sea "papel impreso
+      // sin venta registrada". Es idempotente: si el sidecar ya la limpio al
+      // persistir la venta, no hay nada que borrar.
+      if (!mantenerIntencion) {
+        await offlineSaleIntentService.clear(orderId);
+      }
     }
   },
 
