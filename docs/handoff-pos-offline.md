@@ -252,3 +252,28 @@ npx tauri build --no-bundle
 cd ~/medizin/Backend-administrativo-worktrees/pos-offline
 CARGO_TARGET_DIR=/var/tmp/pos-offline-target cargo test -p orders_actions
 ```
+
+## Circuito de versión e instalador (estado tras las rondas A-C)
+
+Lo que existe: `scripts/release-desktop.sh <version>` (bump en `tauri.conf.json` +
+`Cargo.toml`, build NSIS con cargo-xwin, firma minisign obligatoria, subida a R2
+de exe+sig versionado, `mara-pos-setup.exe`, `latest.json`, `updater.json` y
+`channels/<canal>/updater.json`, `--dry-run`, `--channel`, `--rollback`) y la
+tarjeta de descarga web (`InstallersCard`, solo web, URLs por
+`NEXT_PUBLIC_DESKTOP_WINDOWS_URL|LINUX_URL|DEB_URL`). El instalador local de
+esta ronda es `Mara POS_1.0.0_x64-setup.exe` (15,5 MB) con su `.sig`, firmado con
+una clave de humo.
+
+Lo que falta para publicar y que el usuario descargue e instale:
+- credenciales de R2 en el archivo de entorno de la raíz (`R2_ACCOUNT_ENDPOINT`,
+  `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET`) — el `--dry-run` las
+  lista como faltantes;
+- clave real de firma (`~/.tauri/mara.key`, hoy no existe) y `TAURI_UPDATER_PUBKEY`;
+- dominio público del bucket y `DESKTOP_UPDATE_BASE_URL` (hoy el endpoint es el
+  placeholder `updates.marapos.invalid`);
+- `NEXT_PUBLIC_DESKTOP_*` apuntando a las rutas de descarga (o las rutas backend
+  `/api/desktop/download/*` y `/api/desktop/updater`, que no existen todavía);
+- firma Authenticode del instalador (`bundle.windows.sign_command`);
+- empaquetar Node en el instalador (hoy el shell busca `MARA_POS_NODE` o el node
+  del PATH) y humo en Windows real.
+
