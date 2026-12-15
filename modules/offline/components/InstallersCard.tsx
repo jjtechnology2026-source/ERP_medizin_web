@@ -45,25 +45,27 @@ export default function InstallersCard({ urls }: { urls?: InstallersCardUrls } =
 
   return (
     <div className="relative z-10 mt-5 w-full max-w-xl px-2">
-      <div className="flex items-center gap-3.5 rounded-[1.75rem] border border-slate-200/80 bg-white/95 p-3.5 shadow-[0_24px_60px_-32px_rgba(15,23,42,0.45)] backdrop-blur sm:gap-4 sm:p-4">
-        <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-slate-900 text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.18)]">
-          {OS_ICON[primary.id]}
-        </div>
+      <div className="flex flex-col items-stretch gap-3 rounded-[1.75rem] border border-slate-200/80 bg-white/95 p-3.5 shadow-[0_24px_60px_-32px_rgba(15,23,42,0.45)] backdrop-blur sm:flex-row sm:items-center sm:gap-4 sm:p-4">
+        <div className="flex min-w-0 flex-1 items-center gap-3.5">
+          <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-slate-900 text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.18)]">
+            {OS_ICON[primary.id]}
+          </div>
 
-        <div className="min-w-0 flex-1 text-left">
-          <p className="truncate text-[13px] font-black leading-tight tracking-tight text-slate-900">
-            Mara POS para {OS_NAME[primary.id]}
-          </p>
-          <p className="mt-0.5 truncate text-[11px] font-medium text-slate-500">
-            Instalador oficial · trabaja sin conexión
-          </p>
+          <div className="min-w-0 flex-1 text-left">
+            <p className="truncate text-[13px] font-black leading-tight tracking-tight text-slate-900">
+              Mara POS para {OS_NAME[primary.id]}
+            </p>
+            <p className="mt-0.5 truncate text-[11px] font-medium text-slate-500">
+              Instalador oficial · trabaja sin conexión
+            </p>
+          </div>
         </div>
 
         <a
           href={primary.url}
           download
           aria-label={primary.label}
-          className="inline-flex shrink-0 items-center gap-1.5 rounded-2xl bg-slate-900 px-4 py-2.5 text-xs font-black text-white shadow-[0_10px_24px_-12px_rgba(15,23,42,0.8)] transition-colors hover:bg-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900/40 focus-visible:ring-offset-2 active:scale-[0.98]"
+          className="inline-flex w-full shrink-0 items-center justify-center gap-1.5 rounded-2xl bg-slate-900 px-4 py-2.5 text-xs font-black text-white shadow-[0_10px_24px_-12px_rgba(15,23,42,0.8)] transition-colors hover:bg-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900/40 focus-visible:ring-offset-2 active:scale-[0.98] sm:w-auto"
         >
           <HiOutlineDownload size={15} aria-hidden="true" />
           Descargar
