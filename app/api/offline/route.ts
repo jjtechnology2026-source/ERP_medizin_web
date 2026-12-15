@@ -37,6 +37,7 @@ import {
   TRAY_REFUND_PATH,
   TRAY_SUBSTITUTE_PATH,
   UPDATE_GATE_PATH,
+  isClosePath,
   localHandlerFor,
 } from "@/modules/offline/lib/gate.ts";
 import { CAPABILITIES } from "@/modules/offline/lib/platform.ts";
@@ -247,6 +248,21 @@ export async function POST(req: NextRequest) {
         params,
         headers: cabecerasBackend,
       });
+
+      // C2/S4: el cierre exige internet. Si su envio NO confirma (red caida,
+      // timeout o backend caido), el turno local entra en CIERRE_PENDIENTE y el
+      // cierre se encola para que el loop de sincronizacion lo reintente. Si el
+      // backend confirma o rechaza con un 4xx, la respuesta online no cambia.
+      if (isClosePath(url)) {
+        const { closeSendUnconfirmed } = await import(
+          "@/modules/offline/server/close-pending.ts"
+        );
+
+        if (closeSendUnconfirmed(respuesta)) {
+          return await resolverCierrePendiente(payload.data, respuesta);
+        }
+      }
+
       const resolucion = resolveBackendResult(url, respuesta);
 
       if (resolucion.action === "response") {
@@ -436,6 +452,69 @@ async function resolverPorteroActualizacion(): Promise<NextResponse> {
       },
     });
   }
+}
+
+/**
+ * Cierre de caja cuyo envio no confirmo (C2): deja el turno en CIERRE_PENDIENTE
+ * y encola la operacion `cierre` en la misma cola que ventas, arqueo y Z.
+ *
+ * Responde con el rechazo explicito (409, codigo CIERRE_PENDIENTE): la pantalla
+ * de cierre no debe creer que el turno se cerro cuando el backend no lo confirmo,
+ * y el cajero lee que no se vende mas y que solo queda sincronizar y reintentar.
+ */
+async function resolverCierrePendiente(
+  data: unknown,
+  respuesta: { ok: boolean; status?: number; message?: string; body?: unknown },
+): Promise<NextResponse> {
+  const [{ getOfflineDriver, checkWriteAllowed }, { registerPendingClose, closeSessionIdFrom }, { CIERRE_PENDIENTE_CODE, CIERRE_PENDIENTE_MESSAGE }] =
+    await Promise.all([
+      import("@/modules/offline/server/store.ts"),
+      import("@/modules/offline/server/close-pending.ts"),
+      import("@/modules/offline/lib/close-guard.ts"),
+    ]);
+
+  const driver = await getOfflineDriver();
+
+  // La base en solo lectura o sin espacio no puede registrar el estado pendiente.
+  const rechazo = checkWriteAllowed();
+
+  if (rechazo !== null) {
+    return NextResponse.json(
+      { success: false, offline: true, code: rechazo.code, message: rechazo.message },
+      { status: rechazo.status },
+    );
+  }
+
+  const sesionCajaId = closeSessionIdFrom(data, driver);
+
+  if (sesionCajaId === null) {
+    // Sin turno abierto en esta terminal no hay a que atar el cierre pendiente.
+    return NextResponse.json(NEEDS_INTERNET_BODY, { status: 503 });
+  }
+
+  const detalle = respuesta.ok === true
+    ? `HTTP ${String(respuesta.status ?? "")}`.trim()
+    : (respuesta.message ?? "sin respuesta del backend");
+
+  const registro = registerPendingClose(driver, {
+    sesionCajaId,
+    payload: data ?? {},
+    at: new Date().toISOString(),
+    lastError: detalle,
+  });
+
+  return NextResponse.json(
+    {
+      success: false,
+      offline: true,
+      code: CIERRE_PENDIENTE_CODE,
+      pending: true,
+      sesionCajaId: registro.close.sesionCajaId,
+      outboxSeq: registro.item.seq,
+      message: `El envío del cierre no se confirmó (${detalle}). ${CIERRE_PENDIENTE_MESSAGE}`,
+    },
+    { status: 409 },
+  );
 }
 
 /**

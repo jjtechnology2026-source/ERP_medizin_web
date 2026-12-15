@@ -103,6 +103,17 @@ function OfflineStatusBadgeActive() {
           </div>
         )}
 
+        {/* E5: el ERP cambio precios o stock mientras el POS estaba offline. */}
+        {(status.counts.catalogChanges ?? 0) > 0 && (
+          <div
+            className="hidden xl:flex items-center gap-1 rounded-xl border border-sky-200 bg-sky-50 px-2 py-1.5 text-[10px] font-black text-sky-700"
+            title="El ERP cambió precios o stock mientras la caja estaba sin conexión: la diferencia quedó auditada"
+          >
+            <HiOutlineClipboardList size={13} aria-hidden="true" />
+            {status.counts.catalogChanges}
+          </div>
+        )}
+
         {/* S28/F6: la aplicacion es anterior al `min_app_version` del lease. La
             terminal no vende sin red hasta actualizar; el mensaje completo dice
             que version se exige y como actualizar. */}

@@ -23,6 +23,16 @@ export type CloseBlockReason =
   | "conflicts"
   | "offline";
 
+/**
+ * C2: codigo y mensaje del turno pendiente de cierre (el cierre se inicio y su
+ * envio no confirmo). Viven en este modulo puro para que la UI de cierre y el
+ * sidecar muestren EXACTAMENTE el mismo texto.
+ */
+export const CIERRE_PENDIENTE_CODE = "CIERRE_PENDIENTE";
+
+export const CIERRE_PENDIENTE_MESSAGE =
+  "Turno pendiente de cierre: no se puede vender más, solo sincroniza y reintenta el cierre.";
+
 export interface CloseGuardInput {
   /** Operaciones del turno sin sincronizar (outbox, §7.1). */
   pending: number;

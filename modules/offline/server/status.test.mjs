@@ -111,12 +111,14 @@ test("un turno sin novedades da todo en cero", async () => {
     const snapshot = readTraySnapshot(driver);
 
     assert.deepEqual(snapshot.items, []);
+    assert.equal(snapshot.closePending, null);
     assert.deepEqual(snapshot.counts, {
       pending: 0,
       conflicts: 0,
       incidents: 0,
       zPending: 0,
       uncountedNegatives: 0,
+      catalogChanges: 0,
     });
   } finally {
     cerrar();

@@ -25,6 +25,7 @@ import type { SqlDriver } from "../db/driver.ts";
 import type { OutboxItem } from "../outbox/engine.ts";
 import { getLocalOrder, setOrderStatus } from "../repos/orders.ts";
 import { markSynced } from "../repos/catalog.ts";
+import { clearPendingClose } from "../repos/cierre-pendiente.ts";
 import type { ConfirmResult, SyncTransport } from "./engine.ts";
 
 /**
@@ -47,7 +48,18 @@ export function applyConfirmOutcome(
     return;
   }
 
-  // El arqueo, la transaccion y el cierre no tienen orden local detras.
+  // C2: el cierre pendiente se libera solo cuando el backend confirma el cierre.
+  // Un conflicto (por ejemplo, sesion ya cerrada) lo deja en CIERRE_PENDIENTE
+  // para que soporte lo resuelva sin reabrir la venta.
+  if (item.kind === "cierre") {
+    if (confirm.status === "applied") {
+      clearPendingClose(driver);
+    }
+
+    return;
+  }
+
+  // El arqueo y la transaccion no tienen orden local detras.
   if (item.kind !== "order.created") {
     return;
   }

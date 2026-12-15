@@ -1,6 +1,8 @@
 import { useState } from "react";
 import { useAuth } from "@/modules/core/hooks/useAuth";
 import { authService } from "@/modules/auth/api/auth.services";
+import { CAPABILITIES } from "@/modules/offline/lib/platform.ts";
+import { classifyLoginFailure, type LoginBlock } from "@/modules/offline/lib/login-gate.ts";
 
 export const useLoginForm = () => {
   const [showPassword, setShowPassword] = useState(false);
@@ -8,6 +10,8 @@ export const useLoginForm = () => {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
+  // A1: bloqueo explicito de escritorio cuando falta internet para iniciar turno.
+  const [loginBlock, setLoginBlock] = useState<LoginBlock | null>(null);
 
   const { login } = useAuth();
 
@@ -17,6 +21,7 @@ export const useLoginForm = () => {
     e.preventDefault();
     setIsLoading(true);
     setError("");
+    setLoginBlock(null);
 
     const withTimeout = <T,>(p: Promise<T>, ms: number): Promise<T> =>
       Promise.race([
@@ -51,7 +56,12 @@ export const useLoginForm = () => {
       }
       setTimeout(() => window.location.assign("/panel"), 100);
     } catch (err: any) {
-      setError(err.message || "Credenciales incorrectas o error de servidor");
+      // A1/A2: en escritorio un fallo de red es bloqueo explicito de internet
+      // (y nunca abre sesion a medias); en la web se conserva el error normal.
+      const fallo = classifyLoginFailure(err, { offlineEnabled: CAPABILITIES.offline });
+
+      setError(fallo.message);
+      setLoginBlock(fallo.block);
     } finally {
       setIsLoading(false);
     }
@@ -66,6 +76,7 @@ export const useLoginForm = () => {
     togglePassword,
     isLoading,
     error,
+    loginBlock,
     handleLogin,
   };
 };

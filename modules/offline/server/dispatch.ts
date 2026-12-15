@@ -24,7 +24,7 @@ import { resolveNotaCreditoPaymentMethod } from "../../facturas/lib/nota-credito
 import type { SqlDriver } from "../lib/db/driver.ts";
 import { DISK_FULL_STATUS, diskFullBody, isDiskFullError } from "../lib/db/disk.ts";
 import { localHandlerFor, type LocalHandler } from "../lib/gate.ts";
-import { enqueue, releaseBlocked } from "../lib/outbox/engine.ts";
+import { enqueue, lastOutboxSeq, releaseBlocked } from "../lib/outbox/engine.ts";
 import {
   clearSaleIntent,
   discardSaleIntent,
@@ -47,14 +47,25 @@ import {
 } from "../lib/repos/catalog.ts";
 import { addCashMovement, expectedTotals, saveArqueo } from "../lib/repos/cash-ledger.ts";
 import { loadLease } from "../lib/repos/lease.ts";
-import { requireOfflinePin, type PinCheckResult } from "../lib/pin.ts";
+import {
+  CIERRE_PENDIENTE_CODE,
+  CIERRE_PENDIENTE_MESSAGE,
+  loadPendingClose,
+} from "../lib/repos/cierre-pendiente.ts";
+import { logSync } from "../lib/repos/sync-log.ts";
+import { isSupervisorApproval, requireOfflinePin, type PinCheckResult } from "../lib/pin.ts";
+import {
+  assessOrderDiscount,
+  DISCOUNT_LIMIT_EXCEEDED_CODE,
+  discountLimitMessage,
+} from "../lib/discount-limit.ts";
 import { getMeta, getNumberMeta, RATE_META_KEY } from "../lib/repos/meta.ts";
 import { negativeStockGuard, sellGate } from "../lib/stock.ts";
 import { localSessionResponse } from "../lib/session-response.ts";
 import { createLocalOrder, getLocalOrder, setOrderStatus, type LocalOrderInput } from "../lib/repos/orders.ts";
 import { canOpenTray } from "../lib/pending-items.ts";
 import { completarVenta, hasFiscalReceipt, sustituirLinea } from "../lib/tray-exits.ts";
-import { findPendingZCapture, upsertZReport } from "../lib/repos/z-pending.ts";
+import { findPendingZCapture, upsertZReport, zIdempotencyKey } from "../lib/repos/z-pending.ts";
 import { validarZPending, type ZModo, type ZPendingInput } from "../lib/z-report.ts";
 import type { Forwarder, ForwardRequest, ForwardResult } from "./forward.ts";
 
@@ -179,6 +190,8 @@ async function ejecutarHandler(
       return guardarCapturaZMaquina(ctx, now);
     case "z.report":
       return guardarReporteZ(ctx, now);
+    case "z.recapture":
+      return recapturarZ(ctx, now);
     case "session":
       return leerSesion(ctx);
     case "catalog":
@@ -445,6 +458,20 @@ function guardarVenta(ctx: OfflineRequestContext, now: string): OfflineResponse 
     return ventaGuardada(orderId);
   }
 
+  // C2: con el turno pendiente de cierre no se vende mas. El rechazo es
+  // explicito y no escribe nada: solo queda sincronizar y reintentar el cierre.
+  if (loadPendingClose(ctx.driver) !== null) {
+    return {
+      status: 409,
+      body: {
+        success: false,
+        offline: true,
+        code: CIERRE_PENDIENTE_CODE,
+        message: CIERRE_PENDIENTE_MESSAGE,
+      },
+    };
+  }
+
   // S26/B2: mientras haya un comprobante impreso sin venta registrada no se cobra
   // otra venta. Cobrar la MISMA orden de la intencion si vale: es la venta que
   // quedo a medias, y al persistirse limpia la intencion (mas abajo, en la misma
@@ -477,6 +504,15 @@ function guardarVenta(ctx: OfflineRequestContext, now: string): OfflineResponse 
           "La venta a crédito necesita internet: el límite de crédito no se puede verificar sin conexión.",
       },
     };
+  }
+
+  // D3/S18: un descuento por encima del limite offline exige el PIN de un
+  // supervisor verificado contra el lease. Se comprueba ANTES de escribir una
+  // sola fila: el rechazo no deja venta, ni stock, ni caja, ni outbox.
+  const rechazoDescuento = evaluarDescuento(ctx, modelo, now);
+
+  if (rechazoDescuento !== null) {
+    return rechazoDescuento;
   }
 
   const sesionCajaId = sesionDe(ctx, modelo);
@@ -800,6 +836,68 @@ function evaluarTopeNegativos(
   }
 
   return { negativeStock: true };
+}
+
+/**
+ * Compuerta del descuento offline (D3, S18).
+ *
+ * `assessOrderDiscount` calcula el porcentaje sobre el subtotal sin descuento;
+ * si supera el limite, la unica salida es un PIN valido que `requireOfflinePin`
+ * convierta en una aprobacion de supervisor con su marca interna (nunca un
+ * booleano ni un campo del body).
+ */
+function evaluarDescuento(
+  ctx: OfflineRequestContext,
+  modelo: Record<string, unknown>,
+  now: string,
+): OfflineResponse | null {
+  const crudas = Array.isArray(modelo.medications) ? modelo.medications : [];
+  const lineas = crudas
+    .map((cruda) => registro(cruda))
+    .filter((linea): linea is Record<string, unknown> => linea !== null)
+    .map((linea) => ({
+      price: numeroFinito(linea.price) ?? 0,
+      quantity: numeroFinito(linea.quantity ?? linea.qty) ?? 0,
+      discount: numeroFinito(linea.discount),
+    }));
+  const evaluacion = assessOrderDiscount(lineas);
+
+  if (!evaluacion.exceeded) {
+    return null;
+  }
+
+  const rechazo = (): OfflineResponse => ({
+    status: 409,
+    body: {
+      success: false,
+      offline: true,
+      code: DISCOUNT_LIMIT_EXCEEDED_CODE,
+      requiresSupervisorPin: true,
+      discountPercent: Math.round(evaluacion.discountPercent * 100) / 100,
+      limitPercent: evaluacion.limitPercent,
+      message: discountLimitMessage(evaluacion),
+    },
+  });
+
+  const pin = pinDeSupervisor(modelo);
+
+  if (pin === null) {
+    return rechazo();
+  }
+
+  const check = requireOfflinePin(ctx.driver, ctx.agent.id, pin, now);
+
+  if (!check.ok) {
+    return respuestaDePin(check);
+  }
+
+  // Solo la aprobacion acuñada por el gate de PIN levanta el limite: un booleano
+  // o un objeto plano en el body no pasan esta marca.
+  if (!isSupervisorApproval(check.approval)) {
+    return rechazo();
+  }
+
+  return null;
 }
 
 function pinDeSupervisor(modelo: Record<string, unknown>): string | null {
@@ -1846,7 +1944,7 @@ function encolarZ(
 
   const fila = upsertZReport(ctx.driver, input, {
     now,
-    dependsOn: ultimoSeqOutbox(ctx.driver),
+    dependsOn: lastOutboxSeq(ctx.driver),
   });
   const payload = registro(fila.payload);
   const reg = registro(payload?.registro) ?? {};
@@ -1879,6 +1977,150 @@ function respuestaZInvalido(message: string): OfflineResponse {
   return {
     status: 400,
     body: { success: false, offline: true, code: "Z_INVALID", message },
+  };
+}
+
+/** Codigo del rechazo cuando falta el motivo de la recaptura (C10). */
+const Z_RECAPTURE_REASON_REQUIRED_CODE = "Z_RECAPTURE_REASON_REQUIRED";
+
+/**
+ * `z.recapture`: recaptura un Z fisico perdido desde la lectura de la maquina
+ * (C10).
+ *
+ * Es una accion local que entra a la MISMA cola que T27 (`z.report`, idempotente
+ * por turno/fecha/origen/numero) y que deja auditoria de quien la hizo y por que:
+ * la fila de `sync_log` con fase `audit` lleva el agente autenticado y el motivo.
+ * Sin motivo no se recaptura nada: la recaptura de un cierre fiscal siempre tiene
+ * que poder explicarse.
+ */
+function recapturarZ(ctx: OfflineRequestContext, now: string): OfflineResponse {
+  const cuerpo = registro(primerElemento(ctx.body));
+
+  if (cuerpo === null) {
+    return respuestaZInvalido("la recaptura del Z necesita la lectura de la maquina en el body");
+  }
+
+  const motivoCrudo = cuerpo.motivo ?? cuerpo.reason;
+  const motivo = typeof motivoCrudo === "string" ? motivoCrudo.trim() : "";
+
+  if (motivo === "") {
+    return {
+      status: 400,
+      body: {
+        success: false,
+        offline: true,
+        code: Z_RECAPTURE_REASON_REQUIRED_CODE,
+        message:
+          "La recaptura del Z necesita un motivo: queda auditado quién la hizo y por qué.",
+      },
+    };
+  }
+
+  const lease = loadLease(ctx.driver);
+
+  if (lease === null) {
+    return { status: 409, body: NO_SESSION_BODY };
+  }
+
+  const farmaciaId = texto(cuerpo.farmaciaId ?? cuerpo.farmacia_id) ?? lease.pharmacyId;
+
+  if (typeof farmaciaId !== "string" || farmaciaId === "") {
+    return respuestaZInvalido("la recaptura del Z no trae la farmacia");
+  }
+
+  const sesionCajaId =
+    texto(cuerpo.sesion_caja_id) ?? texto(cuerpo.sesionCajaId) ?? lease.sesionCajaId;
+  const fecha =
+    texto(cuerpo.fiscal_date) ?? texto(cuerpo.fiscalDate) ?? now.slice(0, 10);
+  const maquina = registro(
+    cuerpo.maquina ?? cuerpo.lectura_maquina ?? cuerpo.lecturaMaquina,
+  );
+  const numeroCrudo =
+    cuerpo.z_number_maquina ??
+    cuerpo.z_number ??
+    cuerpo.zNumber ??
+    maquina?.z_number ??
+    maquina?.z_number_maquina;
+  const numeroZ = numeroZDe(numeroCrudo);
+  const origenCrudo = cuerpo.origen ?? cuerpo.origen_facturacion;
+  // La recaptura es desde la lectura de la maquina; si el cuerpo declara otro
+  // origen valido, manda el declarado (misma regla que el registro del Z).
+  const origenDeclarado = texto(origenCrudo)?.trim().toLowerCase();
+  const modo: ZModo =
+    origenDeclarado !== undefined && (Z_MODOS as readonly string[]).includes(origenDeclarado)
+      ? (origenDeclarado as ZModo)
+      : "maquina_fiscal";
+  const agenteId = ctx.agent.id || lease.agentId;
+
+  const input: ZPendingInput = {
+    modo,
+    farmaciaId,
+    fecha,
+    numeroZ,
+    lecturaMaquina: modo === "maquina_fiscal" ? maquina : null,
+    totales: totalesZ(ctx.driver, sesionCajaId, modo === "maquina_fiscal" ? maquina : null),
+    sesionCajaId,
+    cajaId: lease.cajaId,
+    agenteId,
+  };
+  const validacion = validarZPending(input);
+
+  if (!validacion.ok) {
+    return respuestaZInvalido(
+      `Z pendiente invalido: faltan ${validacion.missing.join(", ")}`,
+    );
+  }
+
+  const idempotencyKey = zIdempotencyKey(input);
+
+  const { fila, syncLogId } = ctx.driver.transaction(() => {
+    const guardada = upsertZReport(ctx.driver, input, {
+      now,
+      dependsOn: lastOutboxSeq(ctx.driver),
+    });
+    const auditId = logSync(ctx.driver, {
+      at: now,
+      phase: "audit",
+      kind: "z.report",
+      outcome: "recapture",
+      payloadExcerpt: JSON.stringify({
+        agentId: agenteId,
+        reason: motivo,
+        sesionCajaId,
+        farmaciaId,
+        idempotencyKey,
+      }),
+      error: null,
+    });
+
+    return { fila: guardada, syncLogId: auditId };
+  });
+
+  const payload = registro(fila.payload);
+  const reg = registro(payload?.registro) ?? {};
+  const maquinaGuardada = registro(reg.maquina);
+  const numero = typeof reg.z_number === "number" ? reg.z_number : null;
+
+  return {
+    status: 201,
+    body: {
+      success: true,
+      offline: true,
+      pending: true,
+      recaptured: true,
+      maquina_presente: maquinaGuardada !== null,
+      audit: { agentId: agenteId, reason: motivo, at: now, syncLogId },
+      data: {
+        id: `Z-OFFLINE-${fila.seq}`,
+        pharmacy_id: farmaciaId,
+        z_number: numero,
+        fiscal_serial: texto(reg.fiscal_serial) ?? "",
+        fiscal_date: texto(reg.fiscal_date) ?? fecha,
+        origen: texto(reg.origen) ?? input.modo,
+        libro_estado: "Pendiente",
+        maquina: maquinaGuardada,
+      },
+    },
   };
 }
 
@@ -1944,12 +2186,6 @@ function numeroZDe(valor: unknown): string | number | null {
   }
 
   return null;
-}
-
-function ultimoSeqOutbox(driver: SqlDriver): number | null {
-  const fila = driver.get<{ seq: number | null }>("SELECT MAX(seq) AS seq FROM outbox");
-
-  return fila?.seq ?? null;
 }
 
 /** Id de farmacia de `/admin/farmacias/{id}/z-reports[/captura-maquina]`. */

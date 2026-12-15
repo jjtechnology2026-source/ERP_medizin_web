@@ -59,6 +59,18 @@ export interface OfflineStatusCounts {
   zPending?: number;
   /** Lotes con stock negativo sin conteo fisico (§6.3). */
   uncountedNegatives?: number;
+  /** Diferencias de precio/stock que el ERP importo mientras el POS estaba offline (E5). */
+  catalogChanges?: number;
+}
+
+/**
+ * Turno pendiente de cierre (C2): el cierre se inicio y su envio no confirmo.
+ * Mientras exista, no se vende: solo se sincroniza y se reintenta el cierre.
+ */
+export interface OfflineClosePendingInfo {
+  sesionCajaId: string;
+  startedAt: string;
+  lastError: string | null;
 }
 
 /** Aviso que hay que mostrarle al cajero. */
@@ -101,6 +113,8 @@ export interface OfflineStatus {
   readOnly?: OfflineReadOnlyInfo | null;
   /** Comprobante impreso sin venta registrada (B2), o `null` si no hay. */
   saleIntent?: OfflineSaleIntentInfo | null;
+  /** Turno pendiente de cierre (C2), o `null` si el turno sigue abierto. */
+  closePending?: OfflineClosePendingInfo | null;
   /** Ancla de confianza de la clave del lease (S27/H2). */
   leaseTrust?: OfflineLeaseTrust | null;
   /** Corte por `min_app_version` del lease firmado (S28/F6), o `null` si cumple. */
@@ -150,6 +164,8 @@ export interface OfflineTraySnapshot {
   readOnly?: OfflineReadOnlyInfo | null;
   /** Intencion de venta sin resolver (B2), o `null`. */
   saleIntent?: OfflineSaleIntentInfo | null;
+  /** Turno pendiente de cierre (C2), o `null`. */
+  closePending?: OfflineClosePendingInfo | null;
   /** Ancla de confianza de la clave del lease (S27/H2). */
   leaseTrust?: OfflineLeaseTrust;
   /** Corte por `min_app_version` del lease firmado (S28/F6), o `null`. */
@@ -457,6 +473,7 @@ export function mergeTraySnapshot(status: OfflineStatus, snapshot: OfflineTraySn
     // viajan con el snapshot: es el sidecar el que los conoce.
     readOnly: snapshot.readOnly ?? null,
     saleIntent: snapshot.saleIntent ?? null,
+    closePending: snapshot.closePending ?? null,
     leaseTrust: snapshot.leaseTrust ?? status.leaseTrust ?? null,
     appVersionBlock: snapshot.appVersionBlock ?? status.appVersionBlock ?? null,
     counts: {
@@ -473,6 +490,9 @@ export function mergeTraySnapshot(status: OfflineStatus, snapshot: OfflineTraySn
               "uncountedNegatives",
             ),
           }
+        : {}),
+      ...(snapshot.counts.catalogChanges !== undefined
+        ? { catalogChanges: assertContador(snapshot.counts.catalogChanges, "catalogChanges") }
         : {}),
     },
   };

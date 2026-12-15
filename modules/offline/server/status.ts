@@ -9,6 +9,8 @@
 
 import type { SqlDriver } from "../lib/db/driver.ts";
 import { loadSaleIntent } from "../lib/repos/sale-intent.ts";
+import { loadPendingClose } from "../lib/repos/cierre-pendiente.ts";
+import { countCatalogAudit } from "../lib/repos/catalog-audit.ts";
 import type {
   OfflineStatusCounts,
   OfflineTrayItem,
@@ -96,9 +98,17 @@ export function readTraySnapshot(driver: SqlDriver): OfflineTraySnapshot {
     // caerse con un 500.
     return {
       items: [],
-      counts: { pending: 0, conflicts: 0, incidents: 0, zPending: 0, uncountedNegatives: 0 },
+      counts: {
+        pending: 0,
+        conflicts: 0,
+        incidents: 0,
+        zPending: 0,
+        uncountedNegatives: 0,
+        catalogChanges: 0,
+      },
       readOnly,
       saleIntent: null,
+      closePending: null,
       leaseTrust: describeLeaseTrust(driver),
       // F6/S28: sin base legible no se puede leer el `min_app_version` del lease.
       appVersionBlock: null,
@@ -162,6 +172,9 @@ function leerCola(driver: SqlDriver, readOnly: OfflineTraySnapshot["readOnly"]):
     incidents: toNumber(incidentes?.total),
     zPending: countPendingZ(driver),
     uncountedNegatives: countUncountedNegatives(driver),
+    // E5: diferencias de precio/stock que el ERP importo mientras el POS estaba
+    // offline, auditadas al refrescar el catalogo tras reconectar.
+    catalogChanges: countCatalogAudit(driver),
   };
 
   return {
@@ -171,6 +184,9 @@ function leerCola(driver: SqlDriver, readOnly: OfflineTraySnapshot["readOnly"]):
     // S26/B2: una venta impresa que no llego a guardarse queda como intencion
     // viva; el snapshot la expone para que la UI muestre el aviso de reconciliación.
     saleIntent: loadSaleIntent(driver),
+    // C2: turno pendiente de cierre (el envio del cierre no confirmo). Mientras
+    // exista, no se vende: la UI de cierre y la bandeja lo muestran.
+    closePending: loadPendingClose(driver),
     // S27/H2: de donde salio la clave publica que verifica el lease. Si es la
     // copia editable de la base, el ancla esta degradada y el snapshot lo dice.
     leaseTrust: describeLeaseTrust(driver),

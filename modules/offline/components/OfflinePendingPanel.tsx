@@ -39,6 +39,7 @@ import {
 } from "../lib/gate.ts";
 import { LEGAL_EXITS, canOpenTray, toPendingRows, type PendingRow } from "../lib/pending-items.ts";
 import { exitAvailability } from "../lib/tray-exits.ts";
+import OfflineZRecapture from "./OfflineZRecapture.tsx";
 import { useOfflineStatus } from "./useOfflineStatus.ts";
 
 export default function OfflinePendingPanel() {
@@ -474,6 +475,29 @@ function OfflinePendingPanelActive() {
                   </p>
                 </div>
               )}
+
+              {/* E5: el ERP cambió precios o stock mientras la caja estaba offline.
+                  Las ventas ya cobradas no se tocan: la diferencia quedó auditada. */}
+              {(status.counts.catalogChanges ?? 0) > 0 && (
+                <div className="mt-4 flex items-start gap-2 rounded-2xl border border-sky-200 bg-sky-50 px-3 py-2.5">
+                  <HiOutlineExclamationCircle
+                    size={16}
+                    className="mt-0.5 shrink-0 text-sky-600"
+                    aria-hidden="true"
+                  />
+                  <p className="text-[11px] font-bold leading-relaxed text-sky-900">
+                    El ERP cambió {status.counts.catalogChanges}{" "}
+                    {status.counts.catalogChanges === 1 ? "precio o stock" : "precios o stock"} de
+                    productos mientras la caja estaba sin conexión. La diferencia quedó auditada;
+                    las ventas ya cobradas no se tocaron.
+                  </p>
+                </div>
+              )}
+
+              {/* C10: recaptura del Z físico perdido desde la lectura de la máquina. */}
+              <div className="mt-4">
+                <OfflineZRecapture />
+              </div>
             </div>
 
             <p className="border-t border-slate-100 px-5 py-3 text-[10px] font-medium leading-relaxed text-slate-400">

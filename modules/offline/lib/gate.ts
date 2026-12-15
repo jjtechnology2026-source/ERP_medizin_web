@@ -56,6 +56,9 @@ export const SALE_INTENT_LINK_PATH = "/offline/sale-intent/link";
 /** Ruta local reservada: descarta el comprobante pendiente con un motivo auditado. */
 export const SALE_INTENT_DISCARD_PATH = "/offline/sale-intent/discard";
 
+/** Ruta local reservada: recaptura un Z fisico perdido desde la lectura de la maquina (C10). */
+export const Z_RECAPTURE_PATH = "/offline/z/recapture";
+
 export type GateRoute = "backend" | "local" | "queue" | "unsupported";
 
 export interface GateInput {
@@ -84,6 +87,7 @@ export type LocalHandler =
         | "arqueo"
         | "z.report"
         | "z.captura"
+        | "z.recapture"
         | "tray.complete"
         | "tray.substitute"
         | "tray.refund"
@@ -105,6 +109,14 @@ const CATALOG_PATH = /^\/admin\/pharmacy\/[^/]+\/medications\/cursor$/;
 
 /** Captura de la lectura del Z que imprime la maquina fiscal (S15). */
 const Z_CAPTURE_PATH = /^\/admin\/farmacias\/[^/]+\/z-reports\/captura-maquina$/;
+
+/** Cierre de caja: exige internet y, si no confirma, deja el turno en CIERRE_PENDIENTE (S4, C2). */
+const CLOSE_PATH = /^\/admin\/sesiones\/cierre(?:\/|$)/;
+
+/** `true` si el path es el cierre de caja (acepta query, mayusculas y barra final). */
+export function isClosePath(path: string): boolean {
+  return CLOSE_PATH.test(normalizePath(path));
+}
 
 /** Alta / registro del reporte Z en el libro (S15, C9). */
 const Z_REPORT_PATH = /^\/admin\/farmacias\/[^/]+\/z-reports$/;
@@ -189,6 +201,10 @@ export function localHandlerFor(path: string): LocalHandler | null {
       return { kind: "intent.link", write: true };
     case "/offline/sale-intent/discard":
       return { kind: "intent.discard", write: true };
+    case "/offline/z/recapture":
+      // C10: recaptura de un Z fisico perdido desde la lectura de la maquina.
+      // Entra a la misma cola `z.report` y deja auditoria del agente y el motivo.
+      return { kind: "z.recapture", write: true };
     default:
       if (Z_CAPTURE_PATH.test(normalizado)) {
         return { kind: "z.captura", write: true };

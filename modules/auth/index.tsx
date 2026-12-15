@@ -13,7 +13,7 @@ import { useAuth } from "@/modules/core/hooks/useAuth";
 export default function LoginForm() {
   const { status, data: session } = useSession();
   const { logout } = useAuth();
-  const { username, setUsername, password, setPassword, showPassword, togglePassword, isLoading, error: loginError, handleLogin } = useLoginForm();
+  const { username, setUsername, password, setPassword, showPassword, togglePassword, isLoading, error: loginError, loginBlock, handleLogin } = useLoginForm();
   const router = useRouter();
   const isTestMode = process.env.NEXT_PUBLIC_TEST_MODE === "true";
 
@@ -68,7 +68,23 @@ export default function LoginForm() {
           <p className="text-gray-400 text-sm font-bold mt-1">Ingresa tus credenciales para continuar</p>
         </div>
 
-        {loginError && <div className="mb-6 p-4 bg-red-50 border border-red-100 text-red-600 text-sm rounded-2xl text-center font-medium">{loginError}</div>}
+        {/* A1: primer arranque sin internet en el build de escritorio. En vez del
+            error crudo de axios se muestra el bloqueo explicito: se necesita
+            internet para iniciar el turno (y por que). En la web es null (S9). */}
+        {loginBlock !== null ? (
+          <div
+            role="alert"
+            data-code={loginBlock.code}
+            className="mb-6 p-4 bg-amber-50 border border-amber-200 text-amber-900 text-sm rounded-2xl text-center font-medium"
+          >
+            <p className="font-black uppercase tracking-wider text-[11px] text-amber-800">
+              {loginBlock.title}
+            </p>
+            <p className="mt-1 text-[12px] leading-relaxed font-semibold">{loginBlock.message}</p>
+          </div>
+        ) : (
+          loginError && <div className="mb-6 p-4 bg-red-50 border border-red-100 text-red-600 text-sm rounded-2xl text-center font-medium">{loginError}</div>
+        )}
 
         <form className="space-y-6" onSubmit={handleLogin}>
           {/* Input Usuario */}

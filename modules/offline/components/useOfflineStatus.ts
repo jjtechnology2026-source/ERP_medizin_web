@@ -68,7 +68,7 @@ async function leerEstadoLocal(): Promise<OfflineTraySnapshot | null> {
 
     if (typeof datos !== "object" || datos === null) return null;
 
-    const { items, counts, lastSync, readOnly, saleIntent, leaseTrust, appVersionBlock } =
+    const { items, counts, lastSync, readOnly, saleIntent, closePending, leaseTrust, appVersionBlock } =
       datos as Partial<OfflineTraySnapshot>;
 
     if (!Array.isArray(items) || typeof counts !== "object" || counts === null) return null;
@@ -81,6 +81,8 @@ async function leerEstadoLocal(): Promise<OfflineTraySnapshot | null> {
       // los decide el sidecar; la UI solo los muestra.
       ...(readOnly !== undefined ? { readOnly } : {}),
       ...(saleIntent !== undefined ? { saleIntent } : {}),
+      // C2: turno pendiente de cierre (el envio del cierre no confirmo).
+      ...(closePending !== undefined ? { closePending } : {}),
       // S27/H2: el ancla de confianza del lease tambien lo decide el sidecar.
       ...(leaseTrust !== undefined ? { leaseTrust } : {}),
       // S28/F6: el corte por `min_app_version` del lease firmado.

@@ -293,4 +293,27 @@ ALTER TABLE session_lease ADD COLUMN clock_checks INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE terminal ADD COLUMN hostname TEXT NOT NULL DEFAULT '';
 `,
   },
+  {
+    version: 7,
+    name: "auditoria-catalogo",
+    // E5: el ERP importo precios y stock mientras el POS estaba offline. Al
+    // refrescar el catalogo tras reconectar se guarda la diferencia contra el
+    // cache local (producto, lote, precio y stock de cada lado y fecha) para que
+    // el cajero o el supervisor lo vean. Las ventas ya cobradas no se tocan.
+    sql: `
+CREATE TABLE catalog_audit (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  product_id TEXT NOT NULL,
+  lote TEXT NOT NULL DEFAULT '',
+  local_price INTEGER NOT NULL,
+  local_stock INTEGER NOT NULL,
+  server_price INTEGER NOT NULL,
+  server_stock INTEGER NOT NULL,
+  detected_at TEXT NOT NULL
+);
+
+CREATE INDEX idx_catalog_audit_detected ON catalog_audit(detected_at);
+CREATE INDEX idx_catalog_audit_product ON catalog_audit(product_id, lote);
+`,
+  },
 ];

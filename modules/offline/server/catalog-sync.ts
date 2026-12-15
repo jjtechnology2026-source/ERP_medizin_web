@@ -16,9 +16,12 @@ import {
   DEFAULT_CATALOG_TTL_MS,
   isCatalogFresh,
   latestCatalogRow,
+  searchProducts,
   upsertProducts,
+  type CatalogProduct,
   type ProductUpsert,
 } from "../lib/repos/catalog.ts";
+import { recordCatalogChanges, type CatalogAuditChange } from "../lib/repos/catalog-audit.ts";
 import type { Forwarder } from "./forward.ts";
 
 /** Pagina maxima que acepta el backend en el listado de inventario. */
@@ -170,8 +173,21 @@ async function descargarYGuardar(
 
   // Recien con todas las paginas juntas se reemplaza el snapshot: o entra el
   // catalogo completo o queda el anterior.
-  if (recogidos.length > 0) {
-    upsertProducts(driver, recogidos, { now: nowIso });
+  //
+  // E5: antes de pisar el cache se comparan los precios y el stock descargados
+  // contra los valores locales. Lo que el ERP importo mientras el POS estaba
+  // offline queda auditado en la MISMA transaccion que el snapshot nuevo; las
+  // ventas ya cobradas no se tocan.
+  const cambios = recogidos.length > 0 ? collectCatalogChanges(driver, recogidos, nowIso) : [];
+
+  if (recogidos.length > 0 || cambios.length > 0) {
+    driver.transaction(() => {
+      if (recogidos.length > 0) {
+        upsertProducts(driver, recogidos, { now: nowIso });
+      }
+
+      recordCatalogChanges(driver, cambios);
+    });
   }
 
   return {
@@ -329,6 +345,60 @@ function mapearProducto(
     syncedAt,
     ttlAt,
   };
+}
+
+/**
+ * Diferencias entre el cache local y lo que acaba de traer el servidor (E5).
+ *
+ * Solo compara lotes que YA estaban en el cache: la primera descarga o un
+ * producto nuevo no son "un cambio del ERP mientras el POS estaba offline". El
+ * stock comparado es el del servidor cacheado (`stock_server`), no el stock
+ * efectivo: una venta local pendiente no es una importacion del ERP.
+ */
+function collectCatalogChanges(
+  driver: SqlDriver,
+  recogidos: readonly ProductUpsert[],
+  detectedAt: string,
+): CatalogAuditChange[] {
+  const existentes = new Map<string, CatalogProduct>();
+
+  for (const fila of searchProducts(driver, {})) {
+    existentes.set(claveDeCache(fila.productId, fila.lote), fila);
+  }
+
+  const cambios: CatalogAuditChange[] = [];
+
+  for (const item of recogidos) {
+    const lote = item.lote ?? "";
+    const previa = existentes.get(claveDeCache(item.productId, lote));
+
+    if (previa === undefined) {
+      continue;
+    }
+
+    const serverPrice = item.price;
+    const serverStock = item.stockServer ?? 0;
+
+    if (previa.price === serverPrice && previa.stockServer === serverStock) {
+      continue;
+    }
+
+    cambios.push({
+      productId: item.productId,
+      lote,
+      localPrice: previa.price,
+      localStock: previa.stockServer,
+      serverPrice,
+      serverStock,
+      detectedAt,
+    });
+  }
+
+  return cambios;
+}
+
+function claveDeCache(productId: string, lote: string): string {
+  return `${productId}\u0000${lote}`;
 }
 
 function controladoDe(value: unknown): boolean | null {

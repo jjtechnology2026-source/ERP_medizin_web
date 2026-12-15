@@ -489,6 +489,18 @@ export function backoffDelayMs(attempts: number): number {
   return Math.min(BACKOFF_CAP_MS, Math.round(techo * factor));
 }
 
+/**
+ * Ultima fila de la cola (`MAX(seq)`), o `null` si la cola esta vacia.
+ *
+ * La usan las operaciones que tienen que viajar detras de todo lo pendiente
+ * (arqueo, Z, cierre) como `depends_on`.
+ */
+export function lastOutboxSeq(driver: SqlDriver): number | null {
+  const fila = driver.get<{ seq: number | null }>("SELECT MAX(seq) AS seq FROM outbox");
+
+  return fila?.seq ?? null;
+}
+
 /** Fila del outbox por su clave de idempotencia, o `null` si no existe. */
 export function getOutboxByKey(driver: SqlDriver, idempotencyKey: string): OutboxItem | null {
   const row = driver.get<OutboxRow>(
