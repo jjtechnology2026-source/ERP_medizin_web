@@ -314,3 +314,27 @@ test("el catalogo guarda la marca de controlado del backend (S23, D7)", async (t
   assert.equal(findByBarcode(driver, "7590301")[0].controlled, false);
   assert.equal(findByBarcode(driver, "7590302")[0].controlled, null);
 });
+
+// E6: el listado del backend expone el vencimiento del lote (`vencimiento`). El
+// cache lo guarda por producto/lote para que la venta local pueda marcar un lote
+// vencido con la fecha local. Un lote sin fecha se guarda como NULL: "sin dato"
+// nunca puede leerse como una fecha.
+test("el catalogo guarda el vencimiento del lote que expone el listado (E6)", async (t) => {
+  const driver = await openBaseDePrueba(t, "catalog-sync-vencimiento");
+  const forwarder = forwarderDeCatalogo({
+    inicio: respuestaCatalogo([
+      medicamento({ product_id: "products:P-1", lote: "L-1", vencimiento: "2026-10-10" }),
+      medicamento({ product_id: "products:P-2", barCode: "7590002", lote: "L-2" }),
+      medicamento({ product_id: "products:P-3", barCode: "7590003", lote: "L-3", vencimiento: null }),
+      medicamento({ product_id: "products:P-4", barCode: "7590004", lote: "L-4", vencimiento: "" }),
+    ]),
+  });
+
+  const res = await refreshCatalog(driver, forwarder, { pharmacyId: "F-1", now: NOW });
+
+  assert.equal(res.ok, true);
+  assert.equal(findByBarcode(driver, "7590001")[0].vencimiento, "2026-10-10");
+  assert.equal(findByBarcode(driver, "7590002")[0].vencimiento, null);
+  assert.equal(findByBarcode(driver, "7590003")[0].vencimiento, null);
+  assert.equal(findByBarcode(driver, "7590004")[0].vencimiento, null);
+});

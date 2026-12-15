@@ -316,4 +316,18 @@ CREATE INDEX idx_catalog_audit_detected ON catalog_audit(detected_at);
 CREATE INDEX idx_catalog_audit_product ON catalog_audit(product_id, lote);
 `,
   },
+  {
+    version: 8,
+    name: "vencimiento-lote",
+    // E6: el listado del backend expone el vencimiento del lote (`vencimiento`,
+    // "YYYY-MM-DD"). Se guarda por producto/lote en el cache — NULL cuando el lote
+    // no lo tiene, "sin dato" nunca es una fecha — para detectar el lote vencido
+    // con la fecha LOCAL del equipo en el momento de la venta.
+    // `order_local.expired_lot` es la bandera de incidente sanitario: la venta se
+    // aplica y se cobra igual, pero queda marcada (no es un log silencioso).
+    sql: `
+ALTER TABLE product_cache ADD COLUMN vencimiento TEXT;
+ALTER TABLE order_local ADD COLUMN expired_lot INTEGER NOT NULL DEFAULT 0;
+`,
+  },
 ];

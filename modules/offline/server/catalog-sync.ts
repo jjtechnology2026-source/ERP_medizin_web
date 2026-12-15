@@ -16,6 +16,7 @@ import {
   DEFAULT_CATALOG_TTL_MS,
   isCatalogFresh,
   latestCatalogRow,
+  normalizarVencimiento,
   searchProducts,
   upsertProducts,
   type CatalogProduct,
@@ -330,6 +331,10 @@ function mapearProducto(
   const stockServer = stockRaw === null ? 0 : Math.round(stockRaw);
   const lote = typeof raw.lote === "string" ? raw.lote.trim() : "";
   const controlled = controladoDe(raw.controlled);
+  // E6: el listado del backend expone `vencimiento` ("YYYY-MM-DD") del lote. Se
+  // guarda por producto/lote para poder marcar el lote vencido en la venta; una
+  // fecha ausente o ilegible queda NULL y nunca se marca nada.
+  const vencimiento = normalizarVencimiento(raw.vencimiento ?? raw.fecha_vencimiento_lote);
 
   return {
     productId,
@@ -341,6 +346,7 @@ function mapearProducto(
     basePrice,
     stockServer,
     controlled,
+    vencimiento,
     stockServerAt: syncedAt,
     syncedAt,
     ttlAt,

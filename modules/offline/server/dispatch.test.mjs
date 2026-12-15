@@ -2058,3 +2058,130 @@ test("los permisos de la sesión llegan al contexto: con permiso la salida pasa 
   assert.equal(sinPermisos.body.success, false);
   assert.match(sinPermisos.body.message, /supervisor/i);
 });
+
+/* ------------------------------------------------------------------ */
+/* E6 · Lote vencido detectado con la fecha local                      */
+/* ------------------------------------------------------------------ */
+
+/** Fecha local `YYYY-MM-DD` del reloj inyectado (no la UTC). */
+function fechaLocalDe(iso) {
+  const fecha = new Date(iso);
+  const y = fecha.getFullYear();
+  const m = String(fecha.getMonth() + 1).padStart(2, "0");
+  const d = String(fecha.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
+/** Corre `dias` (positivo o negativo) sobre una fecha `YYYY-MM-DD` local. */
+function correrDias(dia, dias) {
+  const [y, m, d] = dia.split("-").map(Number);
+  return fechaLocalDe(new Date(y, m - 1, d + dias).toISOString());
+}
+
+// E6: la dispensacion ya ocurrio y ocultarla es peor. La venta se aplica, pero
+// con bandera de incidente sanitario: aviso explicito al cajero y marca
+// persistida en la orden. Nada se bloquea: ni stock, ni caja, ni outbox.
+test("un lote vencido se vende con aviso sanitario y queda marcado en la orden (E6)", async (t) => {
+  const driver = await openBaseDePrueba(t, "dispatch-vencido");
+  const ayer = correrDias(fechaLocalDe(NOW), -1);
+  upsertProducts(driver, [
+    { ...producto("prod-1", "7590001", "L1", 10), vencimiento: ayer },
+  ]);
+
+  const res = await handleOfflineRequest(
+    pedido(driver, {
+      path: "/admin/Orders/insertorder",
+      body: cuerpoVenta(),
+      params: { sesion_caja_id: "ses-1" },
+    }),
+  );
+
+  assert.equal(res.status, 201, "la venta NO se bloquea");
+  assert.equal(res.body.success, true);
+  assert.equal(res.body.orderId, "ORD-0001");
+  assert.equal(res.body.sanitaryIncident, true, "la respuesta lleva la bandera sanitaria");
+  assert.ok(Array.isArray(res.body.warnings) && res.body.warnings.length === 1);
+  const aviso = res.body.warnings[0];
+  assert.equal(aviso.code, "EXPIRED_LOT");
+  assert.equal(aviso.productId, "prod-1");
+  assert.equal(aviso.lote, "L1");
+  assert.equal(aviso.vencimiento, ayer);
+  assert.match(aviso.message, /vencid/i, "el aviso dice que el lote esta vencido");
+  assert.match(String(res.body.message), /sanitari/i, "el mensaje al cajero lo avisa");
+
+  // La marca vive en la base: sobrevive al reinicio y la lee el reporte.
+  const orden = getLocalOrder(driver, "ORD-0001");
+  assert.equal(orden.expiredLot, true);
+  const fila = driver.get("SELECT expired_lot AS expiredLot FROM order_local WHERE id = ?", [
+    "ORD-0001",
+  ]);
+  assert.equal(fila.expiredLot, 1);
+
+  // Nada se bloqueo: stock descontado y la operacion encolada para sincronizar.
+  const stock = driver.get(
+    "SELECT delta FROM stock_movement_local WHERE product_id = ? AND lote = ?",
+    ["prod-1", "L1"],
+  );
+  assert.equal(stock.delta, -2);
+  assert.equal(filasOutbox(driver).length, 1);
+
+  // D12: el reintento de la misma venta no duplica nada y no pierde el aviso.
+  const repetida = await handleOfflineRequest(
+    pedido(driver, {
+      path: "/admin/Orders/insertorder",
+      body: cuerpoVenta(),
+      params: { sesion_caja_id: "ses-1" },
+    }),
+  );
+  assert.equal(repetida.status, 201);
+  assert.equal(repetida.body.sanitaryIncident, true, "el reintento vuelve con el mismo aviso");
+  assert.equal(
+    driver.get("SELECT count(*) AS total FROM order_local").total,
+    1,
+    "la venta repetida no crea una segunda orden",
+  );
+});
+
+test("un lote vigente no se marca ni cambia la respuesta de la venta (E6)", async (t) => {
+  const driver = await openBaseDePrueba(t, "dispatch-vigente");
+  const manana = correrDias(fechaLocalDe(NOW), 1);
+  upsertProducts(driver, [
+    { ...producto("prod-1", "7590001", "L1", 10), vencimiento: manana },
+  ]);
+
+  const res = await handleOfflineRequest(
+    pedido(driver, {
+      path: "/admin/Orders/insertorder",
+      body: cuerpoVenta(),
+      params: { sesion_caja_id: "ses-1" },
+    }),
+  );
+
+  assert.equal(res.status, 201);
+  assert.deepEqual(res.body, {
+    success: true,
+    offline: true,
+    orderId: "ORD-0001",
+    id: "ORD-0001",
+    message: "guardada local",
+  });
+  assert.equal(getLocalOrder(driver, "ORD-0001").expiredLot, false);
+});
+
+test("un lote sin fecha de vencimiento nunca se marca (E6)", async (t) => {
+  const driver = await openBaseDePrueba(t, "dispatch-sin-vencimiento");
+  upsertProducts(driver, [producto("prod-1", "7590001", "L1", 10)]);
+
+  const res = await handleOfflineRequest(
+    pedido(driver, {
+      path: "/admin/Orders/insertorder",
+      body: cuerpoVenta(),
+      params: { sesion_caja_id: "ses-1" },
+    }),
+  );
+
+  assert.equal(res.status, 201);
+  assert.equal(res.body.sanitaryIncident, undefined);
+  assert.deepEqual(res.body.warnings, undefined);
+  assert.equal(getLocalOrder(driver, "ORD-0001").expiredLot, false);
+});

@@ -32,6 +32,11 @@ export interface CatalogProduct {
   stockServer: number;
   /** Marca del backend; `null` si el catalogo no la trajo (se bloquea solo true). */
   controlled: boolean | null;
+  /**
+   * Vencimiento del lote en `YYYY-MM-DD` (E6), tal como lo expone el listado del
+   * backend. `null` = el lote no tiene fecha conocida (nunca se marca vencido).
+   */
+  vencimiento: string | null;
   stockServerAt: string | null;
   syncedAt: string;
   ttlAt: string;
@@ -47,6 +52,8 @@ export interface ProductUpsert {
   basePrice: number;
   stockServer?: number;
   controlled?: boolean | null;
+  /** Vencimiento del lote en `YYYY-MM-DD`; `null`/ausente = sin fecha conocida. */
+  vencimiento?: string | null;
   stockServerAt?: string | null;
   syncedAt?: string;
   /** Si no viene, se calcula `synced_at + DEFAULT_CATALOG_TTL_MS`. */
@@ -80,6 +87,7 @@ const SELECT_COLUMNS = `
   base_price AS basePrice,
   stock_server AS stockServer,
   controlled,
+  vencimiento,
   stock_server_at AS stockServerAt,
   synced_at AS syncedAt,
   ttl_at AS ttlAt
@@ -107,11 +115,12 @@ export function upsertProducts(
       assertEntero(product.price, `price de ${product.productId}`);
       assertEntero(product.basePrice, `basePrice de ${product.productId}`);
       assertEntero(product.stockServer ?? 0, `stockServer de ${product.productId}`);
+      const vencimiento = normalizarVencimiento(product.vencimiento);
 
       driver.run(
         `INSERT INTO product_cache (product_id, pharmacy_id, lote, bar_code, name, price,
-           base_price, stock_server, controlled, stock_server_at, synced_at, ttl_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           base_price, stock_server, controlled, vencimiento, stock_server_at, synced_at, ttl_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(product_id, lote) DO UPDATE SET
            pharmacy_id = excluded.pharmacy_id,
            bar_code = excluded.bar_code,
@@ -120,6 +129,7 @@ export function upsertProducts(
            base_price = excluded.base_price,
            stock_server = excluded.stock_server,
            controlled = excluded.controlled,
+           vencimiento = excluded.vencimiento,
            stock_server_at = excluded.stock_server_at,
            synced_at = excluded.synced_at,
            ttl_at = excluded.ttl_at`,
@@ -137,6 +147,7 @@ export function upsertProducts(
             : product.controlled
               ? 1
               : 0,
+          vencimiento,
           product.stockServerAt ?? null,
           syncedAt,
           ttlAt,
@@ -432,6 +443,21 @@ function assertEntero(value: number, label: string): void {
   if (!Number.isInteger(value)) {
     throw new Error(`${label} tiene que ser un entero en unidades menores, llego ${value}`);
   }
+}
+
+/**
+ * E6: el vencimiento se guarda como `YYYY-MM-DD` y nada mas. Un valor vacio, no
+ * textual o con basura alrededor es "sin fecha" (`null`): inventar una fecha
+ * marcaria lotes vigentes o escondaria lotes vencidos.
+ */
+export function normalizarVencimiento(value: unknown): string | null {
+  if (typeof value !== "string") {
+    return null;
+  }
+
+  const dia = value.trim().slice(0, 10);
+
+  return /^\d{4}-\d{2}-\d{2}$/.test(dia) ? dia : null;
 }
 
 function canonical(value: string): string {

@@ -454,8 +454,26 @@ function guardarVenta(ctx: OfflineRequestContext, now: string): OfflineResponse 
 
   // D12: el doble clic en cobrar vuelve con el mismo id. Se devuelve lo mismo y no
   // se escribe nada: ni segunda orden, ni doble descuento de stock.
-  if (getLocalOrder(ctx.driver, orderId) !== null) {
-    return ventaGuardada(orderId);
+  const yaGuardada = getLocalOrder(ctx.driver, orderId);
+
+  if (yaGuardada !== null) {
+    // E6: si la venta ya guardada entró con un lote vencido, el reintento del POS
+    // vuelve a recibir el mismo aviso sanitario (nunca se pierde por un doble clic).
+    const incidentesPrevia = yaGuardada.expiredLot
+      ? evaluarLotesVencidos(
+          ctx.driver,
+          yaGuardada.items.map((item) => ({
+            productId: item.productId,
+            lote: item.lote,
+            qty: item.qty,
+            price: item.price,
+            total: item.total,
+          })),
+          now,
+        )
+      : [];
+
+    return ventaGuardada(orderId, incidentesPrevia);
   }
 
   // C2: con el turno pendiente de cierre no se vende mas. El rechazo es
@@ -528,6 +546,12 @@ function guardarVenta(ctx: OfflineRequestContext, now: string): OfflineResponse 
     return compuerta.response;
   }
 
+  // E6: lote vencido detectado con la fecha LOCAL del equipo. La venta NO se
+  // bloquea (la dispensación ya ocurrió y ocultarla es peor): se aplica con
+  // bandera de incidente sanitario, aviso explícito al cajero y la marca
+  // persistida en la orden.
+  const incidentes = evaluarLotesVencidos(ctx.driver, lineas, now);
+
   const orden = leerOrden(
     ctx,
     modelo,
@@ -536,6 +560,7 @@ function guardarVenta(ctx: OfflineRequestContext, now: string): OfflineResponse 
     now,
     lineas,
     compuerta.negativeStock,
+    incidentes.length > 0,
   );
 
   // A5/B1: la venta y su lugar en la cola se guardan juntos o no se guarda nada.
@@ -558,22 +583,136 @@ function guardarVenta(ctx: OfflineRequestContext, now: string): OfflineResponse 
     });
   });
 
-  return ventaGuardada(orderId);
+  return ventaGuardada(orderId, incidentes);
 }
 
-function ventaGuardada(orderId: string): OfflineResponse {
+/** Incidente sanitario de una venta con lote vencido (E6). */
+interface IncidenteSanitario {
+  code: "EXPIRED_LOT";
+  productId: string;
+  name: string;
+  lote: string;
+  vencimiento: string;
+  message: string;
+}
+
+function ventaGuardada(
+  orderId: string,
+  incidentes: readonly IncidenteSanitario[] = [],
+): OfflineResponse {
+  const base = {
+    success: true,
+    offline: true,
+    orderId,
+    // S25/A5: la forma online identifica la orden por `id`; el camino local
+    // viaja con las dos claves para que el POS lea la venta guardada igual.
+    id: orderId,
+    message: "guardada local",
+  };
+
+  // Sin incidente sanitario la respuesta es exactamente la de siempre: el POS no
+  // cambia de comportamiento para el 99 % de las ventas.
+  if (incidentes.length === 0) {
+    return { status: 201, body: base };
+  }
+
   return {
     status: 201,
     body: {
-      success: true,
-      offline: true,
-      orderId,
-      // S25/A5: la forma online identifica la orden por `id`; el camino local
-      // viaja con las dos claves para que el POS lea la venta guardada igual.
-      id: orderId,
-      message: "guardada local",
+      ...base,
+      message: mensajeIncidenteSanitario(incidentes),
+      sanitaryIncident: true,
+      warnings: incidentes.map((incidente) => ({
+        code: incidente.code,
+        productId: incidente.productId,
+        name: incidente.name,
+        lote: incidente.lote,
+        vencimiento: incidente.vencimiento,
+        message: incidente.message,
+      })),
     },
   };
+}
+
+function mensajeIncidenteSanitario(incidentes: readonly IncidenteSanitario[]): string {
+  const detalle = incidentes
+    .map(
+      (incidente) =>
+        `${incidente.name} (lote ${incidente.lote === "" ? "sin lote" : incidente.lote}, vence ${incidente.vencimiento})`,
+    )
+    .join("; ");
+
+  return `guardada local. AVISO SANITARIO: se vendió un lote vencido — ${detalle}. La venta queda registrada como incidente sanitario.`;
+}
+
+/**
+ * E6: lotes vencidos según la fecha LOCAL del equipo. Devuelve un incidente por
+ * producto/lote vencido; nunca bloquea la venta y nunca marca un lote sin fecha.
+ */
+function evaluarLotesVencidos(
+  driver: OfflineRequestContext["driver"],
+  lineas: readonly LineaVenta[],
+  now: string,
+): IncidenteSanitario[] {
+  const hoy = fechaLocalDe(now);
+
+  if (hoy === null) {
+    return [];
+  }
+
+  const incidentes: IncidenteSanitario[] = [];
+  const vistos = new Set<string>();
+
+  for (const linea of lineas) {
+    const fila = findByProductId(driver, linea.productId).find(
+      (candidata) => candidata.lote === linea.lote,
+    );
+
+    if (fila === undefined) {
+      continue;
+    }
+
+    // Sin fecha conocida no se marca nada: “sin dato” no es “vencido”.
+    const vencimiento = fila.vencimiento;
+
+    if (vencimiento === null || vencimiento >= hoy) {
+      continue;
+    }
+
+    const clave = `${linea.productId}\u0000${linea.lote}\u0000${vencimiento}`;
+
+    if (vistos.has(clave)) {
+      continue;
+    }
+
+    vistos.add(clave);
+    const ubicacion = linea.lote === "" ? "sin lote" : `lote ${linea.lote}`;
+    incidentes.push({
+      code: "EXPIRED_LOT",
+      productId: linea.productId,
+      name: fila.name,
+      lote: linea.lote,
+      vencimiento,
+      message: `El lote de ${fila.name} (${ubicacion}) está vencido desde el ${vencimiento}: la venta se registra como incidente sanitario.`,
+    });
+  }
+
+  return incidentes;
+}
+
+/** Fecha local `YYYY-MM-DD` del reloj del equipo; `null` si el reloj es ilegible. */
+function fechaLocalDe(iso: string): string | null {
+  const fecha = new Date(iso);
+
+  if (Number.isNaN(fecha.getTime())) {
+    return null;
+  }
+
+  const y = fecha.getFullYear();
+  const m = String(fecha.getMonth() + 1).padStart(2, "0");
+  const d = String(fecha.getDate()).padStart(2, "0");
+
+  return `${y}-${m}-${d}`;
 }
 
 /**
@@ -590,6 +729,7 @@ function leerOrden(
   now: string,
   lineas: LocalOrderInput["items"],
   negativeStock: boolean,
+  expiredLot: boolean,
 ): LocalOrderInput {
   const tasaCongelada = tasaCongeladaDe(ctx.driver);
   const tasa = tasaCongelada ?? tasaDe(modelo.rate);
@@ -613,6 +753,7 @@ function leerOrden(
     payments: leerPagos(modelo, tasa),
     status: "pending",
     negativeStock,
+    expiredLot,
     payload,
     fiscalNumeroControl: texto(modelo.numeroControlInterno),
     fiscalSerie: texto(modelo.serieFiscal),
