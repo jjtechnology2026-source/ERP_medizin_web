@@ -6,6 +6,7 @@ import { join } from "node:path";
 
 import { openSqliteDriver } from "../lib/db/driver.ts";
 import { migrate } from "../lib/db/migrate.ts";
+import { effectiveStock } from "../lib/repos/catalog.ts";
 import { applyInventoryDelta, parseInventoryDelta } from "./inventory-delta.ts";
 
 // Regla S5 y casos E3, E4 de `odd/tasks/pos-offline-desktop.md`: el delta por
@@ -77,6 +78,29 @@ test("el delta actualiza el stock del producto en el cache (E3)", async () => {
     const fila = driver.get("SELECT stock_server, stock_server_at FROM product_cache WHERE product_id = 'P-1'");
     assert.equal(fila.stock_server, 8);
     assert.equal(fila.stock_server_at, "2026-12-14T10:00:00Z");
+  } finally {
+    cerrar();
+  }
+});
+
+// E3/S22: el backend publica `product_id` como `products:<clave>`; el catalogo
+// local puede tener la clave pelada (o el codigo de barras). El delta tiene que
+// aplicar igual y bajar el stock efectivo.
+test("un delta con product_id 'products:<clave>' aplica sobre el producto cacheado (E3)", async () => {
+  const { driver, cerrar } = await base();
+
+  try {
+    const delta = parseInventoryDelta({
+      product_id: "products:P-1",
+      lote: "L-1",
+      delta: -2,
+      stock_after: 8,
+      origen: "Venta",
+      ts: "2026-12-14T10:00:00Z",
+    });
+
+    assert.deepEqual(applyInventoryDelta(driver, delta), { applied: true });
+    assert.equal(effectiveStock(driver, "P-1", "L-1"), 8);
   } finally {
     cerrar();
   }

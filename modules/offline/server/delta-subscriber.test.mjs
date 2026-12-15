@@ -6,6 +6,7 @@ import { join } from "node:path";
 
 import { openSqliteDriver } from "../lib/db/driver.ts";
 import { migrate } from "../lib/db/migrate.ts";
+import { effectiveStock } from "../lib/repos/catalog.ts";
 import { attachDeltaSubscriber } from "./delta-subscriber.ts";
 
 // Regla S5 y casos E3, E4 de `odd/tasks/pos-offline-desktop.md`: el suscriptor
@@ -64,7 +65,7 @@ test("se suscribe al topico de su farmacia (E3)", async () => {
   }
 });
 
-test("un delta que llega actualiza el stock del cache", async () => {
+test("un delta que llega actualiza el stock del cache y el efectivo baja (E3)", async () => {
   const { driver, cerrar } = await base();
 
   try {
@@ -87,6 +88,7 @@ test("un delta que llega actualiza el stock del cache", async () => {
 
     const fila = driver.get("SELECT stock_server FROM product_cache WHERE product_id = 'P-1'");
     assert.equal(fila.stock_server, 8);
+    assert.equal(effectiveStock(driver, "P-1", "L-1"), 8);
   } finally {
     cerrar();
   }

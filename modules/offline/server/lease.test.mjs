@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { openSqliteDriver } from "../lib/db/driver.ts";
 import { loadAgent } from "../lib/repos/agent-cache.ts";
 import { clearLease } from "../lib/repos/lease.ts";
+import { findByBarcode } from "../lib/repos/catalog.ts";
 import { migrate } from "../lib/db/migrate.ts";
 import { canonicalLeasePayload } from "./lease-verify.ts";
 import { issueLease, leaseAllowsOffline } from "./lease.ts";
@@ -143,6 +144,97 @@ test("un lease vencido corta las ventas offline (A4)", async () => {
     assert.equal(resultado.ok, true);
     // Despues del vencimiento, ya no habilita.
     assert.equal(leaseAllowsOffline(driver, "2026-12-15T00:00:00Z"), false);
+  } finally {
+    cerrar();
+  }
+});
+
+// S22: al guardar el lease se descarga el catalogo con su TTL. Si la descarga
+// falla, el turno se abre igual y el catalogo anterior queda intacto.
+test("abrir turno descarga el catalogo y un fallo conserva el anterior (S22)", async () => {
+  const { driver, cerrar } = await base();
+
+  try {
+    const { privateKey, publicKeyBase64 } = parDeClaves();
+    const lease = leaseFirmado(privateKey);
+    const llamadas = [];
+
+    const conCatalogo = {
+      async forward(req) {
+        llamadas.push(req.url);
+
+        if (req.url === "/admin/sesiones/lease-pubkey") {
+          return { ok: true, status: 200, body: { algorithm: "ed25519", publicKey: publicKeyBase64 } };
+        }
+
+        if (req.url.endsWith("/lease")) {
+          return { ok: true, status: 200, body: lease };
+        }
+
+        if (req.url.startsWith("/admin/Pharmacy/F-1/medications/cursor")) {
+          return {
+            ok: true,
+            status: 200,
+            body: {
+              medications: [
+                {
+                  barCode: "7590001",
+                  name: "Amoxicilina 500 mg",
+                  price: 6.17,
+                  base_price: 5,
+                  stock: 10,
+                  lote: "L1",
+                },
+              ],
+              next_cursor: null,
+              has_more: false,
+            },
+          };
+        }
+
+        return { ok: false, reason: "network", message: "sin red" };
+      },
+    };
+
+    const resultado = await issueLease(driver, conCatalogo, {
+      sesionCajaId: "SES-1",
+      now: "2026-12-14T10:00:00Z",
+      headers: {},
+    });
+
+    assert.equal(resultado.ok, true);
+    assert.ok(llamadas.some((url) => url.startsWith("/admin/Pharmacy/F-1/medications/cursor")));
+    const fila = findByBarcode(driver, "7590001")[0];
+    assert.notEqual(fila, undefined);
+    assert.equal(fila.price, 617, "6.17 USD en centimos");
+    assert.equal(fila.stockServer, 10);
+    assert.equal(fila.ttlAt, "2026-12-14T10:05:00.000Z");
+
+    const sinCatalogo = {
+      async forward(req) {
+        if (req.url === "/admin/sesiones/lease-pubkey") {
+          return { ok: true, status: 200, body: { algorithm: "ed25519", publicKey: publicKeyBase64 } };
+        }
+
+        if (req.url.endsWith("/lease")) {
+          return { ok: true, status: 200, body: lease };
+        }
+
+        return { ok: false, reason: "network", message: "sin red" };
+      },
+    };
+
+    const reintento = await issueLease(driver, sinCatalogo, {
+      sesionCajaId: "SES-1",
+      now: "2026-12-14T10:30:00Z",
+      headers: {},
+    });
+
+    assert.equal(reintento.ok, true, "el fallo del catalogo no bloquea el turno");
+    assert.equal(leaseAllowsOffline(driver, "2026-12-14T11:00:00Z"), true);
+    const conservada = findByBarcode(driver, "7590001")[0];
+    assert.equal(conservada.stockServer, 10, "se conserva el catalogo anterior");
+    assert.equal(conservada.ttlAt, "2026-12-14T10:05:00.000Z");
   } finally {
     cerrar();
   }

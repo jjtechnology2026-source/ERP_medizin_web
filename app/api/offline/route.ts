@@ -34,6 +34,7 @@ import {
 } from "@/modules/offline/lib/gate.ts";
 import { CAPABILITIES } from "@/modules/offline/lib/platform.ts";
 import { permitsFromSession } from "@/modules/offline/lib/pending-items.ts";
+import type { SqlDriver } from "@/modules/offline/lib/db/driver.ts";
 
 /** G1: la web no tiene modo offline. Ni siquiera revela que la ruta existe. */
 const OFFLINE_DISABLED_BODY = { success: false, message: "offline no habilitado" };
@@ -125,6 +126,7 @@ export async function POST(req: NextRequest) {
     const accessToken = (token as { accessToken?: unknown }).accessToken;
     const tokenAgente =
       typeof accessToken === "string" && accessToken.trim() !== "" ? accessToken : null;
+    const cabecerasBackend = cabecerasHaciaElBackend(token, headersDelCliente, req);
 
     // S21/B3/B4/B6: cualquier request local despierta el turno tras un reinicio.
     // Guarda el token de la sesion y, si ya hay token + lease usable en SQLite,
@@ -161,10 +163,7 @@ export async function POST(req: NextRequest) {
     // Abrir turno offline: el backend firma el permiso y la terminal lo verifica
     // y lo guarda. Es la unica operacion que crea autoridad para vender sin red.
     if (url === LEASE_PATH) {
-      return await resolverLease(
-        payload.data,
-        cabecerasHaciaElBackend(token, headersDelCliente, req),
-      );
+      return await resolverLease(payload.data, cabecerasBackend);
     }
 
     // Salidas legales de la bandeja (S16, S17): exigen turno abierto y red.
@@ -182,7 +181,7 @@ export async function POST(req: NextRequest) {
         params,
         agent,
         permits,
-        headers: cabecerasHaciaElBackend(token, headersDelCliente, req),
+        headers: cabecerasBackend,
       });
     }
 
@@ -216,7 +215,7 @@ export async function POST(req: NextRequest) {
         method,
         data: payload.data,
         params,
-        headers: cabecerasHaciaElBackend(token, headersDelCliente, req),
+        headers: cabecerasBackend,
       });
 
       if (respuesta.ok) {
@@ -226,10 +225,24 @@ export async function POST(req: NextRequest) {
 
       // Aca empieza el modo offline de verdad (A5): la red o el tiempo fallaron.
       // Si hay handler local, la venta se guarda local; si no, se avisa.
-      return await resolverLocal({ url, method, data: payload.data, params, agent });
+      return await resolverLocal({
+        url,
+        method,
+        data: payload.data,
+        params,
+        agent,
+        headers: cabecerasBackend,
+      });
     }
 
-    return await resolverLocal({ url, method, data: payload.data, params, agent });
+    return await resolverLocal({
+      url,
+      method,
+      data: payload.data,
+      params,
+      agent,
+      headers: cabecerasBackend,
+    });
   } catch (error) {
     // Nunca se filtra un stack trace al cliente. El detalle queda en el log del
     // sidecar, que es donde lo mira el soporte.
@@ -245,6 +258,7 @@ interface LocalRequest {
   data: unknown;
   params: Record<string, unknown>;
   agent: { id: string; pharmacyId: string };
+  headers: Record<string, string>;
 }
 
 /**
@@ -328,10 +342,11 @@ async function resolverSonda(): Promise<NextResponse> {
  * de sincronizacion. Corre en cualquier request local, no solo en el lease.
  */
 async function prepararArranqueSync(accessToken: string | null): Promise<void> {
-  const [{ getOfflineDriver }, { saveAgentToken, resumeSyncForBoot }] = await Promise.all([
-    import("@/modules/offline/server/store.ts"),
-    import("@/modules/offline/server/sync-runner.ts"),
-  ]);
+  const [{ getOfflineDriver }, { saveAgentToken, resumeSyncForBoot, loadAgentToken }] =
+    await Promise.all([
+      import("@/modules/offline/server/store.ts"),
+      import("@/modules/offline/server/sync-runner.ts"),
+    ]);
 
   const driver = await getOfflineDriver();
 
@@ -344,8 +359,26 @@ async function prepararArranqueSync(accessToken: string | null): Promise<void> {
   if (baseUrl === "") return;
 
   const { createAxiosForwarder } = await import("@/modules/offline/server/forward.ts");
+  const forwarder = createAxiosForwarder(baseUrl);
+  const boot = resumeSyncForBoot(driver, forwarder);
 
-  resumeSyncForBoot(driver, createAxiosForwarder(baseUrl));
+  if (boot.resumed) {
+    const [{ loadLease }, { ensureCatalogRefreshLoop }] = await Promise.all([
+      import("@/modules/offline/lib/repos/lease.ts"),
+      import("@/modules/offline/server/catalog-sync.ts"),
+    ]);
+    const lease = loadLease(driver);
+
+    if (lease !== null) {
+      ensureCatalogRefreshLoop(driver, forwarder, {
+        pharmacyId: lease.pharmacyId,
+        headers: (): Record<string, string> => {
+          const token = loadAgentToken(driver);
+          return token === null ? {} : { Authorization: `Bearer ${token}` };
+        },
+      });
+    }
+  }
 }
 
 /**
@@ -408,17 +441,26 @@ async function resolverLease(
     );
   }
 
-  // Con el turno abierto se engancha el cache al broker de deltas y arranca el
-  // loop de sincronizacion. Si el broker no esta configurado, sigue funcionando
-  // igual: el refresco va por HTTP (E4).
-  void import("@/modules/offline/server/delta-subscriber.ts")
-    .then(({ ensureDeltaSubscriber }) =>
-      ensureDeltaSubscriber(driver, resultado.lease.pharmacyId),
-    )
-    .catch(() => false);
-
-  void import("@/modules/offline/server/sync-runner.ts")
-    .then(({ ensureSyncLoop }) => ensureSyncLoop(driver, forwarder))
+  // Con el turno abierto se engancha el cache al broker de deltas y arrancan el
+  // loop de sincronizacion y el refresco HTTP del catalogo. Si el broker no esta
+  // configurado o se cae, el catalogo se refresca igual por HTTP (E4).
+  void Promise.all([
+    import("@/modules/offline/server/delta-subscriber.ts"),
+    import("@/modules/offline/server/sync-runner.ts"),
+    import("@/modules/offline/server/catalog-sync.ts"),
+  ])
+    .then(async ([{ ensureDeltaSubscriber }, { ensureSyncLoop, loadAgentToken }, { ensureCatalogRefreshLoop }]) => {
+      const enganchado = await ensureDeltaSubscriber(driver, resultado.lease.pharmacyId);
+      ensureSyncLoop(driver, forwarder);
+      ensureCatalogRefreshLoop(driver, forwarder, {
+        pharmacyId: resultado.lease.pharmacyId,
+        headers: (): Record<string, string> => {
+          const token = loadAgentToken(driver);
+          return token === null ? headers : { Authorization: `Bearer ${token}` };
+        },
+      });
+      return enganchado;
+    })
     .catch(() => false);
 
   return NextResponse.json({ success: true, offline: true, data: resultado.lease });
@@ -567,7 +609,39 @@ async function resolverLocal(request: LocalRequest): Promise<NextResponse> {
     now: new Date().toISOString(),
   });
 
+  // S22/E4: en el camino local, si el TTL del catalogo vencio se refresca en
+  // segundo plano. No se espera: un backend lento o caido nunca frena la venta.
+  void refrescarCatalogoEnSegundoPlano(driver, request);
+
   return NextResponse.json(resultado.body, { status: resultado.status });
+}
+
+async function refrescarCatalogoEnSegundoPlano(
+  driver: SqlDriver,
+  request: LocalRequest,
+): Promise<void> {
+  try {
+    const baseUrl = (process.env.NEXT_PUBLIC_API_URL ?? "").trim();
+
+    if (baseUrl === "") return;
+
+    const [{ createAxiosForwarder }, { refreshCatalogIfStale }, { loadLease }] = await Promise.all([
+      import("@/modules/offline/server/forward.ts"),
+      import("@/modules/offline/server/catalog-sync.ts"),
+      import("@/modules/offline/lib/repos/lease.ts"),
+    ]);
+    const pharmacyId = loadLease(driver)?.pharmacyId || request.agent.pharmacyId;
+
+    if (pharmacyId === "") return;
+
+    await refreshCatalogIfStale(driver, createAxiosForwarder(baseUrl), {
+      pharmacyId,
+      headers: request.headers,
+      now: new Date().toISOString(),
+    });
+  } catch {
+    // El cache viejo sigue sirviendo; el siguiente request o el loop reintenta.
+  }
 }
 
 /**

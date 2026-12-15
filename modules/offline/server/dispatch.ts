@@ -24,7 +24,7 @@ import { resolveNotaCreditoPaymentMethod } from "../../facturas/lib/nota-credito
 import type { SqlDriver } from "../lib/db/driver.ts";
 import { localHandlerFor } from "../lib/gate.ts";
 import { enqueue, releaseBlocked } from "../lib/outbox/engine.ts";
-import { effectiveStock, findByBarcode, findByProductId } from "../lib/repos/catalog.ts";
+import { effectiveStock, findByBarcode, searchProducts, type CatalogProduct } from "../lib/repos/catalog.ts";
 import { addCashMovement, saveArqueo } from "../lib/repos/cash-ledger.ts";
 import { loadLease } from "../lib/repos/lease.ts";
 import { requireOfflinePin, type PinCheckResult } from "../lib/pin.ts";
@@ -1096,37 +1096,224 @@ function leerSesion(ctx: OfflineRequestContext): OfflineResponse {
 }
 
 /**
- * `catalog`: lecturas del cache local con stock EFECTIVO (§6.1).
+ * `catalog`: lecturas del cache local con stock EFECTIVO (§6.1, S22).
  *
  * El stock que se muestra nunca es el del servidor solo: es el snapshot menos las
  * ventas locales que todavia no volvieron al backend. Mostrar el del servidor
  * vende dos veces el mismo frasco.
+ *
+ * La respuesta tiene la MISMA forma que `GET /admin/Pharmacy/{id}/medications/cursor`
+ * online (`medications`, `next_cursor`, `has_more`, `total`/`resumen` opcionales),
+ * porque el POS la consume con `productsService.getCursorInventory` sin saber si
+ * contesto el backend o el cache local. Acepta los params que manda el POS, que
+ * viajan en el query string de la URL (`query`, `limit`, `stock_filter`, `cursor`,
+ * `offset`, `resumen`) ademas de los `barCode`/`productId` del escaner.
  */
 function leerCatalogo(ctx: OfflineRequestContext): OfflineResponse {
+  const params = parametrosDeRequest(ctx);
+  const pharmacyId = farmaciaDelPath(ctx.path);
   const barCode = normalizeBarcode(
-    ctx.params.barCode ?? ctx.params.bar_code ?? ctx.params.barcode ?? "",
+    texto(params.barCode ?? params.bar_code ?? params.barcode) ?? "",
   );
-  const productId = texto(ctx.params.productId) ?? texto(ctx.params.product_id);
+  const productId = texto(params.productId ?? params.product_id);
+  const query = texto(params.query);
 
-  const filas =
-    barCode !== ""
-      ? findByBarcode(ctx.driver, barCode)
-      : productId !== null
-        ? findByProductId(ctx.driver, productId)
-        : [];
+  const filas = searchProducts(ctx.driver, {
+    productId: productId ?? undefined,
+    barCode: barCode === "" ? undefined : barCode,
+    query: query ?? undefined,
+    pharmacyId: pharmacyId ?? undefined,
+  });
 
-  return {
-    status: 200,
-    body: {
-      success: true,
-      offline: true,
-      // D8: lista vacia es "no esta en el catalogo local", no "hay 0".
-      products: filas.map((fila) => ({
-        ...fila,
-        effectiveStock: effectiveStock(ctx.driver, fila.productId, fila.lote),
-      })),
-    },
+  const stockFilter = (texto(params.stock_filter ?? params.stockFilter) ?? "").toLowerCase();
+  const vistas = filas
+    .map((fila) => {
+      const stock = effectiveStock(ctx.driver, fila.productId, fila.lote);
+      return { fila, stock, vista: vistaDeCatalogo(fila, stock) };
+    })
+    .filter(({ stock }) => {
+      if (stockFilter === "in") return stock > 0;
+      if (stockFilter === "out") return stock <= 0;
+      return true;
+    })
+    .sort(
+      (a, b) =>
+        b.stock - a.stock ||
+        a.fila.productId.localeCompare(b.fila.productId) ||
+        a.fila.lote.localeCompare(b.fila.lote),
+    );
+
+  const limit = limitarEntero(numeroDeParam(params.limit), 50, 1, 200);
+  const offsetParam = limitarEntero(numeroDeParam(params.offset), 0, 0, Number.MAX_SAFE_INTEGER);
+  const offsetCursor = decodificarCursorCatalogo(texto(params.cursor));
+  const offset = offsetCursor ?? offsetParam;
+  const pagina = vistas.slice(offset, offset + limit);
+  const hasMore = offset + pagina.length < vistas.length;
+  const nextCursor = hasMore ? codificarCursorCatalogo(offset + limit) : null;
+  const conResumen = esBooleanoVerdadero(params.resumen);
+
+  const body: Record<string, unknown> = {
+    medications: pagina.map((item) => item.vista),
+    next_cursor: nextCursor,
+    has_more: hasMore,
   };
+
+  if (conResumen) {
+    const valorVenta = redondear2(
+      vistas.reduce((total, item) => total + item.stock * item.vista.price, 0),
+    );
+    const valorCosto = redondear2(
+      vistas.reduce((total, item) => total + item.stock * item.vista.base_price, 0),
+    );
+    body.total = vistas.length;
+    body.resumen = {
+      total_articulos: vistas.length,
+      valor_costo: valorCosto,
+      valor_venta: valorVenta,
+      sin_costo: 0,
+      articulos_bajo_stock: 0,
+    };
+  }
+
+  return { status: 200, body };
+}
+
+interface VistaCatalogo {
+  productId: string;
+  brand: string;
+  activeIngredient: string;
+  dosage: string;
+  tablets: string;
+  barCode: string;
+  name: string;
+  image: string;
+  category: string;
+  subcategory: string;
+  price: number;
+  base_price: number;
+  profit_percentage: number | null;
+  discount: number | null;
+  quantity: number | null;
+  stock: number;
+  description: string;
+  controlled: boolean;
+  vat: number;
+  antibiotic: boolean;
+  minimum: number;
+  timestamp: number | null;
+  lote: string;
+  productType: null;
+}
+
+/** Fila del cache local -> elemento `medications` con la forma del backend. */
+function vistaDeCatalogo(fila: CatalogProduct, stock: number): VistaCatalogo {
+  return {
+    productId: fila.productId,
+    brand: "",
+    activeIngredient: "",
+    dosage: "",
+    tablets: "",
+    barCode: fila.barCode ?? "",
+    name: fila.name,
+    image: "",
+    category: "",
+    subcategory: "",
+    price: fila.price / 100,
+    base_price: fila.basePrice / 100,
+    profit_percentage: null,
+    discount: null,
+    quantity: stock,
+    stock,
+    description: "",
+    controlled: false,
+    vat: 0,
+    antibiotic: false,
+    minimum: 0,
+    timestamp: null,
+    lote: fila.lote,
+    productType: null,
+  };
+}
+
+/** Parametros del query string de la URL + `params` del proxy (estos mandan). */
+function parametrosDeRequest(ctx: OfflineRequestContext): Record<string, unknown> {
+  const salida: Record<string, unknown> = {};
+  const queryIndex = ctx.path.indexOf("?");
+
+  if (queryIndex >= 0) {
+    const queryString = ctx.path.slice(queryIndex + 1).split("#")[0];
+
+    for (const [clave, valor] of new URLSearchParams(queryString)) {
+      salida[clave] = valor;
+    }
+  }
+
+  for (const [clave, valor] of Object.entries(ctx.params ?? {})) {
+    if (valor !== undefined) {
+      salida[clave] = valor;
+    }
+  }
+
+  return salida;
+}
+
+function farmaciaDelPath(path: string): string | null {
+  const limpio = path.split("?")[0].split("#")[0];
+  const match = /^\/admin\/pharmacy\/([^/]+)\/medications\/cursor$/i.exec(limpio);
+
+  if (match === null) {
+    return null;
+  }
+
+  try {
+    return decodeURIComponent(match[1]);
+  } catch {
+    return match[1];
+  }
+}
+
+function numeroDeParam(valor: unknown): number | null {
+  const numero =
+    typeof valor === "number" ? valor : Number(String(valor ?? "").trim() || Number.NaN);
+
+  return typeof numero === "number" && Number.isFinite(numero) ? numero : null;
+}
+
+function limitarEntero(valor: number | null, porDefecto: number, min: number, max: number): number {
+  if (valor === null) {
+    return porDefecto;
+  }
+
+  return Math.min(max, Math.max(min, Math.trunc(valor)));
+}
+
+function esBooleanoVerdadero(valor: unknown): boolean {
+  if (valor === true || valor === 1) return true;
+  if (typeof valor !== "string") return false;
+  const limpio = valor.trim().toLowerCase();
+  return limpio === "true" || limpio === "1" || limpio === "si";
+}
+
+function codificarCursorCatalogo(offset: number): string {
+  return Buffer.from(`offset:${offset}`, "utf8").toString("base64url");
+}
+
+function decodificarCursorCatalogo(cursor: string | null): number | null {
+  if (cursor === null) {
+    return null;
+  }
+
+  try {
+    const textoCursor = Buffer.from(cursor, "base64url").toString("utf8");
+    const match = /^offset:(\d+)$/.exec(textoCursor);
+    return match === null ? null : Number(match[1]);
+  } catch {
+    return null;
+  }
+}
+
+function redondear2(valor: number): number {
+  return Math.round(valor * 100) / 100;
 }
 
 /** `rate`: la tasa congelada al abrir turno (D1, D2). Sin tasa no se convierte nada. */

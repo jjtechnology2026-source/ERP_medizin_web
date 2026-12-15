@@ -18,6 +18,7 @@ import {
   type OfflineLease,
 } from "../lib/repos/lease.ts";
 import { setAgentPinVerifier } from "../lib/repos/agent-cache.ts";
+import { refreshCatalog } from "./catalog-sync.ts";
 import { verifyLeaseSignature } from "./lease-verify.ts";
 
 const PUBKEY_KEY = "lease_pubkey";
@@ -152,6 +153,19 @@ export async function issueLease(
   }
 
   recordServerTimeSeen(driver, issuedAt);
+
+  // S22/S3: al abrir turno con red se baja el catalogo de la farmacia y se
+  // guarda con su TTL. Un fallo de la descarga no bloquea el turno ni la venta:
+  // queda el catalogo anterior (si habia) y el refresco periodico reintenta.
+  try {
+    await refreshCatalog(driver, forwarder, {
+      pharmacyId: lease.pharmacyId,
+      headers: input.headers,
+      now: issuedAt,
+    });
+  } catch {
+    // El catalogo es cache: nunca tumba la apertura del turno.
+  }
 
   return { ok: true, lease };
 }

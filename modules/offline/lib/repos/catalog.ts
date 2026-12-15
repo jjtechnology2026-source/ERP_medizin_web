@@ -15,7 +15,7 @@
 // precio fraccionario en lugar de redondearlo: un centimo inventado descuadra el
 // turno.
 
-import type { SqlDriver } from "../db/driver.ts";
+import type { SqlDriver, SqlValue } from "../db/driver.ts";
 
 /** §6.1: refresco cada 5 minutos mientras haya red. */
 export const DEFAULT_CATALOG_TTL_MS = 5 * 60 * 1000;
@@ -164,6 +164,71 @@ export function findByProductId(driver: SqlDriver, productId: string): CatalogPr
     `SELECT ${SELECT_COLUMNS} FROM product_cache WHERE product_id = ? ORDER BY lote ASC`,
     [productId],
   );
+}
+
+/**
+ * Filtro del catalogo local con la misma semantica que la busqueda del POS:
+ * `query` busca por nombre, codigo de barras o identidad; `barCode` y `productId`
+ * son coincidencias exactas. Sin filtros devuelve todo el cache.
+ */
+export interface CatalogSearchFilter {
+  query?: string;
+  barCode?: string;
+  productId?: string;
+  pharmacyId?: string;
+}
+
+export function searchProducts(
+  driver: SqlDriver,
+  filter: CatalogSearchFilter = {},
+): CatalogProduct[] {
+  const where: string[] = [];
+  const params: SqlValue[] = [];
+
+  const productId = filter.productId?.trim();
+  if (productId) {
+    where.push("product_id = ?");
+    params.push(productId);
+  }
+
+  const barCode = filter.barCode?.trim();
+  if (barCode) {
+    where.push("bar_code = ?");
+    params.push(barCode);
+  }
+
+  const pharmacyId = filter.pharmacyId?.trim();
+  if (pharmacyId) {
+    where.push("pharmacy_id = ?");
+    params.push(pharmacyId);
+  }
+
+  const query = filter.query?.trim();
+  if (query) {
+    where.push(
+      "(instr(lower(name), lower(?)) > 0 OR instr(lower(coalesce(bar_code, '')), lower(?)) > 0 OR instr(lower(product_id), lower(?)) > 0)",
+    );
+    params.push(query, query, query);
+  }
+
+  const clause = where.length === 0 ? "" : ` WHERE ${where.join(" AND ")}`;
+
+  return driver.all<CatalogProduct>(
+    `SELECT ${SELECT_COLUMNS} FROM product_cache${clause} ORDER BY product_id ASC, lote ASC`,
+    params,
+  );
+}
+
+/**
+ * Fila mas reciente del cache, para decidir si el snapshot sigue fresco (§6.1).
+ * `null` = nunca se descargo catalogo o la tabla quedo vacia.
+ */
+export function latestCatalogRow(driver: SqlDriver): CatalogProduct | null {
+  const row = driver.get<CatalogProduct>(
+    `SELECT ${SELECT_COLUMNS} FROM product_cache ORDER BY synced_at DESC, ttl_at DESC LIMIT 1`,
+  );
+
+  return row === undefined ? null : row;
 }
 
 /**

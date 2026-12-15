@@ -14,6 +14,7 @@ import { emitOffline } from "../lib/offline-events.ts";
 import { runSyncCycle, type SyncCycleSummary } from "../lib/sync/engine.ts";
 import { wrapTransportWithEffects } from "../lib/sync/apply.ts";
 import { createHttpTransport } from "./transport.ts";
+import { refreshCatalog } from "./catalog-sync.ts";
 
 /** Token del agente, tal como lo vio la ultima request autenticada. */
 const TOKEN_KEY = "agent_token";
@@ -75,6 +76,21 @@ export async function runOfflineSync(
     now: options.now,
     maxItems: options.maxItems,
   });
+
+  // S22/E4: si una venta se confirmo, el stock del backend ya cambio. Se refresca
+  // el catalogo por HTTP (con o sin broker MQTT conectado). Un fallo conserva el
+  // snapshot anterior y no cambia el resultado del ciclo.
+  if (summary.done > 0) {
+    try {
+      await refreshCatalog(driver, options.forwarder, {
+        pharmacyId: lease.pharmacyId,
+        headers: { Authorization: `Bearer ${token}` },
+        now: options.now ?? new Date().toISOString(),
+      });
+    } catch {
+      // Refresco best-effort: nunca convierte un ciclo exitoso en error.
+    }
+  }
 
   lastSummary = summary;
   lastRunAt = new Date().toISOString();

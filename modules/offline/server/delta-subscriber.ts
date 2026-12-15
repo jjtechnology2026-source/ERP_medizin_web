@@ -28,6 +28,8 @@ export interface DeltaClientLike {
 export interface DeltaSubscriber {
   topic: string;
   stop(): void;
+  /** `true` solo mientras el cliente MQTT reporta conexion activa. */
+  isConnected(): boolean;
 }
 
 /**
@@ -40,6 +42,17 @@ export function attachDeltaSubscriber(
   config: DeltaSubscriberConfig,
 ): DeltaSubscriber {
   const topic = `${config.topicPrefix ?? DEFAULT_TOPIC_PREFIX}/${config.pharmacyId}`;
+  let connected = false;
+
+  client.on("connect", () => {
+    connected = true;
+  });
+  client.on("offline", () => {
+    connected = false;
+  });
+  client.on("close", () => {
+    connected = false;
+  });
 
   client.on("message", (...args: unknown[]) => {
     try {
@@ -54,7 +67,9 @@ export function attachDeltaSubscriber(
   });
 
   // Un error del broker no puede tumbar la caja (E4).
-  client.on("error", () => {});
+  client.on("error", () => {
+    connected = false;
+  });
 
   try {
     client.subscribe(topic);
@@ -64,7 +79,9 @@ export function attachDeltaSubscriber(
 
   return {
     topic,
+    isConnected: () => connected,
     stop: () => {
+      connected = false;
       try {
         client.end(true);
       } catch {
@@ -128,4 +145,9 @@ export async function ensureDeltaSubscriber(
 export function stopDeltaSubscriber(): void {
   current?.stop();
   current = null;
+}
+
+/** ¿El suscriptor MQTT de esta terminal esta conectado ahora mismo? (E4) */
+export function isDeltaSubscriberConnected(): boolean {
+  return current?.isConnected() === true;
 }

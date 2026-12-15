@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { openSqliteDriver } from "../lib/db/driver.ts";
 import { migrate } from "../lib/db/migrate.ts";
 import { saveLease } from "../lib/repos/lease.ts";
+import { findByBarcode } from "../lib/repos/catalog.ts";
 import { subscribeOffline } from "../lib/offline-events.ts";
 import {
   lastSyncSummary,
@@ -16,6 +17,7 @@ import {
   runOfflineSync,
   saveAgentToken,
 } from "./sync-runner.ts";
+import { isDeltaSubscriberConnected } from "./delta-subscriber.ts";
 
 // D1 del traspaso: el motor de sync existia pero nadie lo llamaba. Este es el
 // orquestador: una venta encolada sale hacia el backend y vuelve confirmada.
@@ -114,6 +116,74 @@ test("una venta encolada sale al backend y vuelve confirmada", async () => {
     // Primero el push, despues la confirmacion (nunca solo el 200 del push).
     assert.match(urls[0], /^POST \/admin\/Orders\/insertorder/);
     assert.match(urls[1], /^GET \/admin\/Orders\/por-cliente\/ORD-1/);
+  } finally {
+    resetSyncLoopForTests();
+    cerrar();
+  }
+});
+
+// S22/E4: con el broker MQTT caido (suscriptor no conectado), despues de que una
+// venta confirma el catalogo se refresca por HTTP con el token del agente.
+test("despues de una venta confirmada refresca el catalogo por HTTP sin broker (S22, E4)", async () => {
+  const { driver, cerrar } = await base();
+
+  try {
+    saveAgentToken(driver, "token-sync");
+    assert.equal(isDeltaSubscriberConnected(), false);
+    const llamadas = [];
+
+    const forwarder = {
+      async forward(req) {
+        llamadas.push(req);
+
+        if (req.url.startsWith("/admin/Orders/insertorder")) {
+          return { ok: true, status: 200, body: [{ id: "ORD-1" }] };
+        }
+
+        if (req.url.startsWith("/admin/Orders/por-cliente/")) {
+          return { ok: true, status: 200, body: { orderId: "ORD-1", saleStatus: "Completed" } };
+        }
+
+        if (req.url.startsWith("/admin/Pharmacy/F-1/medications/cursor")) {
+          return {
+            ok: true,
+            status: 200,
+            body: {
+              medications: [
+                {
+                  product_id: "products:P-1",
+                  barCode: "750",
+                  name: "Paracetamol",
+                  price: 2.5,
+                  base_price: 2,
+                  stock: 4,
+                  lote: "L-1",
+                },
+              ],
+              next_cursor: null,
+              has_more: false,
+            },
+          };
+        }
+
+        return { ok: false, reason: "network", message: "sin red" };
+      },
+    };
+
+    const resumen = await runOfflineSync(driver, {
+      forwarder,
+      now: "2026-12-14T10:05:00.000Z",
+    });
+
+    assert.equal(resumen.done, 1);
+    const catalogo = llamadas.find((req) =>
+      req.url.startsWith("/admin/Pharmacy/F-1/medications/cursor"),
+    );
+    assert.notEqual(catalogo, undefined, "se refresco el catalogo por HTTP");
+    assert.equal(catalogo.headers.Authorization, "Bearer token-sync");
+    const fila = findByBarcode(driver, "750")[0];
+    assert.equal(fila.stockServer, 4);
+    assert.equal(fila.price, 250);
   } finally {
     resetSyncLoopForTests();
     cerrar();

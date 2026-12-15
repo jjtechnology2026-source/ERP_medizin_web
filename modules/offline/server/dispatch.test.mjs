@@ -428,10 +428,10 @@ test("session sin lease no inventa un turno (A1)", async (t) => {
   assert.equal(res.body.code, "NO_SESSION");
 });
 
-// §6.1: el catalogo sale del cache con el stock EFECTIVO (servidor menos ventas
-// locales pendientes). Nunca el valor del servidor solo: se venderia dos veces el
-// mismo frasco.
-test("catalog lee del cache con stock efectivo (§6.1)", async (t) => {
+// §6.1/S22: el catalogo sale del cache con stock EFECTIVO (servidor menos ventas
+// locales pendientes) y con la forma exacta que consume `getCursorInventory` del
+// POS (`medications`, `next_cursor`, `has_more`), no la forma vieja `products`.
+test("catalog lee del cache con stock efectivo y la forma que consume el POS (§6.1, S22)", async (t) => {
   const driver = await openBaseDePrueba(t, "dispatch-catalogo");
   upsertProducts(driver, [producto("prod-1", "7590001", "L1", 10)]);
   await handleOfflineRequest(
@@ -447,10 +447,19 @@ test("catalog lee del cache con stock efectivo (§6.1)", async (t) => {
   );
 
   assert.equal(porCodigo.status, 200);
-  assert.equal(porCodigo.body.products.length, 1);
-  assert.equal(porCodigo.body.products[0].productId, "prod-1");
-  assert.equal(porCodigo.body.products[0].lote, "L1");
-  assert.equal(porCodigo.body.products[0].effectiveStock, 8, "10 del server menos las 2 que se vendieron local");
+  assert.equal(porCodigo.body.products, undefined, "no devuelve la forma vieja");
+  assert.equal(porCodigo.body.medications.length, 1);
+  assert.equal(porCodigo.body.has_more, false);
+  assert.equal(porCodigo.body.next_cursor, null);
+
+  const med = porCodigo.body.medications[0];
+  assert.equal(med.productId, "prod-1");
+  assert.equal(med.barCode, "7590001");
+  assert.equal(med.name, "Producto prod-1");
+  assert.equal(med.price, 6.17, "el POS trabaja en unidades mayores");
+  assert.equal(med.lote, "L1");
+  assert.equal(med.stock, 8, "10 del server menos las 2 que se vendieron local");
+  assert.equal(med.quantity, 8);
 
   const porProducto = await handleOfflineRequest(
     pedido(driver, {
@@ -460,7 +469,104 @@ test("catalog lee del cache con stock efectivo (§6.1)", async (t) => {
     }),
   );
   assert.equal(porProducto.status, 200);
-  assert.equal(porProducto.body.products[0].effectiveStock, 8);
+  assert.equal(porProducto.body.medications[0].stock, 8);
+});
+
+// S22/D8: el POS manda query/limit/stock_filter/cursor en el query string de la
+// URL (no en `params`). El handler local tiene que leerlos de ahi y paginar con
+// la misma forma que el backend online.
+test("catalog acepta los params reales del POS: query, filtros y paginacion (S22)", async (t) => {
+  const driver = await openBaseDePrueba(t, "dispatch-catalogo-params");
+  upsertProducts(driver, [
+    {
+      productId: "prod-1",
+      pharmacyId: "farm-1",
+      lote: "L1",
+      barCode: "7590001",
+      name: "Amoxicilina 500 mg",
+      price: 617,
+      basePrice: 500,
+      stockServer: 10,
+      syncedAt: "2026-01-01T09:00:00.000Z",
+      ttlAt: "2026-01-01T09:05:00.000Z",
+    },
+    {
+      productId: "prod-2",
+      pharmacyId: "farm-1",
+      lote: "L2",
+      barCode: "7590002",
+      name: "Ibuprofeno 400 mg",
+      price: 300,
+      basePrice: 200,
+      stockServer: 0,
+      syncedAt: "2026-01-01T09:00:00.000Z",
+      ttlAt: "2026-01-01T09:05:00.000Z",
+    },
+  ]);
+
+  const porNombre = await handleOfflineRequest(
+    pedido(driver, {
+      path: "/admin/Pharmacy/farm-1/medications/cursor?limit=10&query=amoxi&stock_filter=in",
+      method: "GET",
+    }),
+  );
+  assert.equal(porNombre.status, 200);
+  assert.deepEqual(
+    porNombre.body.medications.map((m) => [m.productId, m.name, m.price, m.stock, m.lote]),
+    [["prod-1", "Amoxicilina 500 mg", 6.17, 10, "L1"]],
+  );
+
+  const porCodigo = await handleOfflineRequest(
+    pedido(driver, {
+      path: "/admin/Pharmacy/farm-1/medications/cursor?limit=10&query=7590002",
+      method: "GET",
+    }),
+  );
+  assert.deepEqual(
+    porCodigo.body.medications.map((m) => m.productId),
+    ["prod-2"],
+  );
+
+  const sinStock = await handleOfflineRequest(
+    pedido(driver, {
+      path: "/admin/Pharmacy/farm-1/medications/cursor?limit=10&stock_filter=out",
+      method: "GET",
+    }),
+  );
+  assert.deepEqual(
+    sinStock.body.medications.map((m) => m.productId),
+    ["prod-2"],
+  );
+
+  const primera = await handleOfflineRequest(
+    pedido(driver, {
+      path: "/admin/Pharmacy/farm-1/medications/cursor?limit=1&query=mg",
+      method: "GET",
+    }),
+  );
+  assert.equal(primera.body.medications.length, 1);
+  assert.equal(primera.body.has_more, true);
+  assert.equal(typeof primera.body.next_cursor, "string");
+
+  const segunda = await handleOfflineRequest(
+    pedido(driver, {
+      path: `/admin/Pharmacy/farm-1/medications/cursor?limit=1&query=mg&cursor=${encodeURIComponent(primera.body.next_cursor)}`,
+      method: "GET",
+    }),
+  );
+  assert.equal(segunda.body.medications.length, 1);
+  assert.notEqual(segunda.body.medications[0].productId, primera.body.medications[0].productId);
+  assert.equal(segunda.body.has_more, false);
+  assert.equal(segunda.body.next_cursor, null);
+
+  const conResumen = await handleOfflineRequest(
+    pedido(driver, {
+      path: "/admin/Pharmacy/farm-1/medications/cursor?limit=1&resumen=true",
+      method: "GET",
+    }),
+  );
+  assert.equal(conResumen.body.total, 2);
+  assert.equal(typeof conResumen.body.resumen.articulos_bajo_stock, "number");
 });
 
 // D1/D2: la tasa es la congelada al abrir turno. Sin tasa cacheada no se convierte
