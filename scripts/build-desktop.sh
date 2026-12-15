@@ -64,7 +64,12 @@ command -v node >/dev/null || die "falta node (20.9+ / 22 LTS)"
 # --------------------------------------------------------------- 1. Next build
 if [ "$SKIP_NEXT" = false ]; then
   command -v pnpm >/dev/null || die "falta pnpm (corepack enable / instala pnpm)"
-  log "== Compilando Next en modo desktop (NEXT_PUBLIC_BUILD_TARGET=desktop) =="
+  # Next inlinea NEXT_PUBLIC_API_URL en el build (incluso en los chunks del
+  # servidor). Se exporta el valor del build para que el respaldo nunca quede
+  # undefined; en runtime el sidecar lee MARA_POS_API_URL primero
+  # (`modules/offline/server/api-url.ts`).
+  export NEXT_PUBLIC_API_URL="${MARA_POS_API_URL:-https://medizins.com}"
+  log "== Compilando Next en modo desktop (NEXT_PUBLIC_BUILD_TARGET=desktop, API=$NEXT_PUBLIC_API_URL) =="
   NEXT_PUBLIC_BUILD_TARGET=desktop pnpm run build
 else
   log "== --skip-next: se reutiliza la salida existente de .next =="

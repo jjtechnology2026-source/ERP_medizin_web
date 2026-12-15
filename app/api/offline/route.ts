@@ -41,6 +41,7 @@ import {
   localHandlerFor,
 } from "@/modules/offline/lib/gate.ts";
 import { CAPABILITIES } from "@/modules/offline/lib/platform.ts";
+import { apiBaseUrl } from "@/modules/offline/server/api-url.ts";
 import { permitsFromSession } from "@/modules/offline/lib/pending-items.ts";
 import { sessionCookieName, sessionUsesSecureCookie } from "@/modules/offline/lib/session-cookie.ts";
 import { describeStorageFailure } from "@/modules/offline/lib/db/failures.ts";
@@ -183,7 +184,7 @@ export async function POST(req: NextRequest) {
 
     // Ciclo de sincronizacion a pedido (D1): la UI o el loop lo disparan.
     if (url === SYNC_PATH) {
-      return await resolverSync(process.env.NEXT_PUBLIC_API_URL ?? "");
+      return await resolverSync(apiBaseUrl());
     }
 
     // Abrir turno offline: el backend firma el permiso y la terminal lo verifica
@@ -222,10 +223,10 @@ export async function POST(req: NextRequest) {
       });
     }
 
-    const baseUrl = process.env.NEXT_PUBLIC_API_URL;
+    const baseUrl = apiBaseUrl();
 
     if (!baseUrl) {
-      console.error("❌ [Offline] NEXT_PUBLIC_API_URL no está definida");
+      console.error("❌ [Offline] MARA_POS_API_URL/NEXT_PUBLIC_API_URL no está definida");
       return NextResponse.json(
         { success: false, message: "API_URL no configurada" },
         { status: 500 },
@@ -506,7 +507,7 @@ async function resolverCierrePendiente(
  * barato que usa el gate y responde el resultado explicito a la UI.
  */
 async function resolverSonda(): Promise<NextResponse> {
-  const baseUrl = (process.env.NEXT_PUBLIC_API_URL ?? "").trim();
+  const baseUrl = apiBaseUrl();
 
   if (baseUrl === "") {
     return NextResponse.json(
@@ -515,8 +516,14 @@ async function resolverSonda(): Promise<NextResponse> {
     );
   }
 
-  const { createAxiosForwarder } = await import("@/modules/offline/server/forward.ts");
-  const online = await backendResponde(createAxiosForwarder(baseUrl));
+  const { createAxiosForwarder, PROBE_TIMEOUT_MS } = await import(
+    "@/modules/offline/server/forward.ts"
+  );
+  // Sonda con timeout corto: el cajero esta cobrando. El reenvio normal usa el
+  // timeout del proxy web (30 s).
+  const online = await backendResponde(
+    createAxiosForwarder(baseUrl, { timeoutMs: PROBE_TIMEOUT_MS }),
+  );
 
   return NextResponse.json({ success: true, offline: !online, data: { online } });
 }
@@ -543,7 +550,7 @@ async function prepararArranqueSync(accessToken: string | null): Promise<void> {
     saveAgentToken(driver, accessToken);
   }
 
-  const baseUrl = (process.env.NEXT_PUBLIC_API_URL ?? "").trim();
+  const baseUrl = apiBaseUrl();
 
   if (baseUrl === "") return;
 
@@ -581,7 +588,7 @@ async function resolverLease(
   data: unknown,
   headers: Record<string, string>,
 ): Promise<NextResponse> {
-  const baseUrl = process.env.NEXT_PUBLIC_API_URL;
+  const baseUrl = apiBaseUrl();
 
   if (!baseUrl) {
     return NextResponse.json(
@@ -708,10 +715,14 @@ interface SalidaBandejaRequest {
  * responde, se devuelve 503 NEEDS_INTERNET sin tocar SQLite.
  */
 async function resolverSalidaBandeja(request: SalidaBandejaRequest): Promise<NextResponse> {
-  const baseUrl = (process.env.NEXT_PUBLIC_API_URL ?? "").trim();
+  const baseUrl = apiBaseUrl();
 
-  const [{ getOfflineDriver }, { handleOfflineRequest }, { leaseGate }, { createAxiosForwarder }] =
-    await Promise.all([
+  const [
+    { getOfflineDriver },
+    { handleOfflineRequest },
+    { leaseGate },
+    { createAxiosForwarder, PROBE_TIMEOUT_MS },
+  ] = await Promise.all([
       import("@/modules/offline/server/store.ts"),
       import("@/modules/offline/server/dispatch.ts"),
       import("@/modules/offline/server/lease.ts"),
@@ -738,7 +749,13 @@ async function resolverSalidaBandeja(request: SalidaBandejaRequest): Promise<Nex
 
   const forwarder = createAxiosForwarder(baseUrl);
 
-  if (!(await backendResponde(forwarder))) {
+  // El portero de salidas es una sonda: timeout corto. La salida en si usa el
+  // forwarder con el timeout normal.
+  if (
+    !(await backendResponde(
+      createAxiosForwarder(baseUrl, { timeoutMs: PROBE_TIMEOUT_MS }),
+    ))
+  ) {
     return NextResponse.json(NEEDS_INTERNET_BODY, { status: 503 });
   }
 
@@ -826,7 +843,7 @@ async function refrescarCatalogoEnSegundoPlano(
   request: LocalRequest,
 ): Promise<void> {
   try {
-    const baseUrl = (process.env.NEXT_PUBLIC_API_URL ?? "").trim();
+    const baseUrl = apiBaseUrl();
 
     if (baseUrl === "") return;
 

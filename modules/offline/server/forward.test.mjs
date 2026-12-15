@@ -2,8 +2,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import http from "node:http";
+import { readFileSync } from "node:fs";
 
-import { createAxiosForwarder } from "./forward.ts";
+import { createAxiosForwarder, FORWARD_TIMEOUT_MS, PROBE_TIMEOUT_MS } from "./forward.ts";
 
 // Salida HTTP del POS offline (S1, S2 / casos A8, A9, A10 de
 // `odd/tasks/pos-offline-desktop.md`).
@@ -19,6 +20,13 @@ async function servidorDePrueba(t) {
   const server = http.createServer((req, res) => {
     if (req.url === "/slow") {
       // Nunca contesta: es el caso del backend que no responde (timeout).
+      return;
+    }
+
+    // 3: el forwarder sigue redirecciones igual que el proxy web (axios default).
+    if (req.url === "/redirige") {
+      res.writeHead(302, { Location: "/destino" });
+      res.end();
       return;
     }
 
@@ -108,6 +116,34 @@ test("un backend que no contesta es timeout (§3)", async (t) => {
 
   assert.equal(res.ok, false);
   assert.equal(res.reason, "timeout");
+});
+
+// 3: el timeout por defecto tiene que tener paridad con el proxy web (30 s): una
+// lectura lenta (catalogo, SearchOrders, reporte Z) no puede caer al cache local
+// ni mostrarse como "necesita internet". La sonda conserva el tiempo corto.
+test("el timeout por defecto es el del proxy web y la sonda usa uno corto (3)", () => {
+  assert.equal(FORWARD_TIMEOUT_MS, 30_000);
+  assert.equal(PROBE_TIMEOUT_MS, 5_000);
+  assert.ok(PROBE_TIMEOUT_MS < FORWARD_TIMEOUT_MS);
+
+  const ruta = readFileSync(new URL("../../../app/api/offline/route.ts", import.meta.url), "utf8");
+  assert.match(ruta, /PROBE_TIMEOUT_MS/);
+  assert.ok(
+    (ruta.match(/timeoutMs:\s*PROBE_TIMEOUT_MS/g) ?? []).length >= 2,
+    "las sondas (resolverSonda y salidas de bandeja) pasan el timeout corto",
+  );
+});
+
+// 3: maxRedirects 5, igual que el proxy web (axios default). Con 0 un 301/302 del
+// backend se propagaba como respuesta y el cliente no veia el recurso.
+test("el forwarder sigue redirecciones como el proxy web (3)", async (t) => {
+  const base = await servidorDePrueba(t);
+
+  const res = await createAxiosForwarder(base).forward({ url: "/redirige", method: "GET" });
+
+  assert.equal(res.ok, true);
+  assert.equal(res.status, 200);
+  assert.equal(res.body.success, true);
 });
 
 test("un backend inalcanzable es network (§3)", async (t) => {

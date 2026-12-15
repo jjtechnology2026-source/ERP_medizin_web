@@ -52,17 +52,53 @@ const NETWORK_CODES: readonly string[] = [
   "ERR_INTERNET_DISCONNECTED",
 ];
 
-const NETWORK_MESSAGE = /network error|failed to fetch|fetch failed|tiempo de espera agotado|timeout/i;
+const NETWORK_MESSAGE =
+  /network error|failed to fetch|fetch failed|tiempo de espera agotado|timeout|getaddrinfo|ENOTFOUND|ECONNREFUSED|ETIMEDOUT|EAI_AGAIN|ECONNRESET|apierror/i;
+
+/** Codigo con el que el sidecar (y el backend) avisa que falta internet. */
+const NEEDS_INTERNET_CODE = "NEEDS_INTERNET";
 
 function esRegistro(valor: unknown): valor is Record<string, unknown> {
   return typeof valor === "object" && valor !== null && !Array.isArray(valor);
 }
 
+/** Textos del error y de su cuerpo que pueden delatar un fallo de transporte. */
+function textosDeError(error: Record<string, unknown>): string[] {
+  const textos: string[] = [];
+  const response = esRegistro(error.response) ? error.response : null;
+  const data = response === null ? null : response.data;
+
+  if (typeof data === "string") {
+    textos.push(data);
+  } else if (esRegistro(data)) {
+    for (const clave of ["message", "error", "detail"]) {
+      const valor = data[clave];
+      if (typeof valor === "string") textos.push(valor);
+    }
+  }
+
+  if (typeof error.message === "string") {
+    textos.push(error.message);
+  }
+
+  return textos;
+}
+
+/** `true` si el cuerpo de la respuesta trae el codigo explicito NEEDS_INTERNET. */
+function respuestaDeclaraNeedsInternet(response: Record<string, unknown>): boolean {
+  const data = response.data;
+
+  return esRegistro(data) && data.code === NEEDS_INTERNET_CODE;
+}
+
 /**
- * `true` si el fallo es de transporte (no llego respuesta del servidor).
+ * `true` si el fallo es de transporte (no llego respuesta util del backend).
  *
- * Un error de axios con `response` es una respuesta REAL del backend (401, 409,
- * 500): no es "sin internet" y su mensaje se propaga (A2, A9).
+ * Un error de axios con `response` es una respuesta REAL del backend (401, 400):
+ * no es "sin internet" y su mensaje se propaga (A2, A9). La excepcion son las
+ * respuestas con las que el sidecar (o el proxy web) traduce la caida de red: un
+ * 5xx con el error crudo de axios en el cuerpo (getaddrinfo ENOTFOUND ...) o un
+ * cuerpo con el codigo `NEEDS_INTERNET`.
  */
 export function isNetworkFailure(error: unknown): boolean {
   if (!esRegistro(error)) {
@@ -70,7 +106,17 @@ export function isNetworkFailure(error: unknown): boolean {
   }
 
   if (esRegistro(error.response)) {
-    return false;
+    if (respuestaDeclaraNeedsInternet(error.response)) {
+      return true;
+    }
+
+    const status = error.response.status;
+
+    return (
+      typeof status === "number" &&
+      status >= 500 &&
+      textosDeError(error).some((texto) => NETWORK_MESSAGE.test(texto))
+    );
   }
 
   const code = typeof error.code === "string" ? error.code : "";

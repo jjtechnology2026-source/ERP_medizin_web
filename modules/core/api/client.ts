@@ -74,10 +74,15 @@ api.interceptors.response.use(
     // "guardada local"). En web no hay nada que leer y no se emite nada (G1).
     notifyOfflineEvent(res.config, res.data);
 
-    // Auditoría automática en segundo plano (fire-and-forget)
+    // Auditoría automática en segundo plano (fire-and-forget).
+    // Si la respuesta es del camino offline (`offline: true`: la operacion se
+    // resolvio local o exige internet), no hay conectividad con el backend: la
+    // auditoria se omite en vez de disparar otro POST condenado a 503.
     try {
       const isProxy = (res.config as any).skipProxyInterceptor;
-      if (isProxy && res.config.data) {
+      const respuestaOffline =
+        typeof res.data === "object" && res.data !== null && (res.data as any).offline === true;
+      if (isProxy && res.config.data && !respuestaOffline) {
         const parsedBody =
           typeof res.config.data === "string"
             ? JSON.parse(res.config.data)

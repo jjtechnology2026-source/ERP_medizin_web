@@ -259,6 +259,56 @@ test("con la capacidad activa la guarda deja pasar el evento normal (S2, G1)", (
 });
 
 
+/* ------------------------------------------------------------------ */
+/* Rutas de fondo: nunca abren el modal de "necesita internet"          */
+/* ------------------------------------------------------------------ */
+
+// El cliente manda la auditoria automatica (`/admin/audit/logs`) despues de cada
+// mutacion y el POS sondea la tasa cada 60 s. Sin red esas rutas de fondo pegan
+// contra el sidecar y reciben 503 NEEDS_INTERNET: eso no puede abrir el modal en
+// cada venta offline ni una vez por minuto.
+test("las rutas de fondo nunca se traducen a needs-internet", () => {
+  const urls = [
+    "/admin/audit/logs",
+    "/Admin/Audit/Logs/",
+    "/admin/audit/logs?page=1",
+    "/admin/audit/other/logs",
+    "/Rate",
+    "/rate",
+    "/Rate?Moneda=USD",
+  ];
+
+  for (const url of urls) {
+    assert.equal(
+      offlineEventFor(
+        { offline: true },
+        {
+          success: false,
+          offline: true,
+          code: "NEEDS_INTERNET",
+          message: "Esta operación necesita internet",
+        },
+        url,
+      ),
+      null,
+      `url: ${url}`,
+    );
+  }
+});
+
+// La guarda es solo para las rutas de fondo: una operacion real que exige
+// internet sigue avisando al cajero.
+test("una operacion real que exige internet sigue emitiendo el aviso", () => {
+  assert.deepEqual(
+    offlineEventFor(
+      { offline: true },
+      { success: false, offline: true, code: "NEEDS_INTERNET" },
+      "/admin/sesiones/cierre",
+    ),
+    { type: "needs-internet", operation: "cierre de caja" },
+  );
+});
+
 // T20: la accion de la bandeja no cambia por si sola los contadores; pide releer
 // la cola local por el mismo bus.
 test("tray-refresh conserva el estado y el bus lo entrega (S16, S17)", async () => {

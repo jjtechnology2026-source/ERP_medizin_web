@@ -85,6 +85,110 @@ test("una respuesta HTTP del backend con mensaje se propaga tal cual (A2)", () =
   assert.equal(res.message, "Usuario o contraseña incorrectos");
 });
 
+function errorConRespuesta(status, data, message = `Request failed with status code ${status}`) {
+  const error = new Error(message);
+  error.isAxiosError = true;
+  error.response = { status, data };
+  return error;
+}
+
+// El sidecar (y el proxy web) contestan 500/503 con el error crudo de axios
+// cuando no hay salida a internet. Sin clasificarlo, el cajero ve
+// "getaddrinfo ENOTFOUND ..." en vez del bloqueo de turno.
+test("un 500 del proxy con cuerpo getaddrinfo es bloqueo de internet en escritorio", () => {
+  const error = errorConRespuesta(500, {
+    success: false,
+    message: "getaddrinfo ENOTFOUND api.medizins.com",
+  });
+
+  const res = classifyLoginFailure(error, { offlineEnabled: true });
+
+  assert.equal(res.kind, "needs-internet");
+  assert.equal(res.code, LOGIN_NEEDS_INTERNET_CODE);
+  assert.equal(res.block?.code, LOGIN_NEEDS_INTERNET_CODE);
+  assert.equal(res.block?.title, "Se necesita internet para iniciar el turno");
+  assert.equal(res.block?.title, LOGIN_NEEDS_INTERNET_TITLE);
+  assert.match(res.message, /iniciar el turno/i);
+});
+
+// El sidecar offline contesta 503 con el codigo explicito NEEDS_INTERNET.
+test("un 503 del sidecar con code NEEDS_INTERNET es bloqueo de internet", () => {
+  for (const status of [500, 503]) {
+    const error = errorConRespuesta(status, {
+      success: false,
+      offline: true,
+      code: "NEEDS_INTERNET",
+      message: "Esta operación necesita internet",
+    });
+
+    const res = classifyLoginFailure(error, { offlineEnabled: true });
+
+    assert.equal(res.kind, "needs-internet", `status: ${status}`);
+    assert.equal(res.code, LOGIN_NEEDS_INTERNET_CODE);
+    assert.equal(res.block?.title, LOGIN_NEEDS_INTERNET_TITLE);
+  }
+});
+
+// Otros sintomas de transporte con respuesta 5xx: ENOTFOUND/ECONNREFUSED/etc.
+test("un 500 con mensaje de red conocido es bloqueo de internet", () => {
+  for (const mensaje of [
+    "connect ECONNREFUSED 127.0.0.1:443",
+    "ETIMEDOUT al contactar el API",
+    "Network Error",
+    "ENOTFOUND api.medizins.com",
+  ]) {
+    const error = errorConRespuesta(502, { success: false, message: mensaje });
+    const res = classifyLoginFailure(error, { offlineEnabled: true });
+
+    assert.equal(res.kind, "needs-internet", `mensaje: ${mensaje}`);
+    assert.equal(res.block?.title, LOGIN_NEEDS_INTERNET_TITLE);
+  }
+});
+
+// Un 5xx del backend sin sintoma de red NO es falta de internet: es un error
+// explicito con el mensaje del servidor (A2).
+test("un 500 del backend sin sintoma de red sigue siendo error explicito", () => {
+  const error = errorConRespuesta(500, {
+    success: false,
+    message: "Error interno del servidor",
+  });
+
+  const res = classifyLoginFailure(error, { offlineEnabled: true });
+
+  assert.equal(res.kind, "explicit-error");
+  assert.equal(res.block, null);
+  assert.equal(res.message, "Error interno del servidor");
+});
+
+// 401/400 de credenciales siguen siendo errores explicitos del backend.
+test("un 401 de credenciales invalidas es error explicito", () => {
+  const error = errorConRespuesta(401, {
+    success: false,
+    message: "Usuario o contraseña incorrectos",
+  });
+
+  const res = classifyLoginFailure(error, { offlineEnabled: true });
+
+  assert.equal(res.kind, "explicit-error");
+  assert.equal(res.block, null);
+  assert.equal(res.message, "Usuario o contraseña incorrectos");
+});
+
+// En la web no existe pantalla bloqueante de escritorio: el 500 de red sigue
+// siendo el error de conexion de siempre (S9/G1).
+test("en la web un 500 de red no muestra el bloqueo de escritorio", () => {
+  const error = errorConRespuesta(500, {
+    success: false,
+    message: "getaddrinfo ENOTFOUND api.medizins.com",
+  });
+
+  const res = classifyLoginFailure(error, { offlineEnabled: false });
+
+  assert.equal(res.kind, "explicit-error");
+  assert.equal(res.block, null);
+  assert.doesNotMatch(res.message, /iniciar el turno/i);
+});
+
 test("sin sesion a medias: el fallo de red nunca devuelve una sesion ni credenciales (A1, A2)", () => {
   const res = classifyLoginFailure(errorDeRed(), { offlineEnabled: true });
 

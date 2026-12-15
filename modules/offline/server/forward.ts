@@ -12,16 +12,25 @@
 // resultado de `forward` distingue estado HTTP (`ok: true` con su status) de fallo
 // de transporte (`ok: false` con `network` o `timeout`).
 //
-// TIMEOUT CORTO (5 s): el cajero esta cobrando. Esperar 30 s (como el proxy web)
-// para descubrir que no hay red es inaceptable en una caja; el POS prefiere saberlo
-// en 5 s y seguir local.
+// TIMEOUT (30 s, paridad con el proxy web): una lectura lenta del backend
+// (catalogo con `limit=200`, SearchOrders, reporte Z) tarda mas de 5 s y caia al
+// cache local o se mostraba como "necesita internet". El proxy web
+// (`app/api/proxy/route.ts`) usa 30 s; el sidecar responde igual. La SONDA de
+// conectividad conserva un tiempo corto (5 s): el cajero esta cobrando y ahi si
+// conviene saber rapido que no hay red.
 
 import http from "node:http";
 import https from "node:https";
 import axios from "axios";
 
-/** §3: sonda y venta con timeout corto. */
-export const FORWARD_TIMEOUT_MS = 5_000;
+/** Timeout de un reenvio normal: paridad con el proxy web (30 s). */
+export const FORWARD_TIMEOUT_MS = 30_000;
+
+/** Timeout corto de las sondas de conectividad y del portero de salidas. */
+export const PROBE_TIMEOUT_MS = 5_000;
+
+/** Redirecciones que sigue el forwarder: el mismo default de axios que el proxy web. */
+export const FORWARD_MAX_REDIRECTS = 5;
 
 export interface ForwardRequest {
   /** Path del API (`/admin/...`), tal como lo manda el cliente. */
@@ -87,7 +96,7 @@ export function createAxiosForwarder(
           timeout,
           httpAgent,
           httpsAgent,
-          maxRedirects: 0,
+          maxRedirects: FORWARD_MAX_REDIRECTS,
         });
 
         return { ok: true, status: response.status, body: response.data };

@@ -2436,6 +2436,9 @@ function leerCatalogo(ctx: OfflineRequestContext): OfflineResponse {
   const conResumen = esBooleanoVerdadero(params.resumen);
 
   const body: Record<string, unknown> = {
+    // 3: el cache local se marca para que un catalogo viejo (el reenvio al
+    // backend fallo o no habia red) no pase por dato fresco del servidor.
+    offline: true,
     medications: pagina.map((item) => item.vista),
     next_cursor: nextCursor,
     has_more: hasMore,

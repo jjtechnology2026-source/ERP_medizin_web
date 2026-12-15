@@ -743,6 +743,9 @@ test("catalog lee del cache con stock efectivo y la forma que consume el POS (§
   assert.equal(porCodigo.body.medications.length, 1);
   assert.equal(porCodigo.body.has_more, false);
   assert.equal(porCodigo.body.next_cursor, null);
+  // 3: cuando el reenvio falla y el catalogo sale del cache local, la respuesta
+  // lo marca: datos locales no pueden pasar por datos frescos del backend.
+  assert.equal(porCodigo.body.offline, true, "el catalogo local se marca offline");
 
   const med = porCodigo.body.medications[0];
   assert.equal(med.productId, "prod-1");

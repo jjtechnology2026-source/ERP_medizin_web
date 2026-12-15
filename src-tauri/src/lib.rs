@@ -428,30 +428,49 @@ fn header_value(headers: &str, name: &str) -> Option<String> {
     None
 }
 
+/// Posicion del primer `\r\n` en bytes, o `None` si no hay mas lineas.
+fn posicion_crlf(bytes: &[u8]) -> Option<usize> {
+    bytes.windows(2).position(|par| par == b"\r\n")
+}
+
 /// Decodifica un cuerpo `Transfer-Encoding: chunked` (formato `tamano\r\ndatos\r\n`).
+///
+/// Opera sobre BYTES: el cuerpo trae acentos ("Actualización") y el tamano del
+/// chunk es un indice de bytes, no de caracteres. Cortar un `&str` por ese indice
+/// hace panico cuando cae dentro de un caracter multibyte (y la respuesta cruda
+/// pasa antes por `from_utf8_lossy`, que corre los tamanos). El resultado se arma
+/// en un `Vec<u8>` y se convierte al final con `from_utf8_lossy`.
 fn decode_chunked(body: &str) -> Result<String, String> {
-    let mut restante = body;
-    let mut salida = String::new();
+    let mut restante = body.as_bytes();
+    let mut salida: Vec<u8> = Vec::new();
 
     loop {
-        let Some((linea_tamano, despues)) = restante.split_once("\r\n") else {
+        let Some(fin_linea) = posicion_crlf(restante) else {
             return Err("chunked truncado: falta la linea de tamano".to_string());
         };
 
+        let linea_tamano = &restante[..fin_linea];
+        let despues = &restante[fin_linea + 2..];
+
         // Un `;extension` despues del tamano se ignora.
-        let hex = linea_tamano.split(';').next().unwrap_or("").trim();
+        let hex = std::str::from_utf8(linea_tamano)
+            .unwrap_or("")
+            .split(';')
+            .next()
+            .unwrap_or("")
+            .trim();
         let tamano = usize::from_str_radix(hex, 16)
             .map_err(|_| format!("chunked invalido: tamano {hex:?}"))?;
 
         if tamano == 0 {
-            return Ok(salida);
+            return Ok(String::from_utf8_lossy(&salida).into_owned());
         }
 
         if despues.len() < tamano + 2 {
             return Err("chunked truncado: faltan datos".to_string());
         }
 
-        salida.push_str(&despues[..tamano]);
+        salida.extend_from_slice(&despues[..tamano]);
         restante = &despues[tamano + 2..];
     }
 }
@@ -749,6 +768,42 @@ mod tests {
 
         assert_eq!(status, 200);
         assert_eq!(body, "{\"ok\":true}\n");
+    }
+
+    // 5: el cuerpo del portero de actualizacion trae acentos ("Actualización").
+    // El corte del chunk puede caer dentro de un caracter multibyte: cortar el
+    // `&str` por el indice del tamano era un panico. Se decodifica por bytes.
+    #[test]
+    fn decodifica_chunked_con_acentos_partidos_entre_chunks() {
+        let cuerpo = "{\"mensaje\":\"Actualización disponible\"}";
+        let bytes = cuerpo.as_bytes();
+        // Corte en el limite de un caracter (antes de la 'ó').
+        let corte = "{\"mensaje\":\"Actualizaci".len();
+        let raw = format!(
+            "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n{:x}\r\n{}\r\n{:x}\r\n{}\r\n0\r\n\r\n",
+            corte,
+            &cuerpo[..corte],
+            bytes.len() - corte,
+            &cuerpo[corte..]
+        );
+
+        let (status, body) = parse_http_response(&raw).expect("respuesta valida");
+
+        assert_eq!(status, 200);
+        assert_eq!(body, cuerpo);
+    }
+
+    #[test]
+    fn un_tamano_de_chunk_dentro_de_un_caracter_multibyte_no_panica() {
+        // El tamano declarado (1) cae en medio de la 'ó' (2 bytes): el indice de
+        // bytes no es un limite de caracter. Se decodifica lossy, sin panico.
+        let raw = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\
+Transfer-Encoding: chunked\r\n\r\n1\r\nó\r\n0\r\n\r\n";
+
+        let (status, body) = parse_http_response(raw).expect("no panica");
+
+        assert_eq!(status, 200);
+        assert_eq!(body, "\u{FFFD}");
     }
 
     #[test]

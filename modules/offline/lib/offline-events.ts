@@ -98,6 +98,13 @@ export function emitOffline(event: OfflineEvent): void {
  * es una venta guardada (A1).
  */
 export function readOfflineEventFromResponse(payload: unknown, url: string): OfflineEvent | null {
+  // Las rutas de fondo (auditoria automatica y sondeo de tasa) golpean el
+  // sidecar sin red y reciben 503 NEEDS_INTERNET: eso no puede abrir el modal de
+  // "necesita internet" en cada venta offline ni una vez por minuto.
+  if (isBackgroundPath(url)) {
+    return null;
+  }
+
   if (!esRegistro(payload)) {
     return null;
   }
@@ -133,6 +140,19 @@ export function offlineEventFor(
   url: string,
 ): OfflineEvent | null {
   return capabilities.offline === true ? readOfflineEventFromResponse(payload, url) : null;
+}
+
+/**
+ * `true` si el path es una peticion de fondo que nunca debe avisar al cajero.
+ *
+ * La auditoria automatica (`/admin/audit/logs` y el resto de `/admin/audit/...`)
+ * y el sondeo de la tasa (`/Rate`) no los dispara una persona: sus fallos sin red
+ * se resuelven solos (la cola los reintenta o se usa la tasa congelada).
+ */
+export function isBackgroundPath(url: string): boolean {
+  const path = normalizarPath(url);
+
+  return /(^|\/)admin\/audit(\/|$)/.test(path) || /(^|\/)rate$/.test(path);
 }
 
 /**
