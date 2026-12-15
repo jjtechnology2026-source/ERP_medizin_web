@@ -1,5 +1,6 @@
 import api from "@/modules/core/api/client";
 import { CAPABILITIES } from "@/modules/offline/lib/platform";
+import { parseCashierSession } from "@/modules/offline/lib/session-response";
 import { getSession } from "next-auth/react";
 import axios from "axios";
 import type {
@@ -15,14 +16,6 @@ import type {
   PendingQuote,
 } from "@/modules/cash-register/types/cashier.types";
 
-function normalizeApprovalStatus(status: string): string {
-  const s = status.toLowerCase();
-  if (s === "pendiente" || s === "pending") return "pending";
-  if (s === "aprobada" || s === "aprobado" || s === "approved") return "approved";
-  if (s === "rechazada" || s === "rechazado" || s === "rejected") return "rejected";
-  return "unknown";
-}
-
 function parseCashBox(raw: any): CashierCashBox {
   return {
     id: raw.id ?? raw._id ?? "",
@@ -37,39 +30,6 @@ function parseCashBox(raw: any): CashierCashBox {
       raw.monto_base_usd ?? raw.base_amount_usd ?? raw.baseAmountUsd ?? 0
     ),
     status: raw.status ?? raw.estado ?? "",
-  };
-}
-
-function parseSession(raw: any, saldoTeorico?: any, saldoTeoricoUsd?: any): CashierSession {
-  return {
-    id: raw.id ?? raw._id ?? "",
-    cashBoxId: raw.caja_id ?? raw.cashBoxId ?? "",
-    cashBoxName: raw.caja_nombre ?? raw.cashBoxName ?? "",
-    pharmacyId: raw.pharmacy_id ?? raw.pharmacyId ?? "",
-    openingAmountVes: Number(raw.monto_apertura_ves ?? raw.openingAmountVes ?? 0),
-    openingAmountUsd: Number(raw.monto_apertura_usd ?? raw.openingAmountUsd ?? 0),
-    theoreticalAmountVes: Number(
-      saldoTeorico?.ves ?? raw.monto_teorico_ves ?? raw.theoreticalAmountVes ?? 0
-    ),
-    theoreticalAmountUsd: Number(
-      saldoTeorico?.usd ?? raw.monto_teorico_usd ?? raw.theoreticalAmountUsd ?? 0
-    ),
-    saldoTeoricoUsd: saldoTeoricoUsd
-      ? {
-          efectivo_usd: Number(saldoTeoricoUsd.efectivo_usd ?? 0),
-          divisa_electronica_usd: Number(saldoTeoricoUsd.divisa_electronica_usd ?? 0),
-        }
-      : undefined,
-    closingPhysicalAmountVes: Number(raw.monto_cierre_fisico_ves ?? raw.closingPhysicalAmountVes ?? 0),
-    closingPhysicalAmountUsd: Number(raw.monto_cierre_fisico_usd ?? raw.closingPhysicalAmountUsd ?? 0),
-    differenceVes: Number(raw.diferencia_ves ?? raw.differenceVes ?? 0),
-    differenceUsd: Number(raw.diferencia_usd ?? raw.differenceUsd ?? 0),
-    openedByUserId: raw.usuario_apertura_id ?? raw.openedByUserId ?? "",
-    openedAt: raw.fecha_apertura ?? raw.openedAt ?? null,
-    status: raw.estado ?? raw.status ?? "",
-    approvalStatus: normalizeApprovalStatus(
-      raw.estado_apertura ?? raw.approvalStatus ?? ""
-    ) as CashierSession["approvalStatus"],
   };
 }
 
@@ -246,7 +206,7 @@ export const cashierAccountantService = {
     const saldoTeorico = payload.saldo_teorico ?? {};
     const saldoTeoricoUsd = payload.saldo_teorico_usd ?? null;
 
-    return parseSession(sessionRaw, saldoTeorico, saldoTeoricoUsd);
+    return parseCashierSession(sessionRaw, saldoTeorico, saldoTeoricoUsd);
   },
 
 async fetchCurrentRate(): Promise<number> {

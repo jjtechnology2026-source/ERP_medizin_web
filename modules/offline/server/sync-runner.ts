@@ -8,7 +8,9 @@
 import type { SqlDriver } from "../lib/db/driver.ts";
 import type { Forwarder } from "./forward.ts";
 import { getMeta, setMeta, getNumberMeta } from "../lib/repos/meta.ts";
-import { loadLease } from "../lib/repos/lease.ts";
+import { isLeaseUsable, loadLease } from "../lib/repos/lease.ts";
+import { rearmStale } from "../lib/outbox/engine.ts";
+import { emitOffline } from "../lib/offline-events.ts";
 import { runSyncCycle, type SyncCycleSummary } from "../lib/sync/engine.ts";
 import { wrapTransportWithEffects } from "../lib/sync/apply.ts";
 import { createHttpTransport } from "./transport.ts";
@@ -69,10 +71,16 @@ export async function runOfflineSync(
     { farmaciaId: lease.pharmacyId, sesionCajaId: lease.sesionCajaId },
   );
 
-  return runSyncCycle(driver, wrapTransportWithEffects(transport, driver), {
+  const summary = await runSyncCycle(driver, wrapTransportWithEffects(transport, driver), {
     now: options.now,
     maxItems: options.maxItems,
   });
+
+  lastSummary = summary;
+  lastRunAt = new Date().toISOString();
+  emitOffline({ type: "sync-result", summary });
+
+  return summary;
 }
 
 let loopStarted = false;
@@ -82,6 +90,45 @@ let lastRunAt: string | null = null;
 /** Ultimo resultado del ciclo, para el indicador. */
 export function lastSyncSummary(): { summary: SyncCycleSummary | null; at: string | null } {
   return { summary: lastSummary, at: lastRunAt };
+}
+
+export interface BootSyncResult {
+  /** Hay turno usable (token + lease vigente) y el ciclo quedo habilitado. */
+  resumed: boolean;
+  /** Filas que estaban en `syncing` y volvieron a `pending`. */
+  rearmed: number;
+  /** Este llamado encendio el loop (false si ya estaba corriendo o no aplica). */
+  startedLoop: boolean;
+}
+
+/**
+ * Arranque del sidecar tras un reinicio o reapertura sin internet (S21, B3/B4/B6).
+ *
+ * Cualquier request local lo invoca: si ya hay token guardado y un lease vigente,
+ * las filas que quedaron colgadas en `syncing` se rearman y el loop de sync se
+ * enciende una sola vez por proceso. Sin turno usable no toca la cola.
+ */
+export function resumeSyncForBoot(
+  driver: SqlDriver,
+  forwarder: Forwarder,
+  options: { now?: string; intervalMs?: number } = {},
+): BootSyncResult {
+  const token = loadAgentToken(driver);
+  const lease = loadLease(driver);
+  const now = options.now ?? new Date().toISOString();
+
+  if (token === null || lease === null || !isLeaseUsable(lease, now)) {
+    return { resumed: false, rearmed: 0, startedLoop: false };
+  }
+
+  if (loopStarted) {
+    return { resumed: true, rearmed: 0, startedLoop: false };
+  }
+
+  const rearmed = rearmStale(driver, now);
+  ensureSyncLoop(driver, forwarder, options.intervalMs);
+
+  return { resumed: true, rearmed, startedLoop: true };
 }
 
 /**
@@ -100,12 +147,8 @@ export function ensureSyncLoop(
 
   const correr = async () => {
     try {
-      const summary = await runOfflineSync(driver, { forwarder });
-
-      if (summary !== null) {
-        lastSummary = summary;
-        lastRunAt = new Date().toISOString();
-      }
+      // `runOfflineSync` guarda el ultimo resumen y publica `sync-result` (D11).
+      await runOfflineSync(driver, { forwarder });
     } catch {
       // Un ciclo fallido se reintenta en el proximo; nunca tira la caja.
     }

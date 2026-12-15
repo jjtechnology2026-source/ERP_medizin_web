@@ -7,7 +7,15 @@ import { join } from "node:path";
 import { openSqliteDriver } from "../lib/db/driver.ts";
 import { migrate } from "../lib/db/migrate.ts";
 import { saveLease } from "../lib/repos/lease.ts";
-import { runOfflineSync, saveAgentToken, loadAgentToken, resetSyncLoopForTests } from "./sync-runner.ts";
+import { subscribeOffline } from "../lib/offline-events.ts";
+import {
+  lastSyncSummary,
+  loadAgentToken,
+  resetSyncLoopForTests,
+  resumeSyncForBoot,
+  runOfflineSync,
+  saveAgentToken,
+} from "./sync-runner.ts";
 
 // D1 del traspaso: el motor de sync existia pero nadie lo llamaba. Este es el
 // orquestador: una venta encolada sale hacia el backend y vuelve confirmada.
@@ -122,6 +130,111 @@ test("el token del agente se guarda y se lee", async () => {
     saveAgentToken(driver, "   ");
     assert.equal(loadAgentToken(driver), "abc");
   } finally {
+    cerrar();
+  }
+});
+
+// S21/B3/B4/B6: al reabrir la app sin internet, la primera request al sidecar
+// tiene que rearmar las filas colgadas y encender el loop de sync. Si no, la cola
+// se queda quieta para siempre.
+test("con token guardado y lease vigente, el arranque rearma y enciende el loop (S21, B3)", async () => {
+  const { driver, cerrar } = await base();
+
+  try {
+    resetSyncLoopForTests();
+    saveAgentToken(driver, "token-de-prueba");
+    driver.run("UPDATE outbox SET state = 'syncing' WHERE entity_id = 'ORD-1'");
+
+    const primero = resumeSyncForBoot(driver, forwarderFalso(), {
+      now: "2026-12-14T10:05:00.000Z",
+      intervalMs: 3_600_000,
+    });
+
+    assert.equal(primero.resumed, true);
+    assert.equal(primero.rearmed, 1, "la fila en syncing vuelve a pending");
+    assert.equal(primero.startedLoop, true);
+
+    // Otra request no crea un segundo loop ni vuelve a tocar una fila en vuelo.
+    const segundo = resumeSyncForBoot(driver, forwarderFalso(), {
+      now: "2026-12-14T10:05:01.000Z",
+      intervalMs: 3_600_000,
+    });
+    assert.equal(segundo.resumed, true);
+    assert.equal(segundo.rearmed, 0);
+    assert.equal(segundo.startedLoop, false);
+
+    // Dejar correr el ciclo inmediato antes de cerrar la base.
+    await new Promise((resolve) => setImmediate(resolve));
+
+    const fila = driver.get("SELECT state FROM outbox WHERE entity_id = 'ORD-1'");
+    assert.equal(fila.state, "done", "el loop arrancado drena la cola sola");
+  } finally {
+    resetSyncLoopForTests();
+    cerrar();
+  }
+});
+
+test("sin token o con lease vencido no se rearma ni arranca el loop (S21, A4)", async () => {
+  const { driver, cerrar } = await base();
+
+  try {
+    resetSyncLoopForTests();
+    driver.run("UPDATE outbox SET state = 'syncing' WHERE entity_id = 'ORD-1'");
+
+    const sinToken = resumeSyncForBoot(driver, forwarderFalso(), {
+      now: "2026-12-14T10:05:00.000Z",
+      intervalMs: 3_600_000,
+    });
+    assert.equal(sinToken.resumed, false);
+    assert.equal(sinToken.rearmed, 0);
+    assert.equal(sinToken.startedLoop, false);
+
+    saveAgentToken(driver, "token-de-prueba");
+    const vencido = resumeSyncForBoot(driver, forwarderFalso(), {
+      now: "2026-12-14T23:00:00.000Z",
+      intervalMs: 3_600_000,
+    });
+    assert.equal(vencido.resumed, false);
+    assert.equal(vencido.rearmed, 0);
+    assert.equal(vencido.startedLoop, false);
+
+    const fila = driver.get("SELECT state FROM outbox WHERE entity_id = 'ORD-1'");
+    assert.equal(fila.state, "syncing", "no se toca la cola si el lease no habilita");
+  } finally {
+    resetSyncLoopForTests();
+    cerrar();
+  }
+});
+
+// D11/S21: el resultado del ciclo queda disponible para el indicador y se
+// publica como evento `sync-result` cuando drena la cola.
+test("un ciclo drenado deja el ultimo resumen y emite sync-result (D11, S21)", async () => {
+  const { driver, cerrar } = await base();
+  const eventos = [];
+  const desuscribir = subscribeOffline((event) => eventos.push(event));
+
+  try {
+    resetSyncLoopForTests();
+    saveAgentToken(driver, "token-de-prueba");
+
+    const resumen = await runOfflineSync(driver, { forwarder: forwarderFalso() });
+    assert.equal(resumen.done, 1);
+    assert.equal(resumen.stoppedBy, "empty");
+
+    const ultimo = lastSyncSummary();
+    assert.equal(ultimo.summary?.done, 1);
+    assert.equal(ultimo.summary?.stoppedBy, "empty");
+    assert.equal(typeof ultimo.at, "string");
+
+    assert.ok(
+      eventos.some(
+        (event) => event.type === "sync-result" && event.summary.done === 1 && event.summary.stoppedBy === "empty",
+      ),
+      "el resultado del loop se publica como sync-result",
+    );
+  } finally {
+    desuscribir();
+    resetSyncLoopForTests();
     cerrar();
   }
 });

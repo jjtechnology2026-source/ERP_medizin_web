@@ -34,6 +34,11 @@ export type OfflineEvent =
     }
   | { /** A1: no hay turno abierto en esta terminal. */ type: "no-session" }
   | { type: "sync-result"; summary: SyncCycleSummary }
+  | {
+      /** A7/D11: la sonda con histeresis cambia el estado de conexion. */
+      type: "connectivity";
+      offline: boolean;
+    }
   | { /** H4: una venta necesita a una persona (bandeja). */ type: "conflict"; orderId: string }
   | { /** T20: una salida legal de la bandeja cambio la cola local. */ type: "tray-refresh" };
 

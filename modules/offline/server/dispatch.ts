@@ -29,6 +29,7 @@ import { addCashMovement, saveArqueo } from "../lib/repos/cash-ledger.ts";
 import { loadLease } from "../lib/repos/lease.ts";
 import { requireOfflinePin, type PinCheckResult } from "../lib/pin.ts";
 import { getNumberMeta } from "../lib/repos/meta.ts";
+import { localSessionResponse } from "../lib/session-response.ts";
 import { createLocalOrder, getLocalOrder, type LocalOrderInput } from "../lib/repos/orders.ts";
 import { canOpenTray } from "../lib/pending-items.ts";
 import { completarVenta, hasFiscalReceipt, sustituirLinea } from "../lib/tray-exits.ts";
@@ -1081,7 +1082,16 @@ function leerSesion(ctx: OfflineRequestContext): OfflineResponse {
 
   return {
     status: 200,
-    body: { success: true, offline: true, data: { sesion: lease } },
+    body: {
+      success: true,
+      offline: true,
+      data: {
+        // S21/A3/B9: la sesion local trae la forma que ya parsea el POS y los
+        // campos del lease firmado.
+        sesion: localSessionResponse(lease),
+        saldo_teorico: { ves: 0, usd: 0 },
+      },
+    },
   };
 }
 

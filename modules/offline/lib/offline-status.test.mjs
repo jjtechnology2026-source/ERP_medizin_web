@@ -10,6 +10,7 @@ import {
   readOfflineTraySnapshot,
   registerOfflineTrayReader,
   resolveStatusView,
+  syncResultEventFrom,
 } from "./offline-status.ts";
 
 // Estado de la UI offline (S2, S11 / casos A3, A4, E2, C1, G1 de
@@ -405,4 +406,57 @@ test("una operación sin guía propia no queda sin instrucción (§8)", () => {
 
   assert.ok(aviso.action.length > 20);
   assert.match(aviso.action, /conexión/i);
+});
+
+/* ------------------------------------------------------------------ */
+/* Sonda de conectividad y emision de sync-result (S21, A7, D11)        */
+/* ------------------------------------------------------------------ */
+
+// A7/D11: la sonda con histeresis actualiza el estado del indicador, y al volver
+// la conectividad limpia el aviso viejo.
+test("la sonda marca sin conexión y al volver limpia el aviso (A7, D11)", () => {
+  const offline = applyOfflineEvent(
+    applyOfflineEvent(emptyOfflineStatus(), { type: "order-saved-local", orderId: "ORD-1", total: 100 }, AHORA),
+    { type: "connectivity", offline: true },
+    AHORA,
+  );
+  assert.equal(offline.offline, true);
+  assert.equal(resolveStatusView(offline).key, "offline");
+
+  const online = applyOfflineEvent(
+    applyOfflineEvent(offline, { type: "needs-internet", operation: "cierre de caja" }, AHORA),
+    { type: "connectivity", offline: false },
+    AHORA,
+  );
+  assert.equal(online.offline, false);
+  assert.equal(online.notice, null);
+  assert.equal(resolveStatusView(online).key, "online");
+});
+
+// D11/S21: el resumen que deja el loop del sidecar se convierte en UN evento
+// sync-result cuando aparece por primera vez; el mismo no se vuelve a aplicar.
+test("el ultimo resumen del sidecar se emite una sola vez (D11, S21)", () => {
+  const summary = {
+    processed: 1,
+    done: 1,
+    incidents: 0,
+    conflicts: 0,
+    retried: 0,
+    stoppedBy: "empty",
+  };
+  const lastSync = { summary, at: "2026-03-10T14:10:00.000Z" };
+
+  const primero = syncResultEventFrom(lastSync, null);
+  assert.deepEqual(primero.event, { type: "sync-result", summary });
+  assert.equal(primero.seenAt, lastSync.at);
+
+  const repetido = syncResultEventFrom(lastSync, primero.seenAt);
+  assert.equal(repetido.event, null);
+  assert.equal(repetido.seenAt, primero.seenAt);
+
+  assert.deepEqual(syncResultEventFrom(undefined, null), { event: null, seenAt: null });
+  assert.deepEqual(syncResultEventFrom({ summary: null, at: null }, null), {
+    event: null,
+    seenAt: null,
+  });
 });

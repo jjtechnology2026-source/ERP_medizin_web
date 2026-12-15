@@ -83,10 +83,18 @@ export interface OfflineStatusView {
   detail: string;
 }
 
+/** Ultimo ciclo de sincronizacion que corrio en el sidecar. */
+export interface OfflineLastSync {
+  summary: SyncCycleSummary | null;
+  at: string | null;
+}
+
 /** Snapshot de la cola local, tal como lo entrega el lector del sidecar. */
 export interface OfflineTraySnapshot {
   items: OfflineTrayItem[];
   counts: OfflineStatusCounts;
+  /** Ultimo resumen del loop de sync del sidecar (D11, S21). */
+  lastSync?: OfflineLastSync;
 }
 
 /**
@@ -230,6 +238,15 @@ export function applyOfflineEvent(
       };
     }
 
+    case "connectivity": {
+      return {
+        ...status,
+        offline: event.offline,
+        // Al volver la conexion, el aviso de "necesita internet" ya no aplica.
+        notice: event.offline ? status.notice : null,
+      };
+    }
+
     case "sync-result": {
       const summary = validarResumen(event.summary);
       const pendientes = status.items.filter((item) => item.state === "pending");
@@ -335,6 +352,32 @@ export function describePending(counts: OfflineStatusCounts): string {
   }
 
   return counts.pending === 1 ? "1 pendiente" : `${counts.pending} pendientes`;
+}
+
+/**
+ * Convierte el ultimo resumen del sidecar en UN evento `sync-result`.
+ *
+ * El loop de sync corre en el sidecar; la UI lo ve por el sondeo de estado. Se
+ * guarda la marca `at` ya aplicada para no volver a descontar el mismo ciclo en
+ * cada vuelta del sondeo.
+ */
+export function syncResultEventFrom(
+  last: OfflineLastSync | null | undefined,
+  seenAt: string | null,
+): { event: OfflineEvent | null; seenAt: string | null } {
+  if (!last || typeof last.at !== "string" || last.at === "") {
+    return { event: null, seenAt };
+  }
+
+  if (last.summary === null || typeof last.summary !== "object") {
+    return { event: null, seenAt };
+  }
+
+  if (last.at === seenAt) {
+    return { event: null, seenAt };
+  }
+
+  return { event: { type: "sync-result", summary: last.summary }, seenAt: last.at };
 }
 
 /**

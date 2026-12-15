@@ -122,6 +122,26 @@ export async function POST(req: NextRequest) {
     // bandeja responden 403 en la app real, porque el contexto no los trae.
     const permits = permitsFromSession(usuario);
 
+    const accessToken = (token as { accessToken?: unknown }).accessToken;
+    const tokenAgente =
+      typeof accessToken === "string" && accessToken.trim() !== "" ? accessToken : null;
+
+    // S21/B3/B4/B6: cualquier request local despierta el turno tras un reinicio.
+    // Guarda el token de la sesion y, si ya hay token + lease usable en SQLite,
+    // rearma las filas colgadas y enciende el loop de sync (una sola vez).
+    try {
+      await prepararArranqueSync(tokenAgente);
+    } catch {
+      // Sin base local la terminal puede seguir online; el camino local avisa
+      // aparte cuando falta OFFLINE_DB_PATH.
+    }
+
+    // Sonda real de conectividad (A7, D11): la UI pregunta `?probe=1` y recibe
+    // el resultado explicito del backend, sin depender de la ruta pedida.
+    if (req.nextUrl.searchParams.get("probe") === "1") {
+      return await resolverSonda();
+    }
+
     // Estado de la cola del turno: lo consumen el indicador, la bandeja y el
     // bloqueo de cierre. Es lectura local, no necesita sonda ni backend (A3, C1).
     if (url === LOCAL_STATUS_PATH) {
@@ -176,28 +196,13 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // El ciclo de sync corre en el sidecar, sin request de por medio: necesita su
-    // propio token. Se guarda el que trae esta request autenticada.
-    const accessToken = (token as { accessToken?: unknown }).accessToken;
-
-    if (typeof accessToken === "string" && accessToken.trim() !== "") {
-      void import("@/modules/offline/server/sync-runner.ts")
-        .then(async ({ saveAgentToken }) => {
-          const { getOfflineDriver } = await import("@/modules/offline/server/store.ts");
-          saveAgentToken(await getOfflineDriver(), accessToken);
-        })
-        .catch(() => undefined);
-    }
-
     const { createAxiosForwarder } = await import("@/modules/offline/server/forward.ts");
     const forwarder = createAxiosForwarder(baseUrl);
 
-    // El llamador pide la sonda (`?probe=1`) cuando necesita saber donde esta; si
-    // no, se asume online y el forwarder avisa (§3: sondas activas, nunca
-    // `navigator.onLine`).
-    const online = req.nextUrl.searchParams.get("probe") === "1"
-      ? await backendResponde(forwarder)
-      : true;
+    // Las sondas reales (`?probe=1`) se responden arriba con el resultado
+    // explicito del backend; una request normal asume online y el forwarder
+    // avisa si la red falla (§3: sondas activas, nunca `navigator.onLine`).
+    const online = true;
 
     const destino = decideRoute({ offlineEnabled: CAPABILITIES.offline, online, method, path: url });
 
@@ -280,14 +285,67 @@ async function resolverConteo(data: unknown): Promise<NextResponse> {
  * nuevo (el driver esta memoizado por proceso) ni toca la red.
  */
 async function resolverEstadoLocal(): Promise<NextResponse> {
-  const [{ getOfflineDriver }, { readTraySnapshot }] = await Promise.all([
+  const [{ getOfflineDriver }, { readTraySnapshot }, { lastSyncSummary }] = await Promise.all([
     import("@/modules/offline/server/store.ts"),
     import("@/modules/offline/server/status.ts"),
+    import("@/modules/offline/server/sync-runner.ts"),
   ]);
 
   const driver = await getOfflineDriver();
 
-  return NextResponse.json({ success: true, offline: true, data: readTraySnapshot(driver) });
+  return NextResponse.json({
+    success: true,
+    offline: true,
+    // D11/S21: el ultimo resultado del loop de sync viaja al indicador, que lo
+    // convierte en `sync-result` una sola vez.
+    data: { ...readTraySnapshot(driver), lastSync: lastSyncSummary() },
+  });
+}
+
+/**
+ * Sonda de conectividad real (A7, D11): prueba el backend con el mismo camino
+ * barato que usa el gate y responde el resultado explicito a la UI.
+ */
+async function resolverSonda(): Promise<NextResponse> {
+  const baseUrl = (process.env.NEXT_PUBLIC_API_URL ?? "").trim();
+
+  if (baseUrl === "") {
+    return NextResponse.json(
+      { success: false, message: "API_URL no configurada" },
+      { status: 500 },
+    );
+  }
+
+  const { createAxiosForwarder } = await import("@/modules/offline/server/forward.ts");
+  const online = await backendResponde(createAxiosForwarder(baseUrl));
+
+  return NextResponse.json({ success: true, offline: !online, data: { online } });
+}
+
+/**
+ * Arranque del sidecar tras un reinicio (S21): guarda el token de la sesion
+ * actual y, si ya hay token + lease vigente, rearma la cola y enciende el loop
+ * de sincronizacion. Corre en cualquier request local, no solo en el lease.
+ */
+async function prepararArranqueSync(accessToken: string | null): Promise<void> {
+  const [{ getOfflineDriver }, { saveAgentToken, resumeSyncForBoot }] = await Promise.all([
+    import("@/modules/offline/server/store.ts"),
+    import("@/modules/offline/server/sync-runner.ts"),
+  ]);
+
+  const driver = await getOfflineDriver();
+
+  if (accessToken !== null) {
+    saveAgentToken(driver, accessToken);
+  }
+
+  const baseUrl = (process.env.NEXT_PUBLIC_API_URL ?? "").trim();
+
+  if (baseUrl === "") return;
+
+  const { createAxiosForwarder } = await import("@/modules/offline/server/forward.ts");
+
+  resumeSyncForBoot(driver, createAxiosForwarder(baseUrl));
 }
 
 /**

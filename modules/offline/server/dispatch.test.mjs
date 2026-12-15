@@ -386,8 +386,11 @@ test("arqueo guarda el conteo local sin encolar nada (C3)", async (t) => {
 /* Lecturas                                                            */
 /* ------------------------------------------------------------------ */
 
-// A3/S6: sin red la sesion sale del lease firmado al abrir turno (§9).
-test("session devuelve el lease del turno (A3, §9)", async (t) => {
+// A3/S6/S21: sin red la sesion sale del lease firmado al abrir turno (§9) y
+// lleva la forma que el POS sabe parsear (`id`, `caja_id`, `estado_apertura`),
+// ademas de los campos del lease. Con solo camelCase el POS resolvia `null` y
+// no dejaba vender tras reabrir la app.
+test("session devuelve el lease del turno con la forma que consume el POS (A3, B9, §9)", async (t) => {
   const driver = await openBaseDePrueba(t, "dispatch-sesion");
   saveLease(driver, leaseAbierto());
 
@@ -396,9 +399,22 @@ test("session devuelve el lease del turno (A3, §9)", async (t) => {
   assert.equal(res.status, 200);
   assert.equal(res.body.success, true);
   assert.equal(res.body.offline, true);
-  assert.equal(res.body.data.sesion.sesionCajaId, "ses-1");
-  assert.equal(res.body.data.sesion.agentId, "agente-1");
-  assert.equal(res.body.data.sesion.status, "open");
+
+  const sesion = res.body.data.sesion;
+  // Campos del lease firmado.
+  assert.equal(sesion.sesionCajaId, "ses-1");
+  assert.equal(sesion.cajaId, "caja-1");
+  assert.equal(sesion.agentId, "agente-1");
+  assert.equal(sesion.status, "open");
+
+  // Nombres que lee `fetchActiveSession`/`parseSession` del POS.
+  assert.equal(sesion.id, "ses-1");
+  assert.equal(sesion.caja_id, "caja-1");
+  assert.equal(sesion.pharmacy_id, "farm-1");
+  assert.equal(sesion.usuario_apertura_id, "agente-1");
+  assert.equal(sesion.fecha_apertura, "2026-01-01T09:00:00.000Z");
+  assert.equal(sesion.estado, "abierta");
+  assert.equal(sesion.estado_apertura, "aprobada");
 });
 
 // A1: nunca hubo login. No hay lease que devolver y el POS tiene que bloquear,
