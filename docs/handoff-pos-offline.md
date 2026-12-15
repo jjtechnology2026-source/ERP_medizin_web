@@ -188,12 +188,10 @@ por campo en las tablas sensibles, más la gestión de la clave en el almacén d
 sistema (DPAPI en Windows / keystore), y una prueba de que la base copiada a otra
 máquina no se puede leer sin la clave.
 
-#### E6 — Superficie de UI del aviso sanitario
-El sidecar devuelve el aviso sanitario de lote vencido y lo persiste en la orden
-(`order_local.expired_lot`), pero la UI de escritorio no lo renderiza y la
-bandeja no lo cuenta.
-Criterio de cierre: mostrar el incidente en la venta y contarlo en la bandeja
-(con el aviso que ya devuelve el sidecar), con test de UI.
+#### E6 — Superficie de UI del aviso sanitario — RESUELTA
+Cerrada en `2fb2182`: el parser del POS expone `sanitaryIncident`/`warnings`,
+el store muestra el aviso al cajero con producto y lote, la bandeja cuenta
+`sanitaryIncidents` y el payload encolado lleva la tasa congelada del turno.
 
 #### C5 — Sin test de integración del POS contra SurrealDB real (POS)
 La ruta de base del POS está tipada y probada solo por unitarios/repositorio con
