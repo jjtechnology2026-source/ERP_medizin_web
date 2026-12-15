@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import {
   DEFAULT_OFFLINE_DISCOUNT_LIMIT_PERCENT,
   assessOrderDiscount,
+  discountLimitMessage,
 } from "./discount-limit.ts";
 
 // Caso D3 de `odd/tasks/pos-offline-desktop.md`: el descuento permitido offline
@@ -73,4 +74,15 @@ test("un limite configurable se valida y un descuento del 100% siempre queda fue
   const total = assessOrderDiscount([{ price: 0, quantity: 1, discount: 100 }]);
 
   assert.equal(total.exceeded, true);
+});
+
+// S18/D3: el mensaje pide el PIN del agente (su propia contraseña), no un PIN
+// separado de supervisor.
+test("el mensaje del descuento pide el PIN del agente (S18, D3)", () => {
+  const res = assessOrderDiscount([{ price: 8, quantity: 1, discount: 20 }]);
+
+  assert.equal(
+    discountLimitMessage(res),
+    "El descuento de 20% supera el límite permitido sin conexión (10%): necesita el PIN del agente para continuar.",
+  );
 });

@@ -4,8 +4,8 @@
 // El POS puede vender con descuentos de catalogo sin red, pero un descuento
 // grande es una accion sensible: sin internet no hay forma de consultar la
 // politica de la farmacia, asi que se aplica un tope local y, por encima de el,
-// la venta exige el PIN de un supervisor verificado contra el lease (`requireOfflinePin`,
-// nunca un booleano).
+// la venta exige el PIN propio del agente verificado contra el verificador
+// cacheado en la terminal (`requireOfflinePin`, nunca un booleano).
 //
 // EL LIMITE VIVE ACA Y SOLO ACA: es un porcentaje sobre el subtotal sin descuento
 // de la orden. Ajustarlo es cambiar esta constante; no hay otra copia de la regla
@@ -15,11 +15,11 @@
 // base ni la red, asi la regla que protege la caja se prueba sin navegador.
 
 /**
- * Porcentaje maximo de descuento permitido sin PIN de supervisor, calculado
+ * Porcentaje maximo de descuento permitido sin el PIN del agente, calculado
  * sobre el subtotal SIN descuento de la orden (0 a 100).
  *
  * 10 % por defecto: cubre descuentos de catalogo habituales y deja cualquier
- * descuento mayor en manos de un supervisor.
+ * descuento mayor detras del PIN del agente.
  */
 export const DEFAULT_OFFLINE_DISCOUNT_LIMIT_PERCENT = 10;
 
@@ -45,7 +45,7 @@ export interface DiscountAssessment {
   discountPercent: number;
   /** Limite aplicado, en porcentaje. */
   limitPercent: number;
-  /** `true` si el descuento supera el limite y exige PIN de supervisor. */
+  /** `true` si el descuento supera el limite y exige el PIN del agente. */
   exceeded: boolean;
 }
 
@@ -111,7 +111,7 @@ export function discountLimitMessage(assessment: DiscountAssessment): string {
   const pedido = redondear2(assessment.discountPercent);
   const limite = redondear2(assessment.limitPercent);
 
-  return `El descuento de ${pedido}% supera el límite permitido sin conexión (${limite}%): necesita el PIN de un supervisor para continuar.`;
+  return `El descuento de ${pedido}% supera el límite permitido sin conexión (${limite}%): necesita el PIN del agente para continuar.`;
 }
 
 function normalizarLimite(value: number | undefined): number {

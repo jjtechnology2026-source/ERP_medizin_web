@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { openSqliteDriver } from "./db/driver.ts";
 import { migrate } from "./db/migrate.ts";
 import { saveAgent } from "./repos/agent-cache.ts";
+import { clearLease, saveLease } from "./repos/lease.ts";
 import { listPinAttempts } from "./repos/pin-attempts.ts";
 import {
   MAX_PIN_ATTEMPTS,
@@ -65,6 +66,26 @@ function cachearAgente(driver, pinHash = verifierFor()) {
 
 function masMinutos(iso, minutos) {
   return new Date(Date.parse(iso) + minutos * 60_000).toISOString();
+}
+
+function leaseDelAgente() {
+  return {
+    sesionCajaId: "ses-1",
+    cajaId: "caja-1",
+    agentId: AGENT,
+    pharmacyId: "farm-1",
+    terminalId: "term-1",
+    serieFiscal: null,
+    openedAt: T0,
+    expiresAt: masMinutos(T0, 12 * 60),
+    maxOfflineHours: 12,
+    signature: "ed25519:abc",
+    status: "open",
+    saldoTeoricoApertura: 0,
+    serverTimeSeen: T0,
+    highestTimeSeen: T0,
+    clockChecks: 0,
+  };
 }
 
 // S18: sin PIN no hay validación y la acción no se autoriza. No consume intentos.
@@ -267,4 +288,73 @@ test("sin verificador configurado o corrupto la acción queda bloqueada (S18)", 
     assert.equal(auditoria[0].result, "no_verifier");
     assert.equal(auditoria[0].failedStreak, 0);
   }
+});
+
+// S18/H4 (decisión: el PIN sensible es el del mismo agente): aunque la sesión
+// se haya cerrado por sí sola (clearLease), el verificador cacheado sigue vivo
+// y el mismo agente autoriza con su PIN, con la marca interna de aprobación.
+test("tras cerrar la sesión por sí sola el PIN del mismo agente sigue autorizando (S18)", async (t) => {
+  const { driver } = await baseDePrueba(t, "pin-tras-cerrar-sesion");
+  cachearAgente(driver);
+  saveLease(driver, leaseDelAgente());
+
+  clearLease(driver);
+
+  const resultado = requireOfflinePin(driver, AGENT, PIN, T0);
+
+  assert.equal(resultado.ok, true);
+  assert.equal(resultado.code, "ok");
+  assert.equal(resultado.approval?.agentId, AGENT);
+  assert.equal(resultado.approval?.approvedAt, T0);
+  assert.equal(isSupervisorApproval(resultado.approval), true);
+  assert.equal(Object.isFrozen(resultado.approval), true);
+
+  const auditoria = listPinAttempts(driver, AGENT);
+  assert.equal(auditoria.length, 1);
+  assert.equal(auditoria[0].result, "ok");
+});
+
+// H5: el PIN incorrecto sigue bloqueando tras clearLease y el bloqueo sobrevive
+// a cerrar y reabrir la aplicación; ni el PIN correcto pasa durante el bloqueo.
+test("tras cerrar la sesión el PIN incorrecto sigue bloqueando y el bloqueo sobrevive (H5)", async (t) => {
+  const { driver, file } = await baseDePrueba(t, "pin-bloqueo-tras-cerrar");
+  cachearAgente(driver);
+  saveLease(driver, leaseDelAgente());
+  clearLease(driver);
+
+  assert.equal(requireOfflinePin(driver, AGENT, "0000", T0).code, "PIN_INVALID");
+  assert.equal(requireOfflinePin(driver, AGENT, "0000", T0).code, "PIN_INVALID");
+  assert.equal(requireOfflinePin(driver, AGENT, "0000", T0).code, "PIN_LOCKED");
+
+  // Volver a limpiar la licencia no borra el bloqueo ni el verificador.
+  clearLease(driver);
+
+  const durante = requireOfflinePin(driver, AGENT, PIN, masMinutos(T0, 1));
+  assert.equal(durante.ok, false);
+  assert.equal(durante.code, "PIN_LOCKED");
+  assert.equal(durante.remainingMinutes, 4);
+  assert.equal(durante.approval, undefined);
+
+  driver.close();
+  const segunda = await openSqliteDriver(file);
+  t.after(() => {
+    try {
+      segunda.close();
+    } catch {
+      // ya cerrada
+    }
+  });
+  migrate(segunda);
+
+  const trasReinicio = requireOfflinePin(segunda, AGENT, PIN, masMinutos(T0, 1));
+  assert.equal(trasReinicio.ok, false);
+  assert.equal(trasReinicio.code, "PIN_LOCKED");
+  assert.equal(trasReinicio.remainingMinutes, 4);
+  assert.equal(listPinAttempts(segunda, AGENT).length, 5);
+
+  // Cumplido el bloqueo, el mismo agente vuelve a autorizar aunque no haya lease.
+  const despues = requireOfflinePin(segunda, AGENT, PIN, masMinutos(T0, PIN_LOCK_MINUTES + 1));
+  assert.equal(despues.ok, true);
+  assert.equal(isSupervisorApproval(despues.approval), true);
+  assert.equal(listPinAttempts(segunda, AGENT).length, 6);
 });

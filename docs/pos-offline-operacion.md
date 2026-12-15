@@ -38,8 +38,11 @@ y el permiso vigente.
 - **Salidas legales de cada venta en conflicto**: *Completar*, *Sustituir
   producto* y *Anular con devolución*, cada una con su condición y el motivo
   cuando no está disponible.
-- **Pedido de PIN del supervisor** cuando la acción lo exige: resolver un
-  conflicto de la bandeja o levantar el tope de ventas en negativo.
+- **Pedido de PIN del agente** cuando la acción lo exige: resolver un conflicto
+  de la bandeja, levantar el tope de ventas en negativo o autorizar un descuento
+  sobre el límite. Es el PIN propio del agente (la misma contraseña del agente;
+  no hay una credencial separada de supervisor) y sigue valiendo aunque la
+  sesión se haya cerrado por sí sola.
 - **Cartel de cierre bloqueado**: dice el motivo exacto (sin red, pendientes,
   conflictos) y la lista de lo que falta.
 - **Aviso sanitario de lote vencido**: al cobrar un lote cuya fecha de
@@ -68,12 +71,12 @@ del texto. El código es el que sirve para diagnosticar.
 | `LEASE_PHARMACY_MISMATCH` | El permiso del turno pertenece a otra farmacia. | Abrir un turno nuevo con internet en esta farmacia. |
 | `LEASE_INVALID` | La firma del permiso no verifica en esta terminal. | Abrir un turno nuevo con internet; si reincide, llamar a soporte (ancla de confianza / clave pública del lease). |
 | `APP_UPDATE_REQUIRED` | La versión instalada es anterior al `min_app_version` que exige el backend. | Actualizar la app antes de operar. |
-| `DISCOUNT_LIMIT_EXCEEDED` | Descuento por encima del 10 % del subtotal sin descuento, sin PIN de supervisor. | Pedir el PIN del supervisor, o dejar el descuento dentro del límite. |
+| `DISCOUNT_LIMIT_EXCEEDED` | Descuento por encima del 10 % del subtotal sin descuento, sin el PIN del agente. | Pedir el PIN del agente (su propia contraseña), o dejar el descuento dentro del límite. |
 | `CREDIT_NEEDS_INTERNET` | Venta a crédito sin red: el límite de crédito no se puede verificar. | Cobrar con otro medio o esperar la conexión. |
 | `TRASPASO_NOT_ALLOWED_OFFLINE` | Traspaso de efectivo entre cajas sin red. | Hacerlo con internet. |
 | `CONTROLLED_WITHOUT_STOCK` | Producto controlado con stock efectivo 0: su libro no admite inventario negativo. | Verificar existencia física y corregir el stock antes de vender. |
 | `STOCK_ZERO_CONFIRMATION_REQUIRED` | El producto no tiene stock efectivo disponible en el lote: exige confirmación explícita de venta sin stock. | Confirmar la venta desde el aviso; si no se confirma, no se cobra. |
-| `NEGATIVE_STOCK_LIMIT` | Se alcanzó el tope de ventas con stock negativo del turno (3 ventas o 15 %). | Pedir el PIN del supervisor; antes de seguir vendiendo, cuadrar el conteo. |
+| `NEGATIVE_STOCK_LIMIT` | Se alcanzó el tope de ventas con stock negativo del turno (3 ventas o 15 %). | Pedir el PIN del agente; antes de seguir vendiendo, cuadrar el conteo. |
 
 ### Primer arranque de la terminal sin internet
 La terminal **no abre caja** sin internet la primera vez: hace falta para bajar el
@@ -140,14 +143,16 @@ diciendo que el registro de stock estaba desactualizado.
 
 ### Demasiadas ventas en negativo en el mismo turno
 Al superar 3 ventas con negativo o el 15 % del turno, la terminal **bloquea más
-ventas offline** y pide supervisor. Es la guarda anti venta fantasma.
-**Hacer**: supervisor revisa la bandeja; si hay que seguir vendiendo, primero
-cuadrar el conteo.
+ventas offline** y pide el PIN del agente. Es la guarda anti venta fantasma.
+**Hacer**: revisar la bandeja; si hay que seguir vendiendo, primero cuadrar el
+conteo y autorizar con el PIN del agente.
 
-### La bandeja me pide el PIN del supervisor
-Es el PIN del agente que abrió el turno, validado **sin internet** contra el
-verificador que vino firmado en el permiso del turno. Se pide para dos cosas:
-resolver un conflicto de la bandeja y levantar el tope de ventas en negativo.
+### La bandeja me pide el PIN del agente
+Es el PIN propio del agente que abrió el turno (la misma contraseña del agente;
+no hay un PIN separado de supervisor), validado **sin internet** contra el
+verificador que vino firmado en el permiso del turno y quedó cacheado en la
+terminal. Se pide para resolver un conflicto de la bandeja, levantar el tope de
+ventas en negativo y autorizar un descuento sobre el límite.
 
 - 3 intentos fallidos seguidos **bloquean el PIN 5 minutos**. El bloqueo se
 guarda en la base local, así que sobrevive a cerrar y abrir la aplicación;
@@ -156,10 +161,12 @@ faltan).
 - **Cada intento queda auditado** (correcto, incorrecto y bloqueado).
 - Si el agente no tiene verificador en el permiso del turno, la acción queda
 **bloqueada** con aviso explícito: nunca se autoriza en silencio.
+- El verificador pertenece al agente y a la terminal, no a la vida del turno: si
+**la sesión se cierra por sí sola**, el mismo agente puede seguir autorizando
+estas acciones con su PIN.
 
-**Hacer**: esperar los minutos del aviso y reintentar, o pedir a un supervisor
-cuyo PIN esté configurado en esta terminal. No es una falla de red: el PIN se
-valida local.
+**Hacer**: esperar los minutos del aviso y reintentar con el PIN del mismo agente.
+No es una falla de red: el PIN se valida local.
 
 ### Quiero sacar una venta en conflicto de la bandeja
 Hay tres salidas legales, cada una con su condición:
@@ -174,7 +181,7 @@ devolución como solicitud. **Solo con comprobante fiscal**. No toca la caja ni
 el stock local: los números los corrige la devolución en el sistema.
 
 Sin red las tres quedan deshabilitadas y la bandeja muestra el cartel
-*"necesita internet"*. Las tres piden PIN del supervisor. Una venta que todavía
+*"necesita internet"*. Las tres piden el PIN del agente. Una venta que todavía
 se está sincronizando no admite ninguna de las tres.
 
 ### Producto escaneado que no está en el catálogo local
@@ -278,7 +285,7 @@ actualizaciones. No significa que no haya versión nueva.
 3. No cerrar la sesión del agente ni cambiar de cajero sin red.
 4. El arqueo se puede registrar sin red: se encola y se sube tal cual. El Z
    capturado sin red también entra a la cola.
-5. Un descuento por encima del 10 % pide PIN de supervisor; los controlados con
+5. Un descuento por encima del 10 % pide el PIN del agente; los controlados con
    stock 0, la venta a crédito y el traspaso entre cajas quedan bloqueados sin
    red.
 

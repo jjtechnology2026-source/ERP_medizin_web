@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
+import { loadAgent, saveAgent } from "./agent-cache.ts";
 import { openBaseDePrueba } from "./testing.mjs";
 import {
   CLOCK_TAMPERED_CODE,
@@ -190,4 +191,29 @@ test("clearLease borra la licencia guardada (S7)", async (t) => {
   clearLease(driver);
 
   assert.equal(loadLease(driver), null);
+});
+
+// S18: el verificador del PIN pertenece al agente/terminal, no a la vida del
+// lease. Limpiar la licencia (sesión cerrada por sí sola) no lo borra.
+test("clearLease conserva el verificador de PIN cacheado del agente (S18)", async (t) => {
+  const driver = await openBaseDePrueba(t, "lease-limpiar-pin");
+  const verifier =
+    "pbkdf2-sha256$210000$c2FsZC1kZS0xNi1ieXRlcw==$aGFzaC1kZS0zMi1ieXRlcy1wYXJhLXByb2Jhcg==";
+
+  saveAgent(driver, {
+    id: "agente-1",
+    name: "Marta Rojas",
+    role: "cajera",
+    permits: ["venta"],
+    pinHash: verifier,
+    cachedAt: "2026-01-01T07:00:00.000Z",
+  });
+  saveLease(driver, lease({ sesionCajaId: "ses-1" }));
+  saveLease(driver, lease({ sesionCajaId: "ses-2" }));
+
+  clearLease(driver, "ses-2");
+  assert.equal(loadAgent(driver, "agente-1").pinHash, verifier);
+
+  clearLease(driver);
+  assert.equal(loadAgent(driver, "agente-1").pinHash, verifier);
 });

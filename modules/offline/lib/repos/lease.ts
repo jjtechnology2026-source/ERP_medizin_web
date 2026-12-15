@@ -174,28 +174,18 @@ export function loadLease(driver: SqlDriver, sesionCajaId?: string): OfflineLeas
  * Cerrar un turno normalmente es `saveLease(..., { status: "closed" })`: conserva
  * la traza del turno. Esto es para el reinicio local de la terminal, donde la
  * licencia no debe sobrevivir.
+ *
+ * NO borra `agent_cache.pin_hash`: el verificador PBKDF2 del PIN pertenece al
+ * agente y a la terminal, no a la vida del lease. Si la sesión se cierra por sí
+ * sola, el mismo agente sigue pudiendo autorizar acciones sensibles con su PIN.
  */
 export function clearLease(driver: SqlDriver, sesionCajaId?: string): void {
-  driver.transaction(() => {
-    if (sesionCajaId === undefined) {
-      // La licencia se va con su verificador de PIN: si quedara en `agent_cache`,
-      // un turno cerrado seguiria autorizando acciones sensibles.
-      driver.run("UPDATE agent_cache SET pin_hash = NULL");
-      driver.run("DELETE FROM session_lease");
-      return;
-    }
+  if (sesionCajaId === undefined) {
+    driver.run("DELETE FROM session_lease");
+    return;
+  }
 
-    const fila = driver.get<{ agentId: string }>(
-      "SELECT agent_id AS agentId FROM session_lease WHERE sesion_caja_id = ?",
-      [sesionCajaId],
-    );
-
-    if (fila !== undefined) {
-      driver.run("UPDATE agent_cache SET pin_hash = NULL WHERE id = ?", [fila.agentId]);
-    }
-
-    driver.run("DELETE FROM session_lease WHERE sesion_caja_id = ?", [sesionCajaId]);
-  });
+  driver.run("DELETE FROM session_lease WHERE sesion_caja_id = ?", [sesionCajaId]);
 }
 
 /**

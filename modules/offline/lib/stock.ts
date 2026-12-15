@@ -16,7 +16,8 @@
 //    confirmacion explicita del cajero (E1, E7) y queda marcada de origen.
 // 3. Topes por terminal: el abuso tiene firma estadistica (muchos negativos, o un
 //    porcentaje alto del turno), no una sola venta (R12). El tope solo lo levanta
-//    una aprobación de supervisor emitida por el gate de PIN (S18/D3).
+//    una aprobación de supervisor emitida por el gate del PIN propio del agente
+//    (S18/D3).
 
 import { isSupervisorApproval, type SupervisorApproval } from "./pin.ts";
 
@@ -104,15 +105,16 @@ export interface NegativeStockGuardInput {
   /** Tope de proporcion (0 a 1). Por defecto `MAX_NEGATIVE_RATIO_PER_TURN`. */
   maxRatio?: number;
   /**
-   * Aprobacion de supervisor ya verificada con `requireOfflinePin` (T21/S18).
-   * Solo levanta el tope anti abuso; un contador corrupto sigue lanzando.
-   * Un booleano, un objeto plano o undefined NO levantan el tope.
+   * Aprobación de supervisor ya verificada con el PIN propio del agente
+   * (`requireOfflinePin`, T21/S18). Solo levanta el tope anti abuso; un contador
+   * corrupto sigue lanzando. Un booleano, un objeto plano o undefined NO levantan
+   * el tope.
    */
   supervisorApproved?: SupervisorApproval;
 }
 
 export const NEGATIVE_STOCK_LIMIT_MESSAGE =
-  "Se alcanzó el tope de ventas con stock negativo del turno: necesita PIN de supervisor para continuar.";
+  "Se alcanzó el tope de ventas con stock negativo del turno: necesita el PIN del agente para continuar.";
 
 export interface NegativeStockGuard {
   blocked: boolean;
@@ -126,7 +128,7 @@ export interface NegativeStockGuard {
  *
  * Bloquea cuando el conteo de negativos EXCEDE el tope o cuando la proporcion los
  * excede. En el tope exacto todavia se permite: el tope es el maximo admitido, y el
- * siguiente es el que pide supervisor.
+ * siguiente es el que pide el PIN del agente.
  *
  * Un turno con 0 ventas no tiene proporcion: no se divide por cero y la
  * proporcion no bloquea (no existe). El tope de conteo sigue aplicando, porque un
@@ -155,8 +157,9 @@ export function negativeStockGuard(input: NegativeStockGuardInput): NegativeStoc
     return { blocked: false, reason: "ok" };
   }
 
-  // S18/D3: el tope se levanta solo con una aprobación emitida por el gate de PIN
-  // offline (`requireOfflinePin`). Un booleano o un objeto plano no pasan.
+  // S18/D3: el tope se levanta solo con una aprobación emitida por el gate del PIN
+  // propio del agente offline (`requireOfflinePin`). Un booleano o un objeto plano
+  // no pasan.
   if (isSupervisorApproval(input.supervisorApproved)) {
     return { blocked: false, reason: "supervisor_override" };
   }

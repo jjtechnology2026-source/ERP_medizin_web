@@ -138,7 +138,7 @@ test("sin datos de catalogo la venta se bloquea pidiendo busqueda, no confirmaci
 /* ------------------------------------------------------------------ */
 
 const MENSAJE_TOPE =
-  "Se alcanzó el tope de ventas con stock negativo del turno: necesita PIN de supervisor para continuar.";
+  "Se alcanzó el tope de ventas con stock negativo del turno: necesita el PIN del agente para continuar.";
 
 const AGENTE_PIN = "agente-1";
 const PIN = "1234";

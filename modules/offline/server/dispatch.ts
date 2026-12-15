@@ -60,7 +60,7 @@ import {
   discountLimitMessage,
 } from "../lib/discount-limit.ts";
 import { getMeta, getNumberMeta, RATE_META_KEY } from "../lib/repos/meta.ts";
-import { negativeStockGuard, sellGate } from "../lib/stock.ts";
+import { NEGATIVE_STOCK_LIMIT_MESSAGE, negativeStockGuard, sellGate } from "../lib/stock.ts";
 import { localSessionResponse } from "../lib/session-response.ts";
 import { createLocalOrder, getLocalOrder, setOrderStatus, type LocalOrderInput } from "../lib/repos/orders.ts";
 import { canOpenTray } from "../lib/pending-items.ts";
@@ -216,7 +216,7 @@ async function ejecutarHandler(
 /**
  * Unico punto de entrada de las tres salidas legales de la bandeja (T20).
  *
- * Se deja un solo embudo a proposito: T21 (PIN de supervisor) y H4 (permisos y
+ * Se deja un solo embudo a proposito: T21 (PIN del agente) y H4 (permisos y
  * turno) envuelven esta funcion y las tres salidas quedan cubiertas sin repetir
  * el control en cada una. Primero el PIN (autentica al agente); recien despues la
  * autorizacion, que mira permisos y turno (el `orderId` viene del body, asi que no
@@ -524,9 +524,9 @@ function guardarVenta(ctx: OfflineRequestContext, now: string): OfflineResponse 
     };
   }
 
-  // D3/S18: un descuento por encima del limite offline exige el PIN de un
-  // supervisor verificado contra el lease. Se comprueba ANTES de escribir una
-  // sola fila: el rechazo no deja venta, ni stock, ni caja, ni outbox.
+  // D3/S18: un descuento por encima del limite offline exige el PIN propio del
+  // agente, verificado contra su verificador cacheado. Se comprueba ANTES de
+  // escribir una sola fila: el rechazo no deja venta, ni stock, ni caja, ni outbox.
   const rechazoDescuento = evaluarDescuento(ctx, modelo, now);
 
   if (rechazoDescuento !== null) {
@@ -985,9 +985,9 @@ function evaluarTopeNegativos(
  * Compuerta del descuento offline (D3, S18).
  *
  * `assessOrderDiscount` calcula el porcentaje sobre el subtotal sin descuento;
- * si supera el limite, la unica salida es un PIN valido que `requireOfflinePin`
- * convierta en una aprobacion de supervisor con su marca interna (nunca un
- * booleano ni un campo del body).
+ * si supera el limite, la unica salida es el PIN valido del agente que
+ * `requireOfflinePin` convierte en una aprobacion de supervisor con su marca
+ * interna (nunca un booleano ni un campo del body).
  */
 function evaluarDescuento(
   ctx: OfflineRequestContext,
@@ -1043,6 +1043,11 @@ function evaluarDescuento(
   return null;
 }
 
+/**
+ * Lee el PIN del cuerpo del pedido. Acepta los nombres historicos
+ * `supervisorPin`/`supervisor_pin` (y `pin`) para no romper al cliente: la
+ * credencial que se valida es el PIN propio del agente.
+ */
 function pinDeSupervisor(modelo: Record<string, unknown>): string | null {
   return (
     texto(modelo.supervisorPin) ??
@@ -1063,9 +1068,7 @@ function respuestaDeTope(guard: {
       code: "NEGATIVE_STOCK_LIMIT",
       reason: guard.reason,
       requiresSupervisorPin: true,
-      message:
-        guard.message ??
-        "Se alcanzó el tope de ventas con stock negativo del turno: necesita PIN de supervisor para continuar.",
+      message: guard.message ?? NEGATIVE_STOCK_LIMIT_MESSAGE,
     },
   };
 }

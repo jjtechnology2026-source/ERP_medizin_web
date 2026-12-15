@@ -1,9 +1,12 @@
 // Gate único de PIN offline para acciones sensibles (S18 / casos D3 y H5 de
 // `odd/tasks/pos-offline-desktop.md`).
 //
-// El PIN se valida contra el verificador PBKDF2 que el lease guardó en
-// `agent_cache.pin_hash`. Todas las acciones sensibles pasan por
-// `requireOfflinePin`: la bandeja (completar, sustituir, anular con devolución) y
+// El PIN sensible es el PIN propio del agente (no hay una credencial separada de
+// supervisor): se valida contra el verificador PBKDF2 que el lease guardó en
+// `agent_cache.pin_hash`. Ese verificador pertenece al agente y a la terminal, así
+// que se conserva aunque la sesión o el turno se cierren (`clearLease` no lo
+// borra). Todas las acciones sensibles pasan por `requireOfflinePin`: la bandeja
+// (completar, sustituir, anular con devolución), el descuento sobre el límite y
 // la aprobación de supervisor que levanta el tope anti abuso de stock.
 //
 // Reglas:
@@ -35,10 +38,10 @@ const APPROVAL_BRAND: unique symbol = Symbol("offline.supervisorApproval");
 const MINTED_APPROVALS = new WeakSet<object>();
 
 /**
- * Aprobación de supervisor verificada por PIN offline. Solo la acuña el gate de
- * PIN cuando el PIN es correcto; lleva una marca interna (símbolo no enumerable +
- * registro en WeakSet + objeto congelado) que un booleano o un objeto plano no
- * pueden reproducir.
+ * Aprobación de supervisor verificada con el PIN propio del agente offline. Solo
+ * la acuña el gate de PIN cuando el PIN es correcto; lleva una marca interna
+ * (símbolo no enumerable + registro en WeakSet + objeto congelado) que un booleano
+ * o un objeto plano no pueden reproducir.
  */
 export interface SupervisorApproval {
   readonly [APPROVAL_BRAND]: true;
@@ -92,10 +95,11 @@ export function isSupervisorApproval(value: unknown): value is SupervisorApprova
 }
 
 /**
- * Valida el PIN de `agentId` en `nowIso` y audita el intento.
+ * Valida el PIN propio de `agentId` en `nowIso` y audita el intento.
  *
  * Es el único punto de validación de PIN offline: devolver el resultado a la
- * ruta/local que llama es lo que permite respuestas explícitas y distintas.
+ * ruta/local que llama es lo que permite respuestas explícitas y distintas. El
+ * verificador cacheado sigue disponible aunque no haya lease vigente.
  */
 export function requireOfflinePin(
   driver: SqlDriver,

@@ -8,7 +8,8 @@
 // `pin_hash` guarda el verificador PBKDF2 que emite el backend en el lease
 // (`pbkdf2-sha256$...`, ver T21/S18), NO el argon2id del login: es la unica forma
 // de verificarlo offline sin una dependencia nativa nueva. Se escribe al emitir
-// el lease y se limpia al limpiar el lease.
+// el lease y se conserva al limpiar el lease (`clearLease`): el verificador
+// pertenece al agente y a la terminal, no a la vida del turno.
 //
 // Los permisos se guardan como JSON tal cual los manda el backend. Si el JSON no
 // se puede leer, `loadPermits` devuelve lista vacia: un permiso ilegible NUNCA se

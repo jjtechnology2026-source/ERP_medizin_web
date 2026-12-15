@@ -315,7 +315,8 @@ test("si el backend no responde no se emite ningun permiso", async () => {
 });
 
 // S18: el verificador PBKDF2 viaja firmado en el lease, se guarda en
-// agent_cache.pin_hash del agente del turno y se limpia al limpiar el lease.
+// agent_cache.pin_hash del agente del turno y sobrevive al limpiar el lease:
+// pertenece al agente/terminal, no a la vida de la licencia.
 test("el verificador del PIN viaja firmado y se guarda en agent_cache (S18)", async () => {
   const { driver, cerrar } = await base();
   const verifier = "pbkdf2-sha256$210000$c2FsZC1kZS0xNi1ieXRlcw==$aGFzaC1kZS0zMi1ieXRlcy1wYXJhLXByb2Jhcg==";
@@ -332,7 +333,7 @@ test("el verificador del PIN viaja firmado y se guarda en agent_cache (S18)", as
     assert.equal(agente.pinHash, verifier);
 
     clearLease(driver);
-    assert.equal(loadAgent(driver, "AGT-1").pinHash, null);
+    assert.equal(loadAgent(driver, "AGT-1").pinHash, verifier);
 
     // Modificar el verificador después de firmar rompe la firma (H2).
     const firmado = leaseFirmado(privateKey, { agent_pin_verifier: verifier });

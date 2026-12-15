@@ -9,7 +9,7 @@ import { handleOfflineRequest } from "./dispatch.ts";
 
 // Caso D3 de `odd/tasks/pos-offline-desktop.md`: el descuento por encima del
 // limite offline se rechaza con codigo y mensaje explicitos y sin guardar nada,
-// salvo que la peticion traiga un PIN de supervisor valido (requireOfflinePin).
+// salvo que la peticion traiga el PIN valido del agente (requireOfflinePin).
 
 const NOW = "2026-01-01T10:00:00.000Z";
 const AGENT = { id: "agente-1", pharmacyId: "farm-1" };
@@ -121,10 +121,10 @@ test("descuento sobre el limite sin PIN: rechazo explicito y nada guardado (D3)"
   assert.equal(res.body.offline, true);
   assert.equal(res.body.code, "DISCOUNT_LIMIT_EXCEEDED");
   assert.equal(res.body.requiresSupervisorPin, true);
-  assert.match(res.body.message, /descuento/i);
-  assert.match(res.body.message, /20%/);
-  assert.match(res.body.message, /10%/);
-  assert.match(res.body.message, /PIN/i);
+  assert.equal(
+    res.body.message,
+    "El descuento de 20% supera el límite permitido sin conexión (10%): necesita el PIN del agente para continuar.",
+  );
   assert.deepEqual(estadoVenta(driver), antes, "el rechazo no escribio nada");
   assert.equal(driver.get("SELECT count(*) AS total FROM pin_attempt").total, 0);
 });

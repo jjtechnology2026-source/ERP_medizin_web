@@ -67,7 +67,7 @@ que arranca al abrir turno; T24 lo rearranca al reabrir la app sin internet
 ### D2 — Salidas legales de la bandeja — RESUELTA
 Las tres salidas son acciones locales del sidecar (`/offline/tray/complete`,
 `/offline/tray/substitute`, `/offline/tray/anular-devolucion`), exigen turno
-abierto, red y PIN de supervisor (S16, S17, S18):
+abierto, red y el PIN del agente (S16, S17, S18):
 - **Completar** rearma la venta en conflicto y su fila del outbox para que el ciclo
   empuje la misma orden (idempotente por `client_order_id`), sin ruta nueva en el
   backend.
@@ -90,8 +90,11 @@ lo exigen las tres salidas de la bandeja, la aprobación de supervisor que levan
 el tope de ventas en negativo y, desde T32, el descuento offline por encima del
 límite (`modules/offline/lib/discount-limit.ts`: 10 % del subtotal sin descuento,
 `DISCOUNT_LIMIT_EXCEEDED`).
-Residual de producto (H4, ver más abajo): el PIN que se valida es el del agente
-que abrió el turno, no el de un supervisor distinto.
+Decisión de producto (H4): el PIN sensible es el **PIN propio del agente** (la
+misma contraseña del agente), no una credencial separada de supervisor. El
+verificador cacheado en `agent_cache.pin_hash` pertenece al agente y a la
+terminal: `clearLease` no lo borra, así que si la sesión o el turno se cierra
+por sí solo, el mismo agente sigue pudiendo autorizar estas acciones con su PIN.
 
 ### D4 — `serie_fiscal` ausente en el lease
 El backend omite `serie_fiscal` porque no existe en `sesion_caja` ni en
@@ -200,13 +203,17 @@ D6.
 Criterio de cierre: una corrida de integración del POS contra el backend con
 SurrealDB real (venta offline → sync → orden y stock en el backend).
 
-#### H4 residual — PIN de supervisor para otro cajero
-El PIN que se valida offline es el del agente que abrió el turno (el verificador
-firmado en el lease). Un supervisor distinto no puede autorizar en esa terminal:
-si el cajero no tiene PIN, no hay aprobación posible.
-Criterio de cierre: autorización por un supervisor presente en la terminal
-(verificador de supervisor en el lease o aprobación con internet) con la misma
-política de intentos y auditoría.
+#### H4 residual — PIN de supervisor para otro cajero — RESUELTA POR DECISIÓN
+Decisión del humano: *"El PIN del supervisor es la misma contraseña de ese mismo
+agente; si se cerró solo (la sesión terminó), el mismo agente puede hacer esos
+casos con su PIN."*
+No hay una credencial separada de supervisor: la acción sensible la autoriza el
+**PIN propio del agente** que opera la terminal. El verificador PBKDF2 se guarda
+en `agent_cache.pin_hash` al emitir el lease y `clearLease` no lo borra
+(pertenece al agente y a la terminal, no a la vida del lease). El bloqueo de 3
+intentos/5 minutos y la auditoría en `pin_attempt` no cambian. La autorización
+por un supervisor distinto presente en la terminal queda como extensión futura,
+no como deuda abierta.
 
 #### C7 — Estado local de aprobación de supervisor pendiente
 La aprobación de cierre por supervisor exige internet; sin red el estado queda

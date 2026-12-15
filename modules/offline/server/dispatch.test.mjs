@@ -982,7 +982,8 @@ test("stock efectivo 0 exige confirmación y con ella se guarda con conteo pendi
 });
 
 // R12/S23: el tope anti abuso bloquea la cuarta venta negativa del turno con la
-// guía de PIN de supervisor. Un booleano suelto no lo levanta; un PIN real sí.
+// guía de PIN del agente (su propia contraseña). Un booleano suelto no lo
+// levanta; un PIN real sí.
 test("el tope de negativos bloquea, un booleano no lo levanta y un PIN real sí (R12, S23)", async (t) => {
   const driver = await openBaseDePrueba(t, "dispatch-tope-negativos");
   configurarPin(driver);
@@ -1057,7 +1058,10 @@ test("el tope de negativos bloquea, un booleano no lo levanta y un PIN real sí 
   assert.equal(sinPin.status, 409);
   assert.equal(sinPin.body.code, "NEGATIVE_STOCK_LIMIT");
   assert.equal(sinPin.body.requiresSupervisorPin, true);
-  assert.match(sinPin.body.message, /PIN de supervisor/i);
+  assert.equal(
+    sinPin.body.message,
+    "Se alcanzó el tope de ventas con stock negativo del turno: necesita el PIN del agente para continuar.",
+  );
   assert.deepEqual(estadoBase(driver), antes);
 
   // Un booleano o una forma falsa no levantan el tope.
