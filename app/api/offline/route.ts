@@ -42,6 +42,7 @@ import {
 } from "@/modules/offline/lib/gate.ts";
 import { CAPABILITIES } from "@/modules/offline/lib/platform.ts";
 import { permitsFromSession } from "@/modules/offline/lib/pending-items.ts";
+import { sessionCookieName, sessionUsesSecureCookie } from "@/modules/offline/lib/session-cookie.ts";
 import { describeStorageFailure } from "@/modules/offline/lib/db/failures.ts";
 import type { SqlDriver } from "@/modules/offline/lib/db/driver.ts";
 
@@ -112,7 +113,15 @@ export async function POST(req: NextRequest) {
 
     // El agente ya esta autenticado por next-auth (cookie httpOnly, mismo origen
     // que la web: §4). Sin token no hay agente al que atribuir la venta.
-    const token = await getToken({ req, secret: process.env.NEXTAUTH_SECRET });
+    // El nombre de la cookie lo fija auth.config.ts (__Secure- en production).
+    // getToken() lo deduce de NEXTAUTH_URL (http en el sidecar) y buscaba otra,
+    // asi que todas las llamadas autenticadas daban 401 "sin sesion".
+    const token = await getToken({
+      req,
+      secret: process.env.NEXTAUTH_SECRET,
+      cookieName: sessionCookieName(process.env.NODE_ENV),
+      secureCookie: sessionUsesSecureCookie(process.env.NODE_ENV),
+    });
 
     if (token === null || token === undefined) {
       return NextResponse.json(
