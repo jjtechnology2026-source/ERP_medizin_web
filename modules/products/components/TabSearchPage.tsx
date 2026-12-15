@@ -28,6 +28,43 @@ export default function CatalogSearchPage({
     fetchCatalog();
   }, [fetchCatalog]);
 
+  // La búsqueda la resuelve el servidor (`/admin/products/search`, índice
+  // full-text sobre `search_document`). El catálogo son ~40.000 productos y
+  // desde el 12/12 el backend acota cada página a 100 filas: descargarlo entero
+  // ya no es posible (devolvía 400) ni conveniente (eran ~18 MB por visita).
+  const [serverResults, setServerResults] = useState<Medication[] | null>(null);
+  const [isSearching, setIsSearching] = useState(false);
+
+  useEffect(() => {
+    const term = debouncedQuery.trim();
+    if (term.length < 2) {
+      setServerResults(null);
+      setIsSearching(false);
+      return;
+    }
+    let cancelled = false;
+    setIsSearching(true);
+    productsService
+      .searchProducts(term, 50)
+      .then((page) => {
+        if (!cancelled) setServerResults(page.medications);
+      })
+      .catch((error) => {
+        // Sin red o error del motor se cae al catálogo en memoria, que sigue
+        // sirviendo para los primeros cientos de productos.
+        if (!cancelled) {
+          console.error("[catalog search]", error);
+          setServerResults(null);
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setIsSearching(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [debouncedQuery]);
+
   const handleQueryChange = useCallback((value: string) => {
     setQuery(value);
     setSelectedMed(null);
@@ -95,10 +132,13 @@ export default function CatalogSearchPage({
     return str.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
   };
 
+  // Lo que llega del servidor manda; el catálogo en memoria es el respaldo.
+  const searchBase = useMemo(() => serverResults ?? catalogList, [serverResults, catalogList]);
+
   const filteredResults = useMemo(() => {
     const q = normalizeStr(debouncedQuery).trim();
     if (!q || q.length < 1) return [];
-    let list = catalogList.filter(
+    let list = searchBase.filter(
       (m) =>
         normalizeStr(m.name).includes(q) ||
         normalizeStr(m.activeIngredient).includes(q) ||
@@ -112,7 +152,7 @@ export default function CatalogSearchPage({
     if (filterBrand !== "all") list = list.filter(m => m.brand === filterBrand);
     if (filterDosage !== "all") list = list.filter(m => m.dosage === filterDosage);
     return list;
-  }, [catalogList, debouncedQuery, filterInStock, filterBrand, filterDosage]);
+  }, [searchBase, debouncedQuery, filterInStock, filterBrand, filterDosage]);
 
   const suggestions = useMemo(() => filteredResults.slice(0, 4), [filteredResults]);
 
@@ -294,6 +334,7 @@ export default function CatalogSearchPage({
             <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 px-2">
               <p className="text-xs font-bold text-slate-400">
                 <span className="text-blue-600 font-black">{filteredResults.length}</span> resultados para &quot;{debouncedQuery}&quot;
+                {isSearching && <span className="ml-2 text-slate-300 font-bold">buscando…</span>}
                 {selectedMed && <span className="ml-3 text-emerald-600 font-black">1 seleccionado</span>}
               </p>
               <div className="flex items-center gap-2 flex-wrap">
