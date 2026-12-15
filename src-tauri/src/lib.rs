@@ -206,10 +206,71 @@ fn write_lease_pubkey_file(dir: &Path, key: &str) -> Result<PathBuf, String> {
     Ok(path)
 }
 
+/// Base del API del backend para el sidecar (`NEXT_PUBLIC_API_URL`): la
+/// variable `MARA_POS_API_URL`, si no la del build, y si no el dominio de
+/// produccion.
+const DEFAULT_API_URL: &str = "https://medizins.com";
+
+fn api_base_url() -> String {
+    if let Ok(explicit) = std::env::var("MARA_POS_API_URL") {
+        let trimmed = explicit.trim().trim_end_matches('/');
+        if !trimmed.is_empty() {
+            return trimmed.to_string();
+        }
+    }
+
+    if let Some(build_time) = option_env!("MARA_POS_API_URL") {
+        let trimmed = build_time.trim().trim_end_matches('/');
+        if !trimmed.is_empty() {
+            return trimmed.to_string();
+        }
+    }
+
+    DEFAULT_API_URL.to_string()
+}
+
+/// Secreto de firma de sesion de NextAuth por instalacion: se genera una vez y
+/// se guarda en `app_data_dir()/nexauth-secret.txt`. Sin el, NextAuth responde
+/// "Server error: There is a problem with the server configuration".
+fn ensure_auth_secret(app: &AppHandle) -> Result<String, String> {
+    if let Ok(explicit) = std::env::var("MARA_POS_NEXTAUTH_SECRET") {
+        let trimmed = explicit.trim();
+        if !trimmed.is_empty() {
+            return Ok(trimmed.to_string());
+        }
+    }
+
+    let dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|error| format!("no se pudo resolver la carpeta de datos de la app: {error}"))?;
+    std::fs::create_dir_all(&dir)
+        .map_err(|error| format!("no se pudo crear {}: {error}", dir.display()))?;
+    let path = dir.join("nexauth-secret.txt");
+
+    if let Ok(existing) = std::fs::read_to_string(&path) {
+        let trimmed = existing.trim();
+        if trimmed.len() >= 32 {
+            return Ok(trimmed.to_string());
+        }
+    }
+
+    let mut bytes = [0u8; 32];
+    getrandom::getrandom(&mut bytes)
+        .map_err(|error| format!("no se pudo generar el secreto de sesion: {error}"))?;
+    let secret: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
+    std::fs::write(&path, &secret)
+        .map_err(|error| format!("no se pudo guardar {}: {error}", path.display()))?;
+
+    Ok(secret)
+}
+
 fn spawn_sidecar(app: &AppHandle, port: u16) -> Result<Child, String> {
     let dir = sidecar_dir(app)?;
     let db_path = offline_db_path(app)?;
     let node = node_program(&dir);
+    let auth_secret = ensure_auth_secret(app)?;
+    let loopback_url = format!("http://127.0.0.1:{port}");
 
     let mut command = Command::new(&node);
     command
@@ -221,6 +282,13 @@ fn spawn_sidecar(app: &AppHandle, port: u16) -> Result<Child, String> {
         .env("NODE_ENV", "production")
         .env("NEXT_PUBLIC_BUILD_TARGET", "desktop")
         .env("OFFLINE_DB_PATH", &db_path)
+        // NextAuth: sin secreto la app responde "Server error"; la URL de
+        // callbacks es el loopback de este arranque.
+        .env("NEXTAUTH_SECRET", &auth_secret)
+        .env("NEXTAUTH_URL", &loopback_url)
+        .env("NEXTAUTH_URL_INTERNAL", &loopback_url)
+        // A donde apunta /api/proxy: el backend de Medizin.
+        .env("NEXT_PUBLIC_API_URL", api_base_url())
         // F6: la version de la app para comparar contra `min_app_version`.
         .env(APP_VERSION_ENV, app.package_info().version.to_string())
         .stdin(Stdio::null());
