@@ -4,9 +4,10 @@
 // §7.3: confirmar una operacion no es solo cerrar su fila del outbox. El estado
 // local del turno tiene que quedar contable:
 //
-// - `applied` -> la venta pasa a `synced` y sus movimientos de stock se marcan
-//   `synced_at`: ya volvieron al backend y dejan de restar del stock efectivo
-//   (§6.1). Sin esto una venta sincronizada seguiria descontando para siempre.
+// - `applied` -> la venta pasa a `synced` (o `synced_incident` si se vendio en
+//   negativo, S25/T28) y sus movimientos de stock se marcan `synced_at`: ya
+//   volvieron al backend y dejan de restar del stock efectivo (§6.1). Sin esto
+//   una venta sincronizada seguiria descontando para siempre.
 // - `rejected_no_stock` -> `synced_incident` (S11: la venta se aplico igual, con
 //   negativo auditado). El backend YA la tiene, asi que el stock tambien se marca;
 //   el incidente vive en la orden y en la bandeja, no en el libro de stock.
@@ -62,12 +63,18 @@ export function applyConfirmOutcome(
   }
 
   switch (confirm.status) {
-    case "applied":
+    case "applied": {
+      // S25/S11: el endpoint de estado del backend confirma `Completed` sin
+      // exponer la senal de negativo auditado (hoy solo trae orderId,
+      // saleStatus y reasonCode). El incidente se deriva de la marca persistida
+      // al vender en negativo, no se pierde al sincronizar.
+      const estado = orden.negativeStock ? "synced_incident" : "synced";
       driver.transaction(() => {
-        setOrderStatus(driver, item.entityId, "synced");
+        setOrderStatus(driver, item.entityId, estado);
         marcarMovimientos(driver, item.entityId, orden.items, at);
       });
       return;
+    }
     case "rejected_no_stock":
       // S11/E2: se aplico con negativo auditado. Sincronizada y con incidente.
       driver.transaction(() => {

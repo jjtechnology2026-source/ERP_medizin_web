@@ -1,6 +1,7 @@
 import api from "@/modules/core/api/client";
 import { CAPABILITIES } from "@/modules/offline/lib/platform";
 import { parseCashierSession } from "@/modules/offline/lib/session-response";
+import { parseSubmitOrderResponse, type SubmitOrderResult } from "@/modules/offline/lib/order-response";
 import { getSession } from "next-auth/react";
 import axios from "axios";
 import type {
@@ -260,24 +261,11 @@ async fetchCurrentRate(): Promise<number> {
   },
 
   /** Envía la orden a /orders/local o /insertorder según el tipo */
-  async submitOrder(order: Record<string, any>, saleType: "local" | "digital" = "local", sesionCajaId?: string): Promise<{
-    facturacion: { success: boolean; numeroControl: string | null; urlPdf: string | null; error: string | null };
-    ordenId: string;
-  }> {
+  async submitOrder(order: Record<string, any>, saleType: "local" | "digital" = "local", sesionCajaId?: string): Promise<SubmitOrderResult> {
     const baseUrl = saleType === "digital" ? "/admin/Orders/insertorder" : "/admin/Orders/orders/local";
     const url = sesionCajaId ? `${baseUrl}?sesion_caja_id=${encodeURIComponent(sesionCajaId)}` : baseUrl;
     const { data } = await api.post(url, [order]);
-    const result = Array.isArray(data) ? data[0] : data;
-    const fac = result?.facturacion ?? {};
-    return {
-      facturacion: {
-        success: fac?.success ?? false,
-        numeroControl: fac?.numeroControl ?? fac?.numero_control ?? fac?.resp?.numerocontrol ?? null,
-        urlPdf: fac?.resp?.urlpdf ?? fac?.url_pdf ?? null,
-        error: fac?.error ?? null,
-      },
-      ordenId: result?.id ?? result?.idOrder ?? "",
-    };
+    return parseSubmitOrderResponse(data);
   },
 
   /** Guarda una cotización (sale_status=Quoted) sin pipeline fiscal ni stock. */

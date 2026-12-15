@@ -14,9 +14,11 @@
 // de `modules/offline/server` entran con `import()` dinamico recien despues de la
 // guarda, asi que el bundle web no carga SQLite (G4).
 //
-// Lo que NO hace: tratar un 4xx/5xx del backend como "sin conexion" (§3). Un 401
-// necesita refresh de token (A9) y un 502/503 es un backend caido (A8); el estado
-// se propaga tal cual.
+// Lo que NO hace: tratar un 4xx del backend como "sin conexion" (§3). Un 401/403
+// necesita refresh de token o permisos (A9) y un 409 es una respuesta real; se
+// propagan tal cual. Un 502/503/504 en una escritura encolada si degrada a local
+// (A8/S25: hay red pero el backend esta caido, la venta se encola igual); las
+// lecturas y el cierre conservan la respuesta del backend.
 
 import { NextRequest, NextResponse } from "next/server";
 import { getToken } from "next-auth/jwt";
@@ -195,7 +197,10 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const { createAxiosForwarder } = await import("@/modules/offline/server/forward.ts");
+    const [{ createAxiosForwarder }, { resolveBackendResult }] = await Promise.all([
+      import("@/modules/offline/server/forward.ts"),
+      import("@/modules/offline/server/backend-response.ts"),
+    ]);
     const forwarder = createAxiosForwarder(baseUrl);
 
     // Las sondas reales (`?probe=1`) se responden arriba con el resultado
@@ -217,14 +222,15 @@ export async function POST(req: NextRequest) {
         params,
         headers: cabecerasBackend,
       });
+      const resolucion = resolveBackendResult(url, respuesta);
 
-      if (respuesta.ok) {
-        // Un 4xx/5xx se propaga verbatim: no es "offline" (A8, A9).
-        return NextResponse.json(respuesta.body, { status: respuesta.status });
+      if (resolucion.action === "response") {
+        // Un 4xx o un 5xx que no degrada se propaga verbatim (A9, S4).
+        return NextResponse.json(resolucion.body, { status: resolucion.status });
       }
 
-      // Aca empieza el modo offline de verdad (A5): la red o el tiempo fallaron.
-      // Si hay handler local, la venta se guarda local; si no, se avisa.
+      // Red caida o backend 502/503/504 en una escritura encolada (A5, A8): si hay
+      // handler local, la venta se guarda local; si no, se avisa.
       return await resolverLocal({
         url,
         method,

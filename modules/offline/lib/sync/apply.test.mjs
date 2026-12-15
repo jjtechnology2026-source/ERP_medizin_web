@@ -2,11 +2,12 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import { enqueue } from "../outbox/engine.ts";
-import { effectiveStock, upsertProducts } from "../repos/catalog.ts";
+import { effectiveStock, markLotCounted, upsertProducts } from "../repos/catalog.ts";
 import { createLocalOrder, getLocalOrder } from "../repos/orders.ts";
 import { openBaseDePrueba } from "../repos/testing.mjs";
 import { applyConfirmOutcome, wrapTransportWithEffects } from "./apply.ts";
 import { runSyncCycle } from "./engine.ts";
+import { countUncountedNegatives } from "../../server/status.ts";
 import { transporteFalso } from "./testing.mjs";
 
 // Efectos locales de la confirmacion (S2, S11 / casos A6, E2, D9 de
@@ -73,6 +74,34 @@ function ventaConOutbox(driver, id = "ORD-0001") {
   });
 }
 
+/** Venta con stock efectivo 0: nace con `negative_stock` persistido (T26). */
+function ventaConOutboxNegativa(driver, id = "ORD-0001") {
+  createLocalOrder(driver, {
+    id,
+    sesionCajaId: "ses-1",
+    agentId: "agente-1",
+    total: 1234,
+    currency: "USD",
+    rate: "36.5000",
+    deviceTime: T0,
+    createdAt: T0,
+    negativeStock: true,
+    payload: { id },
+    items: [{ productId: "prod-1", lote: "L1", qty: 2, price: 617, total: 1234 }],
+    payments: [
+      { metodo: "efectivo", moneda: "VES", montoOriginal: 1234, montoVes: 1234, tasa: "36.5000" },
+    ],
+  });
+
+  return enqueue(driver, {
+    kind: "order.created",
+    entityId: id,
+    payload: { id },
+    idempotencyKey: id,
+    now: T0,
+  });
+}
+
 function movimientos(driver) {
   return driver.all(
     `SELECT product_id AS productId, lote, synced_at AS syncedAt
@@ -125,6 +154,27 @@ test("rejected_no_stock deja la venta synced_incident y marca el stock (S11, E2)
   for (const fila of movimientos(driver)) {
     assert.equal(fila.syncedAt, T1);
   }
+});
+
+// S25/S11 (T28): una venta vendida en negativo sigue exigiendo conteo fisico
+// despues de sincronizarse. El backend confirma `Completed` (no expone la senal de
+// negativo auditado), asi que el incidente se deriva de `negative_stock` persistido
+// y el conteo no puede evaporarse cuando `markSynced` limpia los movimientos.
+test("una venta negativa confirmada applied queda en incidente y el conteo sobrevive al sync (S25, S11)", async (t) => {
+  const driver = await openBaseDePrueba(t, "apply-negativo-conteo");
+  upsertProducts(driver, [producto("prod-1", "L1", 0)]);
+  const item = ventaConOutboxNegativa(driver);
+
+  applyConfirmOutcome(driver, item, { status: "applied" }, T1);
+
+  assert.equal(getLocalOrder(driver, "ORD-0001").status, "synced_incident");
+  for (const fila of movimientos(driver)) {
+    assert.equal(fila.syncedAt, T1, "el movimiento ya viajo al backend");
+  }
+  assert.equal(countUncountedNegatives(driver), 1, "el lote negativo sigue sin contar");
+
+  markLotCounted(driver, "prod-1", "L1", T1);
+  assert.equal(countUncountedNegatives(driver), 0, "solo el conteo fisico lo libera");
 });
 
 // §7.4: un conflicto no lo aplica el backend, asi que el movimiento local NO se

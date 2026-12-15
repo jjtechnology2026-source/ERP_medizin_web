@@ -30,6 +30,9 @@ import {
 // el store y el dialogo de pago usan el mismo seam real, sin duplicar la lista
 // de dependencias del servicio fiscal ni de la POS80.
 
+/** S25/A5: la venta la guardo el sidecar local y se sincronizara al volver la red. */
+const OFFLINE_SAVED_MESSAGE = "La orden se guardó local. Se sincroniza cuando vuelva el internet.";
+
 interface CashierWorkflowStore extends CashierWorkflowState {
   pharmacyId: string | undefined;
   currentRate: number;
@@ -45,7 +48,7 @@ interface CashierWorkflowStore extends CashierWorkflowState {
   ensureSession: () => Promise<void>;
   selectCashBox: (id: string | null) => void;
   openSession: () => Promise<void>;
-  registerSale: (saleType?: "local" | "digital") => Promise<{ facturacion: any; ordenId: string; fiscalFallback?: boolean; printError?: string } | null>;
+  registerSale: (saleType?: "local" | "digital") => Promise<{ facturacion: any; ordenId: string; offline?: boolean; fiscalFallback?: boolean; printError?: string } | null>;
   saveQuote: () => Promise<{ quoteNumber: string | null; ordenId: string; order: Record<string, any> } | null>;
   saveDeliveryNote: () => Promise<{ quoteNumber: string | null; ordenId: string; order: Record<string, any> } | null>;
   checkFiscalHealth: () => Promise<void>;
@@ -310,6 +313,24 @@ export const useCashierWorkflowStore = create<CashierWorkflowStore>((set, get) =
     }
 
     set({ isSubmitting: true, errorMessage: null });
+
+    // S25/A5: la venta guardada local del sidecar no es un fallo. Se rastrea el
+    // marcador `offline` en el unico punto que llama al servicio para que el
+    // aviso al cajero diga "guardada local" en todos los canales.
+    let offlineSaved = false;
+    const submitOrderTracked = async (
+      o: Record<string, any>,
+      s: "local" | "digital",
+      sesion: string,
+    ) => {
+      const resultado = await cashierAccountantService.submitOrder(o, s, sesion);
+
+      if (resultado.offline === true && resultado.ordenId !== "") {
+        offlineSaved = true;
+      }
+
+      return resultado;
+    };
     try {
       // El canal de la terminal se DETECTA, no se configura: si el servicio
       // fiscal responde, el comprobante es fiscal; si no esta, sale por la
@@ -354,7 +375,7 @@ export const useCashierWorkflowStore = create<CashierWorkflowStore>((set, get) =
           transportFailed: true,
           saleType,
           sessionId: activeSession.id,
-          submitOrder: cashierAccountantService.submitOrder,
+          submitOrder: submitOrderTracked,
           print: printNoFiscalTicket,
         });
         if (!pos80.printed) {
@@ -379,8 +400,14 @@ export const useCashierWorkflowStore = create<CashierWorkflowStore>((set, get) =
           });
           return null;
         }
-        set({ isSubmitting: false, infoMessage: "Venta registrada con comprobante POS80" });
-        await get().load();
+        set({
+          isSubmitting: false,
+          errorMessage: null,
+          infoMessage: offlineSaved
+            ? OFFLINE_SAVED_MESSAGE
+            : "Venta registrada con comprobante POS80",
+        });
+        if (!offlineSaved) await get().load();
         return pos80;
       };
 
@@ -419,6 +446,17 @@ export const useCashierWorkflowStore = create<CashierWorkflowStore>((set, get) =
               "El servidor respondió sin registrar la orden. No se pudo confirmar la venta: verificá el listado de órdenes antes de reintentar.",
           });
           return null;
+        }
+
+        // S25/A5: la venta se guardo local y se encolara al reconectar. No es un
+        // error y tampoco se anuncia como emitida por el backend.
+        if (simple.offline === true) {
+          set({
+            isSubmitting: false,
+            errorMessage: null,
+            infoMessage: OFFLINE_SAVED_MESSAGE,
+          });
+          return simple;
         }
 
         // La orden esta registrada. Si el backend ademas declara un fallo de
@@ -553,7 +591,7 @@ export const useCashierWorkflowStore = create<CashierWorkflowStore>((set, get) =
           // Volver a cobrar el mismo carrito es un reintento: primero se pregunta
           // al libro si el comprobante ya quedo registrado.
           reconcileFirst: Boolean(alreadyIssued),
-          submitOrder: cashierAccountantService.submitOrder,
+          submitOrder: submitOrderTracked,
           findPersistedInvoice: (control) => findIssuedInvoice(activeSession.cashBoxId, control),
         });
 
@@ -570,13 +608,18 @@ export const useCashierWorkflowStore = create<CashierWorkflowStore>((set, get) =
         // siguen pendientes de registrar y no se pueden perder.
         const remaining = { ...get().fiscalIssued };
         delete remaining[String(order.id)];
+        const ventaLocal = persist.result?.offline === true || offlineSaved;
         set({
           isSubmitting: false,
           fiscalIssued: remaining,
-          infoMessage: persist.reconciled
-            ? "Venta registrada: el comprobante ya estaba en el libro"
-            : "Venta procesada exitosamente",
+          ...(ventaLocal ? { errorMessage: null } : {}),
+          infoMessage: ventaLocal
+            ? OFFLINE_SAVED_MESSAGE
+            : persist.reconciled
+              ? "Venta registrada: el comprobante ya estaba en el libro"
+              : "Venta procesada exitosamente",
         });
+        if (ventaLocal) return persist.result;
         await get().load();
         return persist.result;
       }
@@ -591,6 +634,17 @@ export const useCashierWorkflowStore = create<CashierWorkflowStore>((set, get) =
           "❌ [registerSale] Error fiscal digital:",
           error instanceof Error ? error.message : "Error de transporte",
         );
+      }
+
+      // S25/A5: la respuesta 201 del sidecar significa venta guardada local, con
+      // su id de orden. Mostrarla como fallo invitaba a cobrar dos veces.
+      if (!transportFailed && result?.offline === true && result.ordenId !== "") {
+        set({
+          isSubmitting: false,
+          errorMessage: null,
+          infoMessage: OFFLINE_SAVED_MESSAGE,
+        });
+        return result;
       }
 
       // Exito real del canal digital: respondio con numero de control.

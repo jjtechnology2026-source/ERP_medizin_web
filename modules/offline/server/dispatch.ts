@@ -291,7 +291,15 @@ function guardarVenta(ctx: OfflineRequestContext, now: string): OfflineResponse 
 function ventaGuardada(orderId: string): OfflineResponse {
   return {
     status: 201,
-    body: { success: true, offline: true, orderId, message: "guardada local" },
+    body: {
+      success: true,
+      offline: true,
+      orderId,
+      // S25/A5: la forma online identifica la orden por `id`; el camino local
+      // viaja con las dos claves para que el POS lea la venta guardada igual.
+      id: orderId,
+      message: "guardada local",
+    },
   };
 }
 

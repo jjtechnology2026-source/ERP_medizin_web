@@ -168,6 +168,7 @@ test("order.created guarda la venta, el cobro y el stock en local (S2, A5)", asy
     success: true,
     offline: true,
     orderId: "ORD-0001",
+    id: "ORD-0001",
     message: "guardada local",
   });
 

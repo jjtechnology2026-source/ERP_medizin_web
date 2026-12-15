@@ -149,11 +149,14 @@ export function countPendingZ(driver: SqlDriver): number {
 }
 
 /**
- * Lotes con stock efectivo negativo y sin conteo fisico (§6.3, S11). Bloquean el
+ * Lotes con stock negativo que siguen sin conteo fisico (§6.3, S11). Bloquean el
  * cierre: el negativo se aplica, pero alguien tiene que contar el anaquel.
  *
- * El stock efectivo es el del snapshot mas los movimientos locales sin
- * sincronizar, igual que `effectiveStock` del repo de catalogo.
+ * El requisito no puede evaporarse cuando la venta se sincroniza y `markSynced`
+ * limpia los movimientos pendientes (S25/T28): por eso, ademas del stock efectivo
+ * negativo actual, cuentan los lotes de ventas con `negative_stock = 1`
+ * persistido por la compra en negativo. Solo `markLotCounted` (que escribe
+ * `counted_at`) los libera.
  */
 export function countUncountedNegatives(driver: SqlDriver): number {
   const fila = driver.get<CountRow>(
@@ -165,8 +168,18 @@ export function countUncountedNegatives(driver: SqlDriver): number {
           WHERE synced_at IS NULL
           GROUP BY product_id, lote
        ) m ON m.product_id = pc.product_id AND m.lote = pc.lote
-      WHERE pc.stock_server + COALESCE(m.pendiente, 0) < 0
-        AND (pc.counted_at IS NULL OR pc.counted_at = '')`,
+      WHERE (pc.counted_at IS NULL OR pc.counted_at = '')
+        AND (
+          pc.stock_server + COALESCE(m.pendiente, 0) < 0
+          OR EXISTS (
+            SELECT 1
+              FROM order_local o
+              JOIN order_item_local i ON i.order_id = o.id
+             WHERE o.negative_stock = 1
+               AND i.product_id = pc.product_id
+               AND i.lote = pc.lote
+          )
+        )`,
   );
 
   return toNumber(fila?.total);
