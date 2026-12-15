@@ -323,40 +323,15 @@ interface LocalRequest {
  * anaquel, no en el backend.
  */
 async function resolverConteo(data: unknown): Promise<NextResponse> {
-  const cuerpo = (typeof data === "object" && data !== null ? data : {}) as {
-    productId?: unknown;
-    lote?: unknown;
-  };
-
-  const productId = typeof cuerpo.productId === "string" ? cuerpo.productId.trim() : "";
-  const lote = typeof cuerpo.lote === "string" ? cuerpo.lote : "";
-
-  if (productId === "") {
-    return NextResponse.json(
-      { success: false, offline: true, message: "falta el producto" },
-      { status: 400 },
-    );
-  }
-
-  const [{ getOfflineDriver, checkWriteAllowed }, { markLotCounted }] = await Promise.all([
+  const [{ getOfflineDriver }, { markLotCountedRequest }] = await Promise.all([
     import("@/modules/offline/server/store.ts"),
-    import("@/modules/offline/lib/repos/catalog.ts"),
+    import("@/modules/offline/server/count-lot.ts"),
   ]);
 
   const driver = await getOfflineDriver();
-  // S26/B7/B8: marcar un lote como contado es una escritura local.
-  const rechazo = checkWriteAllowed();
+  const resultado = markLotCountedRequest(driver, data, new Date().toISOString());
 
-  if (rechazo !== null) {
-    return NextResponse.json(
-      { success: false, offline: true, code: rechazo.code, message: rechazo.message },
-      { status: rechazo.status },
-    );
-  }
-
-  const marcados = markLotCounted(driver, productId, lote, new Date().toISOString());
-
-  return NextResponse.json({ success: true, offline: true, data: { counted: marcados > 0 } });
+  return NextResponse.json(resultado.body, { status: resultado.status });
 }
 
 interface IntencionVentaRequest {

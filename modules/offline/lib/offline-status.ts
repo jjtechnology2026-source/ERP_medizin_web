@@ -32,6 +32,18 @@ export interface OfflineTrayLine {
 }
 
 /** Una venta del turno que todavia no volvio al backend. */
+/**
+ * Lote con stock negativo auditado que todavia no tiene conteo fisico (§6.3,
+ * S11). Es la fila accionable que destraba el cierre: el cajero confirma que
+ * conto ese lote y `uncountedNegatives` baja.
+ */
+export interface OfflineUncountedLot {
+  productId: string;
+  lote: string;
+  /** Orden local que dejo el lote en negativo, si se conoce. */
+  orderId: string | null;
+}
+
 export interface OfflineTrayItem {
   orderId: string;
   /** Unidades menores (centimos), como toda la base local. */
@@ -109,6 +121,8 @@ export interface OfflineStatus {
   /** Ventas locales observadas, en orden FIFO (lo mas viejo primero). */
   items: OfflineTrayItem[];
   counts: OfflineStatusCounts;
+  /** Lotes negativos que siguen esperando conteo fisico (S11). */
+  uncountedLots?: OfflineUncountedLot[];
   /** Ultimo ciclo de sincronizacion que llego a correr. */
   lastSyncAt: string | null;
   /** Base local en modo solo lectura (B7), o `null` si esta sana. */
@@ -160,6 +174,8 @@ export interface OfflineLastSync {
 export interface OfflineTraySnapshot {
   items: OfflineTrayItem[];
   counts: OfflineStatusCounts;
+  /** Lotes negativos sin conteo fisico, con producto/lote/orden (S11). */
+  uncountedLots?: OfflineUncountedLot[];
   /** Ultimo resumen del loop de sync del sidecar (D11, S21). */
   lastSync?: OfflineLastSync;
   /** Motivo del modo solo lectura (B7), o `null`. */
@@ -471,6 +487,7 @@ export function mergeTraySnapshot(status: OfflineStatus, snapshot: OfflineTraySn
   return {
     ...status,
     items: [...snapshot.items],
+    uncountedLots: Array.isArray(snapshot.uncountedLots) ? [...snapshot.uncountedLots] : [],
     // S26: el modo solo lectura (B7) y la intencion de venta sin resolver (B2)
     // viajan con el snapshot: es el sidecar el que los conoce.
     readOnly: snapshot.readOnly ?? null,

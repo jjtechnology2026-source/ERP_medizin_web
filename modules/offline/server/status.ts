@@ -16,6 +16,7 @@ import type {
   OfflineTrayItem,
   OfflineTrayItemState,
   OfflineTraySnapshot,
+  OfflineUncountedLot,
 } from "../lib/offline-status.ts";
 import { offlineReadOnly } from "./store.ts";
 import { describeLeaseTrust } from "./trust-anchor.ts";
@@ -107,6 +108,7 @@ export function readTraySnapshot(driver: SqlDriver): OfflineTraySnapshot {
         uncountedNegatives: 0,
         catalogChanges: 0,
       },
+      uncountedLots: [],
       readOnly,
       saleIntent: null,
       closePending: null,
@@ -172,13 +174,15 @@ function leerCola(driver: SqlDriver, readOnly: OfflineTraySnapshot["readOnly"]):
     "SELECT COUNT(*) AS total FROM order_local WHERE expired_lot = 1",
   );
 
+  const uncountedLots = listUncountedNegatives(driver);
+
   const counts: OfflineStatusCounts = {
     pending: toNumber(pendientes?.total),
     conflicts: toNumber(conflictos?.total),
     incidents: toNumber(incidentes?.total),
     sanitaryIncidents: toNumber(incidentesSanitarios?.total),
     zPending: countPendingZ(driver),
-    uncountedNegatives: countUncountedNegatives(driver),
+    uncountedNegatives: uncountedLots.length,
     // E5: diferencias de precio/stock que el ERP importo mientras el POS estaba
     // offline, auditadas al refrescar el catalogo tras reconectar.
     catalogChanges: countCatalogAudit(driver),
@@ -187,6 +191,7 @@ function leerCola(driver: SqlDriver, readOnly: OfflineTraySnapshot["readOnly"]):
   return {
     items,
     counts,
+    uncountedLots,
     readOnly,
     // S26/B2: una venta impresa que no llego a guardarse queda como intencion
     // viva; el snapshot la expone para que la UI muestre el aviso de reconciliación.
@@ -212,6 +217,12 @@ export function countPendingZ(driver: SqlDriver): number {
   return toNumber(fila?.total);
 }
 
+interface UncountedLotRow {
+  productId: string;
+  lote: string | null;
+  orderId: string | null;
+}
+
 /**
  * Lotes con stock negativo que siguen sin conteo fisico (§6.3, S11). Bloquean el
  * cierre: el negativo se aplica, pero alguien tiene que contar el anaquel.
@@ -221,10 +232,23 @@ export function countPendingZ(driver: SqlDriver): number {
  * negativo actual, cuentan los lotes de ventas con `negative_stock = 1`
  * persistido por la compra en negativo. Solo `markLotCounted` (que escribe
  * `counted_at`) los libera.
+ *
+ * Es la MISMA consulta que alimenta el contador y la lista accionable de la
+ * bandeja/cierre: si se separaran, el cajero podria ver un numero que no puede
+ * resolver con las filas que tiene en pantalla.
  */
-export function countUncountedNegatives(driver: SqlDriver): number {
-  const fila = driver.get<CountRow>(
-    `SELECT COUNT(*) AS total
+export function listUncountedNegatives(driver: SqlDriver): OfflineUncountedLot[] {
+  const filas = driver.all<UncountedLotRow>(
+    `SELECT pc.product_id AS productId,
+            pc.lote AS lote,
+            (SELECT o.id
+               FROM order_local o
+               JOIN order_item_local i ON i.order_id = o.id
+              WHERE o.negative_stock = 1
+                AND i.product_id = pc.product_id
+                AND i.lote = pc.lote
+              ORDER BY o.created_at ASC, o.id ASC
+              LIMIT 1) AS orderId
        FROM product_cache pc
        LEFT JOIN (
          SELECT product_id, lote, SUM(delta) AS pendiente
@@ -243,8 +267,18 @@ export function countUncountedNegatives(driver: SqlDriver): number {
                AND i.product_id = pc.product_id
                AND i.lote = pc.lote
           )
-        )`,
+        )
+      ORDER BY pc.product_id ASC, pc.lote ASC`,
   );
 
-  return toNumber(fila?.total);
+  return filas.map((fila) => ({
+    productId: fila.productId,
+    lote: fila.lote ?? "",
+    orderId: typeof fila.orderId === "string" && fila.orderId !== "" ? fila.orderId : null,
+  }));
+}
+
+/** Contador de lotes negativos sin conteo: la lista es la unica verdad. */
+export function countUncountedNegatives(driver: SqlDriver): number {
+  return listUncountedNegatives(driver).length;
 }

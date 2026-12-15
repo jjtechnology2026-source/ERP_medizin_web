@@ -71,6 +71,7 @@ export default function OfflineCloseGate({ onRetry }: OfflineCloseGateProps) {
           summary={summary}
           openConflicts={status.counts.conflicts}
           uncountedNegatives={status.counts.uncountedNegatives ?? 0}
+          uncountedLots={status.uncountedLots ?? []}
           items={status.items}
           onRetry={onRetry}
         />

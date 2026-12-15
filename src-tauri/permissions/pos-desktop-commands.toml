@@ -1,0 +1,45 @@
+# Custom Tauri commands invoked by the POS WebView.
+#
+# The main window loads the sidecar from http://127.0.0.1:<port>
+# (WebviewUrl::External), which Tauri 2 treats as a remote origin. Remote
+# origins only receive custom commands when the app declares ACL permissions
+# for them here and the capability both covers that URL and references these
+# identifiers. Without this manifest the updater commands are denied.
+
+[[permission]]
+identifier = "allow-update-check"
+description = "Allows the update_check command from the loopback POS WebView."
+commands.allow = ["update_check"]
+
+[[permission]]
+identifier = "deny-update-check"
+description = "Denies the update_check command."
+commands.deny = ["update_check"]
+
+[[permission]]
+identifier = "allow-update-gate"
+description = "Allows the update_gate command from the loopback POS WebView."
+commands.allow = ["update_gate"]
+
+[[permission]]
+identifier = "deny-update-gate"
+description = "Denies the update_gate command."
+commands.deny = ["update_gate"]
+
+[[permission]]
+identifier = "allow-update-install"
+description = "Allows the update_install command from the loopback POS WebView."
+commands.allow = ["update_install"]
+
+[[permission]]
+identifier = "deny-update-install"
+description = "Denies the update_install command."
+commands.deny = ["update_install"]
+
+[default]
+description = "Grants only the offline POS updater commands to the loopback WebView."
+permissions = [
+  "allow-update-check",
+  "allow-update-gate",
+  "allow-update-install",
+]

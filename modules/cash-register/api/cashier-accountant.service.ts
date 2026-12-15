@@ -1,5 +1,6 @@
 import api from "@/modules/core/api/client";
 import { CAPABILITIES } from "@/modules/offline/lib/platform";
+import { rateRequest } from "@/modules/core/api/rate-request";
 import { parseCashierSession } from "@/modules/offline/lib/session-response";
 import { parseSubmitOrderResponse, type SubmitOrderResult } from "@/modules/offline/lib/order-response";
 import { getSession } from "next-auth/react";
@@ -214,10 +215,11 @@ async fetchCurrentRate(): Promise<number> {
   try {
     const now = new Date();
     const formattedDate = `${now.getFullYear().toString().padStart(4, "0")}-${(now.getMonth() + 1).toString().padStart(2, "0")}-${now.getDate().toString().padStart(2, "0")}`;
-    const { data } = await axios.post("/api/proxy", {
-      url: "/Rate",
-      method: "GET",
-      data: { Moneda: "USD", Fechavalor: formattedDate },
+    const request = rateRequest(CAPABILITIES, formattedDate);
+    const { data } = await axios.post(request.baseUrl, {
+      url: request.url,
+      method: request.method,
+      data: request.data,
       headers: { "Content-Type": "application/json" },
     });
     const rate = Number(data?.tipocambio) || 0;

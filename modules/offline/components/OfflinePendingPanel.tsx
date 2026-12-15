@@ -39,6 +39,7 @@ import {
 } from "../lib/gate.ts";
 import { LEGAL_EXITS, canOpenTray, toPendingRows, type PendingRow } from "../lib/pending-items.ts";
 import { exitAvailability } from "../lib/tray-exits.ts";
+import OfflineLotCounts from "./OfflineLotCounts.tsx";
 import OfflineZRecapture from "./OfflineZRecapture.tsx";
 import { useOfflineStatus } from "./useOfflineStatus.ts";
 
@@ -461,6 +462,11 @@ function OfflinePendingPanelActive() {
               )}
 
               {/* S11/E2: el negativo auditado no se esconde, se cuenta antes del cierre. */}
+              {(status.uncountedLots?.length ?? 0) > 0 && (
+                <div className="mt-4">
+                  <OfflineLotCounts lots={status.uncountedLots ?? []} />
+                </div>
+              )}
               {status.counts.incidents > 0 && (
                 <div className="mt-4 flex items-start gap-2 rounded-2xl border border-amber-200 bg-amber-50 px-3 py-2.5">
                   <HiOutlineExclamationCircle

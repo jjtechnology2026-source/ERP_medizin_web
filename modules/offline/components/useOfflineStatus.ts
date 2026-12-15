@@ -68,7 +68,7 @@ async function leerEstadoLocal(): Promise<OfflineTraySnapshot | null> {
 
     if (typeof datos !== "object" || datos === null) return null;
 
-    const { items, counts, lastSync, readOnly, saleIntent, closePending, leaseTrust, appVersionBlock } =
+    const { items, counts, uncountedLots, lastSync, readOnly, saleIntent, closePending, leaseTrust, appVersionBlock } =
       datos as Partial<OfflineTraySnapshot>;
 
     if (!Array.isArray(items) || typeof counts !== "object" || counts === null) return null;
@@ -76,6 +76,7 @@ async function leerEstadoLocal(): Promise<OfflineTraySnapshot | null> {
     return {
       items,
       counts,
+      ...(uncountedLots !== undefined ? { uncountedLots } : {}),
       ...(lastSync !== undefined ? { lastSync } : {}),
       // S26: el modo solo lectura (B7) y la intencion de venta sin resolver (B2)
       // los decide el sidecar; la UI solo los muestra.

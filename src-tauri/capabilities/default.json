@@ -1,13 +1,22 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Permisos de la ventana Mara POS: core, updater y process (relanzar despues de actualizar).",
+  "description": "Permisos de la ventana Mara POS: core, updater y process (relanzar despues de actualizar). El WebView carga el sidecar por loopback (origen remoto para Tauri 2), por eso se habilita solo http://127.0.0.1:*.",
+  "local": true,
   "windows": [
     "main"
   ],
+  "remote": {
+    "urls": [
+      "http://127.0.0.1:*"
+    ]
+  },
   "permissions": [
     "core:default",
     "updater:default",
-    "process:default"
+    "process:default",
+    "allow-update-check",
+    "allow-update-gate",
+    "allow-update-install"
   ]
 }

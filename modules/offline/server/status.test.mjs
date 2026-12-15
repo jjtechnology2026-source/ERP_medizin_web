@@ -157,6 +157,46 @@ test("el Z sin registrar se cuenta aparte porque tambien frena el cierre (C9)", 
   }
 });
 
+test("el snapshot expone los lotes negativos sin contar con producto, lote y orden (S11)", async () => {
+  const { driver, cerrar } = await base();
+
+  try {
+    driver.run(
+      `INSERT INTO product_cache
+         (product_id, pharmacy_id, lote, bar_code, name, price, base_price, stock_server, stock_server_at, synced_at, ttl_at)
+       VALUES ('P-1', 'F-1', 'L-1', '750', 'Paracetamol', 100, 80, -2, '2026-12-14T10:00:00Z', '2026-12-14T10:00:00Z', '2026-12-14T14:00:00Z')`,
+    );
+    driver.run(
+      `INSERT INTO product_cache
+         (product_id, pharmacy_id, lote, bar_code, name, price, base_price, stock_server, stock_server_at, synced_at, ttl_at)
+       VALUES ('P-2', 'F-1', 'L-2', '751', 'Ibuprofeno', 100, 80, -1, '2026-12-14T10:00:00Z', '2026-12-14T10:00:00Z', '2026-12-14T14:00:00Z')`,
+    );
+    venta(driver, "ORD-NEG", "pending", 100, "2026-12-14T10:00:00Z");
+    driver.run("UPDATE order_local SET negative_stock = 1 WHERE id = 'ORD-NEG'");
+    driver.run(
+      `INSERT INTO order_item_local (order_id, product_id, lote, qty, price, total)
+       VALUES ('ORD-NEG', 'P-1', 'L-1', 1, 100, 100)`,
+    );
+
+    const snapshot = readTraySnapshot(driver);
+
+    assert.equal(snapshot.counts.uncountedNegatives, 2);
+    assert.deepEqual(snapshot.uncountedLots, [
+      { productId: "P-1", lote: "L-1", orderId: "ORD-NEG" },
+      { productId: "P-2", lote: "L-2", orderId: null },
+    ]);
+
+    markLotCounted(driver, "P-1", "L-1", "2026-12-14T11:00:00Z");
+    markLotCounted(driver, "P-2", "L-2", "2026-12-14T11:00:00Z");
+
+    const despues = readTraySnapshot(driver);
+    assert.equal(despues.counts.uncountedNegatives, 0);
+    assert.deepEqual(despues.uncountedLots, []);
+  } finally {
+    cerrar();
+  }
+});
+
 test("un lote en negativo sin contar bloquea el cierre (S11)", async () => {
   const { driver, cerrar } = await base();
 

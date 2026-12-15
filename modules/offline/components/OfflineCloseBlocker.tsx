@@ -18,7 +18,8 @@ import { HiOutlineCheckCircle, HiOutlineExclamationCircle, HiOutlineRefresh } fr
 
 import { CAPABILITIES } from "../lib/platform.ts";
 import { CLOSE_REASON_LABELS, canClose, type CloseSummary } from "../lib/close-guard.ts";
-import type { OfflineTrayItem } from "../lib/offline-status.ts";
+import type { OfflineTrayItem, OfflineUncountedLot } from "../lib/offline-status.ts";
+import OfflineLotCounts from "./OfflineLotCounts.tsx";
 import { toPendingRows } from "../lib/pending-items.ts";
 
 export interface OfflineCloseBlockerProps {
@@ -28,6 +29,8 @@ export interface OfflineCloseBlockerProps {
   openConflicts: number;
   /** Lotes con stock negativo sin conteo fisico (§6.3). */
   uncountedNegatives: number;
+  /** Detalle accionable de esos lotes: producto, lote y orden (S11). */
+  uncountedLots?: readonly OfflineUncountedLot[];
   /** Filas locales del turno para listar pendientes y conflictos con id y monto. */
   items?: readonly OfflineTrayItem[];
   /** Reintento del cierre. Sin esto, la salida es esperar la conexion. */
@@ -45,6 +48,7 @@ function OfflineCloseBlockerActive({
   summary,
   openConflicts,
   uncountedNegatives,
+  uncountedLots,
   items,
   onRetry,
 }: OfflineCloseBlockerProps) {
@@ -104,6 +108,12 @@ function OfflineCloseBlockerActive({
           )}
         </div>
       </div>
+
+      {(uncountedLots?.length ?? 0) > 0 && (
+        <div className="mt-3">
+          <OfflineLotCounts lots={uncountedLots ?? []} />
+        </div>
+      )}
 
       <div className="mt-3 flex flex-wrap items-center gap-2">
         <button
