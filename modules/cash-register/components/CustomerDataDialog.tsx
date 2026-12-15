@@ -3,7 +3,6 @@ import { useState, useCallback } from "react";
 import { HiX } from "react-icons/hi";
 import { useCurrentOrderStore } from "@/modules/cash-register/store/current-order.store";
 import { customerService, type Customer } from "@/modules/customers/api/customer.service";
-
 const DOC_PREFIXES = ["V", "J", "E"] as const;
 type DocPrefix = (typeof DOC_PREFIXES)[number];
 
@@ -155,8 +154,8 @@ export default function CustomerDataDialog({
       setSearchError("El RIF debe tener 9 dígitos");
       setFormError(null);
       return;
-    } else if (docPrefix !== "J" && (cedula.length < 7 || cedula.length > 8)) {
-      setSearchError("La cédula debe tener entre 7 y 8 dígitos");
+    } else if (docPrefix !== "J" && (cedula.length < 7 || cedula.length > 9)) {
+      setSearchError("La cédula debe tener entre 7 y 8 dígitos (9 si es RIF)");
       setFormError(null);
       return;
     }
@@ -217,7 +216,7 @@ export default function CustomerDataDialog({
     if (!documento) { setFormError("Debe ingresar una cédula o RIF."); return false; }
     if (docPrefix === "J" && docNumber.length < 9) { setFormError("El RIF debe tener 9 dígitos."); return false; }
     if (docPrefix !== "J") {
-      if (docNumber.length < 7 || docNumber.length > 8) { setFormError("La cédula debe tener entre 7 y 8 dígitos."); return false; }
+      if (docNumber.length < 7 || docNumber.length > 9) { setFormError("La cédula debe tener entre 7 y 8 dígitos (9 si es RIF)."); return false; }
       if (!/^\d+$/.test(docNumber)) { setFormError("La cédula debe contener solo números."); return false; }
     }
     if (!userFound) {

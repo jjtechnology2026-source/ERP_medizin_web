@@ -25,6 +25,17 @@ const toApiRetencion = (val?: string): number | null => {
 const tipoDocFromDoc = (doc: string) =>
   (doc.match(/^[A-Za-z]+/)?.[0]?.toUpperCase()) || "V";
 
+/**
+ * Un documento es RIF cuando es jurídico (J) o cuando trae 9 dígitos: el RIF de
+ * una persona natural es la letra + 8 dígitos + el dígito verificador, mientras
+ * que la cédula tiene 7 u 8.
+ */
+export const esRif = (tipoDocumento: string | undefined, documento: string): boolean => {
+  const tipo = (tipoDocumento || "").trim().toUpperCase();
+  if (tipo === "J") return true;
+  return cleanDocument(documento || "").replace(/\D/g, "").length === 9;
+};
+
 export const customerService = {
   async searchByDocument(documento: string): Promise<Customer | null> {
     try {
