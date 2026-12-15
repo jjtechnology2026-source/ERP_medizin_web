@@ -93,7 +93,13 @@ rm -rf -- "$SIDECAR_DIR"
 mkdir -p "$SIDECAR_DIR"
 
 # `server.js`, node_modules trazados y chunks del servidor de Next standalone.
+# Next traza con outputFileTracingRoot = repo y se lleva `src-tauri/` (que a su
+# vez puede contener el sidecar de un build anterior): eso anida carpetas sin
+# fin, arma rutas de mas de 260 caracteres y hace fallar la instalacion en
+# Windows. Se saca antes de copiar.
+rm -rf "$STANDALONE_ROOT/src-tauri"
 cp -R "$STANDALONE_ROOT/." "$SIDECAR_DIR/"
+rm -rf "$SIDECAR_DIR/src-tauri"
 # Assets estaticos y publicos que Next standalone no copia por si solo.
 mkdir -p "$SIDECAR_DIR/.next"
 cp -R .next/static "$SIDECAR_DIR/.next/static"
@@ -106,6 +112,78 @@ find "$SIDECAR_DIR" -xtype l -delete 2>/dev/null || true
 
 # Sin secretos en el bundle: ningun .env* viaja dentro del sidecar.
 find "$SIDECAR_DIR" -maxdepth 3 -type f -name '.env*' -delete
+
+# Aplanar node_modules a copias reales. pnpm deja el arbol en `.pnpm/` con
+# enlaces simbolicos (node_modules/next -> .pnpm/next@.../node_modules/next y
+# las dependencias como hermanos dentro del store). El empaquetado de Tauri no
+# incluye entradas para symlinks, asi que en Windows faltaban node_modules/next,
+# styled-jsx, mqtt... y el sidecar arrancaba y moria con MODULE_NOT_FOUND (exit
+# 1). Se reconstruye un node_modules plano sin symlinks con cada paquete del
+# store: Node resuelve todo desde ahi y la carpeta queda autocontenida.
+node - "$SIDECAR_DIR" <<'JS'
+const fs = require("fs");
+const path = require("path");
+const sidecar = path.resolve(process.argv[2]);
+
+// Primero: enlaces simbolicos fuera del store (p. ej. .next/node_modules/<alias>
+// que apunta a .pnpm): se reemplazan por copias reales mientras el destino existe.
+(function derefOutside(dir) {
+  const nmRoot = path.join(sidecar, "node_modules");
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const p = path.join(dir, entry.name);
+    if (p === nmRoot) continue;
+    const st = fs.lstatSync(p);
+    if (st.isSymbolicLink()) {
+      const target = fs.realpathSync(p);
+      const isDir = fs.statSync(target).isDirectory();
+      fs.unlinkSync(p);
+      if (isDir) fs.cpSync(target, p, { recursive: true, dereference: true });
+      else fs.copyFileSync(target, p);
+    } else if (st.isDirectory()) {
+      derefOutside(p);
+    }
+  }
+})(sidecar);
+
+const nm = path.join(sidecar, "node_modules");
+const pnpm = path.join(nm, ".pnpm");
+
+const packages = new Map();
+for (const entry of fs.readdirSync(pnpm)) {
+  if (entry === "node_modules") continue;
+  const base = path.join(pnpm, entry, "node_modules");
+  if (!fs.existsSync(base) || !fs.statSync(base).isDirectory()) continue;
+  for (const name of fs.readdirSync(base)) {
+    const full = path.join(base, name);
+    const names = name.startsWith("@")
+      ? fs.readdirSync(full).map((sub) => [name + "/" + sub, path.join(full, sub)])
+      : [[name, full]];
+    for (const [pkgName, pkgPath] of names) {
+      const real = fs.realpathSync(pkgPath);
+      if (!fs.statSync(real).isDirectory()) continue;
+      // Preferir la entrada canonica <nombre>@<version> cuando haya varias.
+      const canonical = entry.startsWith(pkgName.replace("/", "+") + "@") ||
+        entry.split("_")[0].startsWith(pkgName.replace("/", "+") + "@");
+      if (!packages.has(pkgName) || (canonical && !packages.get(pkgName).canonical)) {
+        packages.set(pkgName, { src: real, canonical });
+      }
+    }
+  }
+}
+
+const flat = path.join(sidecar, "node_modules.flat");
+fs.rmSync(flat, { recursive: true, force: true });
+fs.mkdirSync(flat);
+for (const [name, info] of packages) {
+  const dest = path.join(flat, name);
+  fs.mkdirSync(path.dirname(dest), { recursive: true });
+  fs.cpSync(info.src, dest, { recursive: true, dereference: true });
+}
+fs.rmSync(nm, { recursive: true, force: true });
+fs.renameSync(flat, nm);
+console.log("node_modules plano: " + packages.size + " paquetes, sin symlinks");
+JS
+log "== node_modules aplanado en el sidecar =="
 
 # ------------------------------------------- 2b. Runtime de Node (Windows)
 # El shell lanza el sidecar con `node --experimental-sqlite server.js`. Sin Node

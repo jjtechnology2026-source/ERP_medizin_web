@@ -32,6 +32,10 @@ const nextConfig: NextConfig = {
   // El sidecar de escritorio copia `.next/standalone` tal cual: fijar la raiz de
   // trazado en este repo evita que Next anide la salida bajo la ruta del monorepo.
   outputFileTracingRoot: path.join(__dirname),
+  // El shell de escritorio no viaja dentro del sidecar: si Next lo traza, el
+  // sidecar se copia a si mismo y las rutas superan el limite de 260
+  // caracteres de Windows (la instalacion fallaba).
+  outputFileTracingExcludes: { "*": ["src-tauri/**"] },
   // El cliente MQTT solo existe en el sidecar de escritorio: no se empaqueta en
   // el bundle web ni se intenta resolver en el build de Vercel.
   serverExternalPackages: ["mqtt"],
