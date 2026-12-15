@@ -253,7 +253,21 @@ cd ~/medizin/Backend-administrativo-worktrees/pos-offline
 CARGO_TARGET_DIR=/var/tmp/pos-offline-target cargo test -p orders_actions
 ```
 
-## Circuito de versión e instalador (estado tras las rondas A-C)
+## Circuito de versión e instalador (v1.0.0 PUBLICADA)
+
+Publicada `1.0.0` en el bucket `maraerp`, prefijo `desktop/`:
+- instalador: https://pub-0d2423cd33b6485cb75fd3458b81cf70.r2.dev/desktop/mara-pos-setup.exe
+- manifiesto web: `desktop/latest.json` · updater: `desktop/updater.json`
+- clave de firma usada: `/var/tmp/mara-updater-signer` (mover a `~/.tauri/mara.key`);
+  su pubkey quedó en `src-tauri/tauri.conf.json`.
+- URL pública del bucket: dominio administrado de r2.dev habilitado; un dominio
+  propio queda como mejora.
+
+Para que la tarjeta del login muestre la descarga hay que setear
+`NEXT_PUBLIC_DESKTOP_WINDOWS_URL` en el servicio ERP_medizin_web de Railway
+(apuntando al instalador de arriba) y desplegar el código (todavía sin pushear).
+
+## Detalle del circuito (rondas A-C)
 
 Lo que existe: `scripts/release-desktop.sh <version>` (bump en `tauri.conf.json` +
 `Cargo.toml`, build NSIS con cargo-xwin, firma minisign obligatoria, subida a R2
