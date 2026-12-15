@@ -4,6 +4,9 @@ import ActionBar from "@/components/ui/action-bar";
 import { useCreateMedication } from "../hook/useCreateProduct";
 import { useProductsStore } from "../store/products.store";
 import BulkImportDialog from "../components/BulkImportDialog";
+import ExistingProductModal from "../components/ExistingProductModal";
+import { productsService } from "../api/products.service";
+import { resolveExactBarcode } from "../lib/barcode-resolve";
 import { useAuthStore } from "@/modules/auth/store/useAuthStore";
 import { isValidProfit, sellingPrice as calcSellingPrice, effectiveVat, parseVatInput, profitFromPrice, minimumSellingPrice, DEFAULT_VAT_PCT } from "@/modules/products/lib/pricing";
 import { useApiQuery } from "@/modules/core/hooks/useApi";
@@ -16,7 +19,7 @@ import {
   resolveCategoryOptions,
   resolveSubcategoryOptions,
 } from "@/modules/products/lib/catalog";
-import type { ProductType } from "@/modules/products/types/products.types";
+import type { ProductType, ViewState } from "@/modules/products/types/products.types";
 
 /**
  * Steps of the phone composition (T4). They are the existing bands of the
@@ -129,11 +132,20 @@ function SearchableSelect({ label, placeholder, required, value, options, onChan
   );
 }
 
-export default function CreateProductPage({ setView }: any) {
+interface CreateProductPageProps {
+  setView: (view: ViewState) => void;
+  onOpenCatalogSearch?: (query: string) => void;
+}
+
+export default function CreateProductPage({
+  setView,
+  onOpenCatalogSearch,
+}: CreateProductPageProps) {
   const [selectedUnit, setSelectedUnit] = useState("mg");
-  const { createMedication, isLoading, error } = useCreateMedication();
+  const { createMedication, isLoading, error, collision, clearCollision } = useCreateMedication();
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [showBulkImport, setShowBulkImport] = useState(false);
+  const [isOpeningExisting, setIsOpeningExisting] = useState(false);
   const pharmacyId = useAuthStore((s: any) => s.profile?.pharmacy_id ?? s.profile?.pharmacyId);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -498,6 +510,66 @@ export default function CreateProductPage({ setView }: any) {
       setSuccessMsg("Producto creado exitosamente. Redirigiendo...");
       setTimeout(() => setView("LIST"), 1500);
     }
+  };
+
+  // El modal de colisión ofrece abrir el producto existente: primero el ítem
+  // de esta farmacia (edición) y, si no está, el producto del catálogo global
+  // (asociarlo al inventario). Si no se encuentra, abre el buscador con el
+  // código precargado.
+  const handleOpenExistingProduct = async () => {
+    if (!collision || isOpeningExisting) return;
+    const barcode = collision.barCode;
+    setIsOpeningExisting(true);
+
+    const profile = useAuthStore.getState().profile;
+    const pharmacyId: string | undefined = profile?.pharmacyId ?? profile?.pharmacy_id;
+
+    if (pharmacyId) {
+      try {
+        const page = await productsService.getCursorInventory(pharmacyId, {
+          query: barcode,
+          limit: 10,
+        });
+        const existing = resolveExactBarcode(page.medications, barcode);
+        if (existing) {
+          const store = useProductsStore.getState();
+          store.setCurrentMedicine(existing);
+          store.setEditMode(true);
+          clearCollision();
+          setIsOpeningExisting(false);
+          setView("STOCK_FEATURES");
+          return;
+        }
+      } catch {
+        // best-effort: seguimos con la búsqueda en el catálogo global
+      }
+    }
+
+    try {
+      const { medications } = await productsService.searchProducts(barcode, 10);
+      const match = resolveExactBarcode(medications, barcode);
+      if (match) {
+        const store = useProductsStore.getState();
+        store.setCurrentMedicine(match);
+        store.setEditMode(false);
+        clearCollision();
+        setIsOpeningExisting(false);
+        setView("STOCK_FEATURES");
+        return;
+      }
+    } catch {
+      // best-effort: si falla, abrimos el buscador con el código precargado
+    }
+
+    clearCollision();
+    setIsOpeningExisting(false);
+    if (typeof onOpenCatalogSearch === "function") onOpenCatalogSearch(barcode);
+    else setView("SEARCH_CATALOG");
+  };
+
+  const handleCloseCollision = () => {
+    if (isOpeningExisting) return;
+    clearCollision();
   };
 
   const { data: categoriesResponse } = useApiQuery<{ categories: string[] }>(
@@ -1049,6 +1121,13 @@ export default function CreateProductPage({ setView }: any) {
             Atrás
           </button>,
         ]}
+      />
+
+      <ExistingProductModal
+        collision={collision}
+        isOpening={isOpeningExisting}
+        onClose={handleCloseCollision}
+        onOpenExisting={() => void handleOpenExistingProduct()}
       />
 
       <BulkImportDialog

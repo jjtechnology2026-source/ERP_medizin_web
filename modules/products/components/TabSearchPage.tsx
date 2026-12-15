@@ -11,14 +11,17 @@ import type { Medication, ViewState } from "@/modules/products/types/products.ty
 
 export default function CatalogSearchPage({
   setView,
+  initialQuery,
 }: {
   setView: (v: ViewState) => void;
+  initialQuery?: string;
 }) {
   const { inventory, catalog, fetchCatalog, isLoading, setCurrentMedicine, setEditMode } = useProductsStore();
   const { isDollar, getEffectiveRate } = useCurrencyStore();
   const rate = getEffectiveRate();
-  const [query, setQuery] = useState("");
-  const [debouncedQuery, setDebouncedQuery] = useState("");
+  const seed = typeof initialQuery === "string" ? initialQuery.trim() : "";
+  const [query, setQuery] = useState(seed);
+  const [debouncedQuery, setDebouncedQuery] = useState(seed);
   const [selectedMed, setSelectedMed] = useState<Medication | null>(null);
   const [showSuggestions, setShowSuggestions] = useState(false);
   const searchRef = useRef<HTMLDivElement>(null);
