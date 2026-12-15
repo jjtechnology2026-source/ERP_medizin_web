@@ -36,6 +36,14 @@ plan de arquitectura está en `docs/planificacion-modo-offline-desktop.md` §4,
   `src-tauri/sidecar/launcher-config.json` con el contrato de arranque y borra
   cualquier `.env*` que Next haya podido trazar al standalone. No viajan
   secretos en el bundle (§13 del plan).
+- **Entorno que exporta el shell al sidecar** (`src-tauri/src/lib.rs`): además de
+  `PORT`/`HOSTNAME`/`NODE_ENV`/`OFFLINE_DB_PATH`, exporta
+  `NEXTAUTH_SECRET` (secreto aleatorio por instalación, guardado en
+  `app_data_dir()/nexauth-secret.txt`; sin él NextAuth responde *"Server error:
+  There is a problem with the server configuration"*), `NEXTAUTH_URL` y
+  `NEXTAUTH_URL_INTERNAL` = `http://127.0.0.1:<puerto>`, y
+  `NEXT_PUBLIC_API_URL` = `MARA_POS_API_URL` del entorno, o la del build, o
+  `https://medizins.com` (backend de Medizin).
 - **CSP**: `app.security.csp` está en `null` (igual que el proyecto
   restaurante). El WebView carga un origen HTTP local servido por Next; una CSP
   estricta tendría que enumerar scripts inline de Next, WebSockets de HMR y
