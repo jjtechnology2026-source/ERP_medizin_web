@@ -25,10 +25,13 @@ plan de arquitectura está en `docs/planificacion-modo-offline-desktop.md` §4,
   queda en un solo archivo auditable.
 - **Runtime Node**: `--experimental-strip-types` **no** hace falta en runtime
   porque Next compila TypeScript a JavaScript; `node:sqlite` sí necesita
-  `--experimental-sqlite` (Node 22 LTS). El scaffold **no empaqueta Node
-  todavía**: `lib.rs` busca `MARA_POS_NODE`, luego `node(.exe)` junto al sidecar
-  y por último `node` del PATH. Empaquetar el runtime (para que la caja no
-  dependa de un Node instalado) es trabajo pendiente del instalador.
+  `--experimental-sqlite` (Node 22 LTS). El instalador **empaqueta `node.exe`**
+  (Node 22.24.0 win-x64, versión y sha256 fijas) dentro de `sidecar/`:
+  `scripts/build-desktop.sh` lo baja a `.cache/node-win-x64/` y lo copia al
+  sidecar; `lib.rs` busca `MARA_POS_NODE`, luego ese `node.exe` y por último el
+  `node` del PATH. Así la caja no depende de un Node instalado. Si el sidecar no
+  arranca, el shell muestra un cartel nativo con el motivo en vez de cerrarse en
+  silencio (antes el doble clic "no hacía nada").
 - **Contrato sin `.env`**: `scripts/build-desktop.sh` escribe
   `src-tauri/sidecar/launcher-config.json` con el contrato de arranque y borra
   cualquier `.env*` que Next haya podido trazar al standalone. No viajan
@@ -232,10 +235,10 @@ que exista, apunte `DESKTOP_UPDATE_BASE_URL` a la base pública de R2
   y `next build` no se ejecutaron (entorno sin presupuesto para el primer build
   de crates). La configuración JSON, scripts y tests de `desktop-config` sí se
   validaron; ver el reporte de T11.
-- **Node no empaquetado**: el instalador no incluye `node.exe`; la caja
-  necesita Node 22 LTS en PATH o `MARA_POS_NODE`, o bien copiar el runtime a
-  `src-tauri/sidecar/` (se detecta como `node.exe`). Empaquetarlo baja la
-  dependencia externa pero suma ~50–80 MB.
+- **Node empaquetado (resuelto en 1.0.1)**: el instalador incluye
+  `sidecar/node.exe` (Node 22.24.0 win-x64, ~80 MB sin comprimir; el NSIS queda
+  en ~40 MB). Si la descarga de nodejs.org falla, el build aborta en vez de
+  armar un instalador que no arranca.
 - **Guardas de actualización (F1–F4)**: el shell registra
   `tauri-plugin-updater` + `tauri-plugin-process` y expone `updater:default` /
   `process:default`; diferir el update con turno abierto/outbox pendiente,
