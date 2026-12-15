@@ -249,6 +249,22 @@ para una sola revisión. Al publicar se corta en PRs encadenados, en este orden
 8. Conteo de lotes negativos (T19) — `2d8809b`
 9. Shell Tauri + iconos + release (T11, T15, T17) — `b917d2e`, `cc80a31`
 10. Documentación y runbook (T1, T14) — `b9523d1`
+11. Salidas legales de la bandeja (T20) — `cfb04ad`, `dfb330f`
+12. PIN offline (T21) y aprobación de supervisor verificada — `6ea6813`, `7532709`
+13. Reabrir el turno, catálogo local y compuertas de venta (T24, T25, T26) — `0cd1729`, `b335a2f`, `90b008b`
+14. Cierre, arqueo, Z offline y nota de crédito (T27) — `52d36c4`
+15. 5xx a la cola, 201 local, conteo de negativos y tasa congelada encolada (T28) — `d7be27b`, `2fb2182`
+16. Arranque robusto: integridad, backup, disco, intención de venta (T29) — `d81f658`
+17. Seguridad: lease atado, reloj monótono, permisos de bandeja y PIN del agente (T30) — `5c3cf28`, `6c0bc29`
+18. Updates diferidos, `min_app_version` y ancla del lease (T31) — `6e35a08`
+19. Casos restantes: primer arranque, cierre pendiente, descuento, recaptura, auditoría de catálogo, vencidos y 409 de dos terminales (T32, T33) — `c97beb1`, `affc86d` + backend `08c089df`
+20. Cableado de producción: conteo de lotes, tasa offline y permisos Tauri del updater — `db30523`
+
+Nota de base para publicar: la rama `feat/pos-offline-desktop` está apoyada en 15
+commits locales ajenos a la feature que no están en `origin/master` (panel/perf,
+facturas, fiscal, mqtt). Para que el PR lleve sólo el POS offline hay que
+rebasear sobre `origin/master` (o cortar una rama nueva con los 44 commits de la
+feature, `cfb4082^..HEAD`); el backend suma 7 commits sobre `origin/dev`.
 
 El backend (`feat/pos-offline-backend`, 4 commits) va como PR propio en
 `Backend-administrativo`.
