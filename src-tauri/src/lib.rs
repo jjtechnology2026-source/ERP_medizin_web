@@ -81,10 +81,6 @@ struct SidecarState(Mutex<Option<Child>>);
 /// preguntarle el portero de actualizacion.
 struct SidecarPort(u16);
 
-fn err_box(message: impl Into<String>) -> Box<dyn std::error::Error> {
-    Box::new(std::io::Error::other(message.into()))
-}
-
 /// Reserva un puerto libre de loopback y lo libera para que lo tome el sidecar.
 /// Existe una ventana minima entre soltar el puerto y que Node haga `listen`;
 /// en una terminal de caja es aceptable y evita fijar un puerto que choque con
@@ -118,9 +114,9 @@ fn sidecar_dir(app: &AppHandle) -> Result<PathBuf, String> {
     )
 }
 
-/// Node para lanzar el sidecar: `MARA_POS_NODE` explicito, un `node(.exe)`
-/// empaquetado junto al sidecar (cuando el instalador lo incluya) o `node` del
-/// PATH. Hoy el scaffold no empaqueta el runtime de Node; ver docs.
+/// Node para lanzar el sidecar: `MARA_POS_NODE` explicito, el `node.exe` que el
+/// instalador empaqueta junto al sidecar (lo normal en produccion) o `node` del
+/// PATH como ultimo recurso.
 fn node_program(sidecar_dir: &Path) -> String {
     if let Ok(explicit) = std::env::var("MARA_POS_NODE") {
         let trimmed = explicit.trim();
@@ -577,8 +573,62 @@ async fn update_install(app: AppHandle) -> Result<Value, String> {
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
+/// Muestra el motivo del fallo en una ventana nativa: sin esto la app salia
+/// sin abrir ninguna ventana y el doble clic parecia "no hacer nada".
+fn mostrar_error_fatal(app: &AppHandle, message: &str) {
+    use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
+
+    log_line(app, &format!("ERROR FATAL: {message}"));
+    app.dialog()
+        .message(message)
+        .title("Mara POS no pudo iniciar")
+        .kind(MessageDialogKind::Error)
+        .blocking_show();
+}
+
+/// Arranca el sidecar y abre la ventana principal. Devuelve el motivo cuando
+/// algo falla para que el llamador se lo muestre a la persona.
+fn arrancar_shell(app: &AppHandle) -> Result<(), String> {
+    let port = free_loopback_port()
+        .map_err(|error| format!("no se pudo reservar un puerto local libre: {error}"))?;
+
+    // S28: el puerto queda disponible para los comandos del updater.
+    app.manage(SidecarPort(port));
+
+    let mut child = spawn_sidecar(app, port)?;
+    if let Err(message) = wait_for_sidecar(port, &mut child) {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(message);
+    }
+
+    {
+        let state = app.state::<SidecarState>();
+        let mut guard = state
+            .0
+            .lock()
+            .map_err(|_| "el lock del sidecar quedo envenenado".to_string())?;
+        *guard = Some(child);
+    }
+
+    let url: tauri::Url = format!("http://127.0.0.1:{port}")
+        .parse()
+        .map_err(|error| format!("URL del sidecar invalida: {error}"))?;
+
+    WebviewWindowBuilder::new(app, "main", WebviewUrl::External(url))
+        .title("Mara POS")
+        .inner_size(1280.0, 800.0)
+        .min_inner_size(1024.0, 600.0)
+        .resizable(true)
+        .fullscreen(false)
+        .build()
+        .map(|_| ())
+        .map_err(|error| format!("no se pudo abrir la ventana principal: {error}"))
+}
+
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_log::Builder::default().build())
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
@@ -586,39 +636,11 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![update_check, update_gate, update_install])
         .setup(|app| {
             let handle = app.handle().clone();
-            let port = free_loopback_port()
-                .map_err(|error| err_box(format!("no se pudo reservar un puerto local libre: {error}")))?;
 
-            // S28: el puerto queda disponible para los comandos del updater.
-            app.manage(SidecarPort(port));
-
-            let mut child = spawn_sidecar(&handle, port).map_err(err_box)?;
-            if let Err(message) = wait_for_sidecar(port, &mut child) {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(err_box(message));
+            if let Err(message) = arrancar_shell(&handle) {
+                mostrar_error_fatal(&handle, &message);
+                std::process::exit(1);
             }
-
-            {
-                let state = app.state::<SidecarState>();
-                let mut guard = state
-                    .0
-                    .lock()
-                    .map_err(|_| err_box("el lock del sidecar quedo envenenado"))?;
-                *guard = Some(child);
-            }
-
-            let url: tauri::Url = format!("http://127.0.0.1:{port}")
-                .parse()
-                .map_err(|error| err_box(format!("URL del sidecar invalida: {error}")))?;
-
-            WebviewWindowBuilder::new(app, "main", WebviewUrl::External(url))
-                .title("Mara POS")
-                .inner_size(1280.0, 800.0)
-                .min_inner_size(1024.0, 600.0)
-                .resizable(true)
-                .fullscreen(false)
-                .build()?;
 
             Ok(())
         })

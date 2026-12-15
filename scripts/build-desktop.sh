@@ -107,6 +107,27 @@ find "$SIDECAR_DIR" -xtype l -delete 2>/dev/null || true
 # Sin secretos en el bundle: ningun .env* viaja dentro del sidecar.
 find "$SIDECAR_DIR" -maxdepth 3 -type f -name '.env*' -delete
 
+# ------------------------------------------- 2b. Runtime de Node (Windows)
+# El shell lanza el sidecar con `node --experimental-sqlite server.js`. Sin Node
+# instalado en la caja la app no arranca (el .exe no muestra ventana), y el
+# instalador tiene que bastar por si solo: se empaqueta `node.exe` al lado del
+# sidecar (Rust lo prefiere antes del PATH). Version y sha256 fijas; la descarga
+# se cachea para no bajarla en cada build.
+NODE_WIN_VERSION="22.24.0"
+NODE_WIN_ZIP="node-v${NODE_WIN_VERSION}-win-x64.zip"
+NODE_WIN_SHA256="4263b6f719b291ceec663d4416100e745429f3981e76eb97d362409e635e3366"
+NODE_CACHE_DIR=".cache/node-win-x64"
+if [ ! -f "$NODE_CACHE_DIR/node.exe" ]; then
+  log "== Bajando runtime de Node v${NODE_WIN_VERSION} para Windows =="
+  mkdir -p "$NODE_CACHE_DIR"
+  curl -fsSL "https://nodejs.org/dist/v${NODE_WIN_VERSION}/${NODE_WIN_ZIP}" -o "$NODE_CACHE_DIR/${NODE_WIN_ZIP}"
+  echo "${NODE_WIN_SHA256}  $NODE_CACHE_DIR/${NODE_WIN_ZIP}" | sha256sum -c - >/dev/null || die "sha256 invalido para ${NODE_WIN_ZIP}"
+  unzip -o -j "$NODE_CACHE_DIR/${NODE_WIN_ZIP}" "node-v${NODE_WIN_VERSION}-win-x64/node.exe" -d "$NODE_CACHE_DIR" >/dev/null
+  rm -f "$NODE_CACHE_DIR/${NODE_WIN_ZIP}"
+fi
+cp "$NODE_CACHE_DIR/node.exe" "$SIDECAR_DIR/node.exe"
+log "== node.exe empaquetado en el sidecar ($(du -h "$SIDECAR_DIR/node.exe" | cut -f1)) =="
+
 # ------------------------------------------- 3. Contrato de arranque del sidecar
 log "== Escribiendo contrato de arranque ($SIDECAR_DIR/launcher-config.json) =="
 cat > "$SIDECAR_DIR/launcher-config.json" <<'JSON'
@@ -117,7 +138,7 @@ cat > "$SIDECAR_DIR/launcher-config.json" <<'JSON'
   "nodeFlags": ["--experimental-sqlite"],
   "nodeFlagsNote": "--experimental-strip-types NO hace falta en runtime: Next compila TypeScript a JavaScript en el build.",
   "runtime": {
-    "node": "MARA_POS_NODE, o node(.exe) junto al sidecar, o node del PATH (el scaffold no empaqueta Node todavia)",
+    "node": "node.exe empaquetado junto al sidecar (lo trae el instalador); MARA_POS_NODE o node del PATH solo como alternativa",
     "hostname": "127.0.0.1",
     "port": "libre, asignado por el shell de Tauri y exportado como PORT"
   },
