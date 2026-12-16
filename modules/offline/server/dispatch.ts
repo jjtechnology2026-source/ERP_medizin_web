@@ -2138,7 +2138,13 @@ function guardarArqueo(ctx: OfflineRequestContext, now: string): OfflineResponse
   }
 
   const clave = `arqueo:${sesionCajaId}`;
-  const payload = { ...cuerpo, sesion_caja_id: sesionCajaId, conteo_fisico: conteo };
+  const payload = {
+    ...cuerpo,
+    id: clave,
+    client_op_id: clave,
+    sesion_caja_id: sesionCajaId,
+    conteo_fisico: conteo,
+  };
   const previa = ctx.driver.get<{ state: string }>(
     "SELECT state FROM outbox WHERE idempotency_key = ?",
     [clave],

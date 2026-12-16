@@ -553,9 +553,13 @@ async function resolverCierrePendiente(
     ? `HTTP ${String(respuesta.status ?? "")}`.trim()
     : (respuesta.message ?? "sin respuesta del backend");
 
+  const payload = data ?? {};
   const registro = registerPendingClose(driver, {
     sesionCajaId,
-    payload: data ?? {},
+    payload:
+      typeof payload === "object" && payload !== null && !Array.isArray(payload)
+        ? { ...(payload as Record<string, unknown>), sesion_caja_id: sesionCajaId }
+        : { sesion_caja_id: sesionCajaId },
     at: new Date().toISOString(),
     lastError: detalle,
   });

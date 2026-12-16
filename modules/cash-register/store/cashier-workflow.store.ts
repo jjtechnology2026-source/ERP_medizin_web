@@ -909,6 +909,7 @@ export const useCashierWorkflowStore = create<CashierWorkflowStore>((set, get) =
     try {
       await cashierAccountantService.requestCloseSession({
         caja_id: activeSession.cashBoxId,
+        sesion_caja_id: activeSession.id,
         conteo_fisico: physicalCount,
         observaciones: options.observations,
         abrir_nuevo_turno: options.openNewTurn ?? false,

@@ -498,6 +498,8 @@ test("arqueo se encola una sola vez y devuelve expectedTotals del libro local (C
   assert.equal(filas[0].state, "pending");
   assert.equal(filas[0].idempotencyKey, "arqueo:ses-1");
   assert.deepEqual(JSON.parse(filas[0].payloadJson), {
+    id: "arqueo:ses-1",
+    client_op_id: "arqueo:ses-1",
     conteo_fisico: conteo,
     diferencia,
     observaciones: "faltan 50",
