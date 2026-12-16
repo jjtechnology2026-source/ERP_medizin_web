@@ -26,6 +26,7 @@ import type { OutboxItem } from "../outbox/engine.ts";
 import { getLocalOrder, setOrderStatus } from "../repos/orders.ts";
 import { markSynced } from "../repos/catalog.ts";
 import { clearPendingClose } from "../repos/cierre-pendiente.ts";
+import { markLeaseClosed } from "../repos/lease.ts";
 import type { ConfirmResult, SyncTransport } from "./engine.ts";
 
 /**
@@ -54,6 +55,7 @@ export function applyConfirmOutcome(
   if (item.kind === "cierre") {
     if (confirm.status === "applied") {
       clearPendingClose(driver);
+      markLeaseClosed(driver, item.entityId);
     }
 
     return;

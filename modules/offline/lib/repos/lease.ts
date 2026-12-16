@@ -179,6 +179,20 @@ export function loadLease(driver: SqlDriver, sesionCajaId?: string): OfflineLeas
  * agente y a la terminal, no a la vida del lease. Si la sesión se cierra por sí
  * sola, el mismo agente sigue pudiendo autorizar acciones sensibles con su PIN.
  */
+/**
+ * Marca un turno como cerrado conservando su traza. Lo usa el cierre confirmado
+ * por el backend: el turno deja de estar abierto para el portero de
+ * actualizacion, para `/sesiones/activa` offline y para `leaseGate`.
+ */
+export function markLeaseClosed(driver: SqlDriver, sesionCajaId?: string): void {
+  if (sesionCajaId === undefined) {
+    driver.run("UPDATE session_lease SET status = 'closed' WHERE status = 'open'");
+    return;
+  }
+
+  driver.run("UPDATE session_lease SET status = 'closed' WHERE sesion_caja_id = ?", [sesionCajaId]);
+}
+
 export function clearLease(driver: SqlDriver, sesionCajaId?: string): void {
   if (sesionCajaId === undefined) {
     driver.run("DELETE FROM session_lease");

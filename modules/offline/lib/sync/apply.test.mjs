@@ -8,6 +8,8 @@ import { openBaseDePrueba } from "../repos/testing.mjs";
 import { applyConfirmOutcome, wrapTransportWithEffects } from "./apply.ts";
 import { runSyncCycle } from "./engine.ts";
 import { countUncountedNegatives } from "../../server/status.ts";
+import { isLeaseUsable, loadLease, saveLease } from "../repos/lease.ts";
+import { readUpdateGate } from "../../server/update-gate.ts";
 import { transporteFalso } from "./testing.mjs";
 
 // Efectos locales de la confirmacion (S2, S11 / casos A6, E2, D9 de
@@ -296,3 +298,47 @@ test("el wrapper no cambia el corte por red (A6)", async (t) => {
   assert.equal(summary.retried, 1);
   assert.equal(getLocalOrder(driver, "ORD-0001").status, "pending");
 });
+
+// S1/F1/S21: el cierre confirmado tiene que cerrar el lease local. Si no, el
+// turno queda "abierto" para siempre: el portero de actualizacion difiere el
+// update y /sesiones/activa offline devuelve una sesion cerrada como abierta.
+test("un cierre confirmado cierra el lease local y libera el portero de update", async (t) => {
+  const driver = await openBaseDePrueba(t, "apply-cierre-lease");
+
+  saveLease(driver, {
+    sesionCajaId: "SES-1",
+    cajaId: "CAJA-1",
+    agentId: "AGT-1",
+    pharmacyId: "F-1",
+    terminalId: "TERM-1",
+    serieFiscal: null,
+    openedAt: "2026-01-01T09:00:00.000Z",
+    expiresAt: "2026-01-01T21:00:00.000Z",
+    maxOfflineHours: 12,
+    signature: "ed25519:firma",
+    status: "open",
+    saldoTeoricoApertura: 0,
+    serverTimeSeen: "2026-01-01T09:00:00.000Z",
+    highestTimeSeen: "2026-01-01T09:00:00.000Z",
+    clockChecks: 0,
+  });
+
+  const item = enqueue(driver, {
+    kind: "cierre",
+    entityId: "SES-1",
+    payload: { sesion_caja_id: "SES-1" },
+    idempotencyKey: "cierre:SES-1",
+    now: T0,
+  });
+
+  assert.equal(readUpdateGate(driver).allowed, false, "con turno abierto el update se difiere");
+
+  applyConfirmOutcome(driver, item, { status: "applied" }, T1);
+  driver.run("UPDATE outbox SET state = 'done' WHERE seq = ?", [item.seq]);
+
+  const lease = loadLease(driver, "SES-1");
+  assert.equal(lease.status, "closed");
+  assert.equal(isLeaseUsable(lease, T1), false);
+  assert.equal(readUpdateGate(driver).allowed, true);
+});
+

@@ -302,6 +302,28 @@ export async function POST(req: NextRequest) {
         if (closeSendUnconfirmed(respuesta)) {
           return await resolverCierrePendiente(payload.data, respuesta);
         }
+
+        // Cierre confirmado por el backend: el lease local deja de estar abierto
+        // (portero de update y /sesiones/activa offline no pueden seguir viendo
+        // el turno como abierto).
+        if (respuesta.ok && respuesta.status >= 200 && respuesta.status < 300) {
+          try {
+            const [{ getOfflineDriver }, { closeSessionIdFrom }, { markLeaseClosed }] =
+              await Promise.all([
+                import("@/modules/offline/server/store.ts"),
+                import("@/modules/offline/server/close-pending.ts"),
+                import("@/modules/offline/lib/repos/lease.ts"),
+              ]);
+            const driver = await getOfflineDriver();
+            const sesionCerrada = closeSessionIdFrom(payload.data, driver);
+
+            if (sesionCerrada !== null) {
+              markLeaseClosed(driver, sesionCerrada);
+            }
+          } catch {
+            // El cierre ya confirmo en el backend: no se convierte en error.
+          }
+        }
       }
 
       const resolucion = resolveBackendResult(url, respuesta);
