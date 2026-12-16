@@ -13,6 +13,7 @@ import api from "@/modules/core/api/client";
 import { prepairPrinter } from "@/modules/cash-register/lib/pos80-print";
 import { useChannelStatus } from "@/modules/cash-register/hooks/useChannelStatus";
 import { detectBillingModeDrift } from "@/modules/cash-register/lib/billing-mode-drift";
+import type { SaleGateInfo } from "@/modules/cash-register/lib/sale-gate";
 import { resolveTerminalChannel } from "@/modules/cash-register/lib/channel-detect";
 import { generateQuotePdf, type QuoteDocument } from "@/modules/cash-register/lib/quote-pdf";
 import { quoteBlockReasonForCart } from "@/modules/cash-register/lib/local-sale-persist";
@@ -130,6 +131,9 @@ export default function PaymentDialog({
   );
   const [isProcessing, setIsProcessing] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
+  const [gatePrompt, setGatePrompt] = useState<SaleGateInfo | null>(null);
+  const [gatePin, setGatePin] = useState("");
+  const [gateError, setGateError] = useState<string | null>(null);
   const [manualChanges, setManualChanges] = useState<ManualChangeEntry[]>([]);
   const [noFiscalOutcome, setNoFiscalOutcome] = useState(false);
   const [noFiscalPrintError, setNoFiscalPrintError] = useState<string | null>(null);
@@ -356,9 +360,11 @@ export default function PaymentDialog({
     return null;
   };
 
-  const handlePaymentSubmit = async () => {
+  const handlePaymentSubmit = async (retry?: { confirmStockZero?: boolean; pin?: string }) => {
     setLocalError(null);
     setError(null);
+    setGatePrompt(null);
+    setGateError(null);
 
     if (!activeSession) {
       setLocalError("No hay sesión de caja activa.");
@@ -429,10 +435,26 @@ export default function PaymentDialog({
       const result = await registerSale(
         (profile as any)?.usesDigitalBilling && modoFacturacion !== "pos80"
           ? "digital"
-          : "local"
+          : "local",
+        retry
       );
 
       if (!result) {
+        const gate = useCashierWorkflowStore.getState().pendingSaleGate;
+        if (gate !== null) {
+          if (gate.requiresConfirmation || gate.requiresSupervisorPin) {
+            setGatePrompt(gate);
+            setGatePin("");
+            setGateError(null);
+            return;
+          }
+          if (retry?.pin !== undefined && (gate.code === "PIN_INVALID" || gate.code === "PIN_REQUIRED")) {
+            setGatePrompt({ ...gate, requiresSupervisorPin: true });
+            setGatePin("");
+            setGateError(gate.message);
+            return;
+          }
+        }
         throw new Error(
           useCashierWorkflowStore.getState().errorMessage ||
             errorMessage ||
@@ -1133,7 +1155,7 @@ export default function PaymentDialog({
             </p>
           )}
           <button
-            onClick={handlePaymentSubmit}
+            onClick={() => handlePaymentSubmit()}
             disabled={confirmDisabled}
             className="mt-2 flex min-h-14 w-full items-center justify-center rounded-2xl bg-blue-600 text-sm font-black text-white shadow-lg shadow-blue-100 transition-all active:scale-[0.99] disabled:opacity-50 disabled:cursor-not-allowed"
           >
@@ -1162,7 +1184,7 @@ export default function PaymentDialog({
               Nota de entrega
             </button>
             <button
-              onClick={handlePaymentSubmit}
+              onClick={() => handlePaymentSubmit()}
               disabled={confirmDisabled}
               className="flex-1 py-3.5 bg-blue-600 text-white rounded-2xl font-black text-sm shadow-lg shadow-blue-100 hover:scale-[1.02] active:scale-95 transition-all disabled:opacity-50 disabled:cursor-not-allowed"
             >
@@ -1175,6 +1197,73 @@ export default function PaymentDialog({
     document.body
     )}
     {noFiscalOutcome && <NoFiscalOutcomeDialog onClose={onComplete} error={noFiscalPrintError} />}
+    {gatePrompt !== null && createPortal(
+      <div className="fixed inset-0 z-[210] flex items-center justify-center bg-black/40 backdrop-blur-md">
+        <div className="bg-white rounded-[32px] shadow-2xl w-full max-w-md mx-4 p-6 flex flex-col gap-4 text-slate-800">
+          <h3 className="text-lg font-black">
+            {gatePrompt.requiresSupervisorPin ? "Autorización requerida" : "Confirmar venta sin stock"}
+          </h3>
+          <p className="text-sm font-medium text-slate-600">{gatePrompt.message}</p>
+          {gateError !== null && (
+            <p className="text-sm font-bold text-red-600 bg-red-50 border border-red-200 rounded-xl p-3">
+              {gateError}
+            </p>
+          )}
+          {gatePrompt.requiresSupervisorPin ? (
+            <>
+              <input
+                type="password"
+                inputMode="numeric"
+                value={gatePin}
+                onChange={(event) => setGatePin(event.target.value)}
+                placeholder="PIN del agente"
+                className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm font-bold text-slate-900 outline-none focus:ring-2 focus:ring-blue-500/20"
+              />
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => { setGatePrompt(null); setGatePin(""); setGateError(null); }}
+                  className="flex-1 py-3 bg-slate-100 text-slate-600 rounded-xl font-black text-sm"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  disabled={gatePin.trim() === ""}
+                  onClick={() => {
+                    const pin = gatePin.trim();
+                    setGatePrompt(null);
+                    setGateError(null);
+                    void handlePaymentSubmit({ pin });
+                  }}
+                  className="flex-1 py-3 bg-blue-600 text-white rounded-xl font-black text-sm disabled:opacity-50"
+                >
+                  Autorizar
+                </button>
+              </div>
+            </>
+          ) : (
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => { setGatePrompt(null); setGateError(null); }}
+                className="flex-1 py-3 bg-slate-100 text-slate-600 rounded-xl font-black text-sm"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={() => { setGatePrompt(null); setGateError(null); void handlePaymentSubmit({ confirmStockZero: true }); }}
+                className="flex-1 py-3 bg-blue-600 text-white rounded-xl font-black text-sm"
+              >
+                Confirmar venta
+              </button>
+            </div>
+          )}
+        </div>
+      </div>,
+      document.body
+    )}
     </>
   );
 }

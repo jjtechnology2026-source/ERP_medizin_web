@@ -154,3 +154,18 @@ test("setOrderStatus de una orden inexistente falla explicitamente", async (t) =
 
   assert.throws(() => setOrderStatus(driver, "ORD-NO-EXISTE", "synced"), /no existe/i);
 });
+
+// S1: createLocalOrder tampoco acepta total ni pagos negativos por si otra ruta
+// llama al repositorio directo.
+test("createLocalOrder rechaza total o pagos negativos sin escribir nada (S1)", async (t) => {
+  const driver = await openBaseDePrueba(t, "orders-negativos");
+  for (const cambio of [
+    { total: -1 },
+    { payments: [{ metodo: "efectivo", moneda: "VES", montoOriginal: -10, montoVes: -10 }] },
+  ]) {
+    assert.throws(() => createLocalOrder(driver, ordenBase(cambio)), /negativo/i);
+  }
+  assert.equal(driver.get("SELECT count(*) AS t FROM order_local").t, 0);
+  assert.equal(driver.get("SELECT count(*) AS t FROM cash_movement_local").t, 0);
+});
+

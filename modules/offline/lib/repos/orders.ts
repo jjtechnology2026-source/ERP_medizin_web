@@ -170,6 +170,7 @@ export function createLocalOrder(driver: SqlDriver, input: LocalOrderInput): Loc
   assertTexto(input.currency, "currency");
   assertTexto(input.rate, "rate");
   assertEntero(input.total, "total");
+  assertNoNegativo(input.total, "total");
 
   const createdAt = canonical(input.createdAt ?? new Date().toISOString());
   const deviceTime = canonical(input.deviceTime ?? createdAt);
@@ -211,6 +212,7 @@ export function createLocalOrder(driver: SqlDriver, input: LocalOrderInput): Loc
       assertEntero(item.qty, `qty de ${item.productId}`);
       assertEntero(item.price, `price de ${item.productId}`);
       assertEntero(total, `total de ${item.productId}`);
+      assertNoNegativo(total, `total de ${item.productId}`);
 
       // Una linea repetida (mismo producto y lote) rompe la PK: es un error del
       // llamador y, dentro de la transaccion, revierte la venta completa (B1).
@@ -374,6 +376,8 @@ function agregarPagos(payments: readonly LocalOrderPaymentInput[]): LocalOrderPa
     assertTexto(payment.moneda, "moneda del pago");
     assertEntero(payment.montoOriginal, `montoOriginal de ${payment.metodo}`);
     assertEntero(payment.montoVes, `montoVes de ${payment.metodo}`);
+    assertNoNegativo(payment.montoOriginal, `montoOriginal de ${payment.metodo}`);
+    assertNoNegativo(payment.montoVes, `montoVes de ${payment.metodo}`);
 
     const key = `${payment.metodo}:${payment.moneda}`;
     const previous = byKey.get(key);
@@ -412,6 +416,12 @@ function parseJson(raw: string): unknown {
 function assertTexto(value: string, label: string): void {
   if (typeof value !== "string" || value.trim() === "") {
     throw new Error(`createLocalOrder necesita ${label} no vacio, llego ${JSON.stringify(value)}`);
+  }
+}
+
+function assertNoNegativo(value: number, label: string): void {
+  if (value < 0) {
+    throw new Error(`${label} no puede ser negativo, llego ${value}`);
   }
 }
 

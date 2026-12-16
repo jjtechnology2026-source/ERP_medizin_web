@@ -14,6 +14,7 @@ import { runOrderFallback } from "@/modules/cash-register/lib/fiscal-fallback-fl
 import { persistLocalSale, quoteBlockReasonForCart, issuedFiscalForCart, cartSignature, matchesControlNumber, type IssuedFiscalDocument } from "@/modules/cash-register/lib/local-sale-persist";
 import { offlineSaleIntentService } from "@/modules/cash-register/api/offline-sale-intent.service";
 import { printNoFiscalTicket } from "@/modules/cash-register/lib/pos80-print";
+import { saleGateFromError, type SaleGateInfo } from "@/modules/cash-register/lib/sale-gate";
 import { describeApiError } from "@/modules/core/lib/error-message";
 import { sanitaryWarningMessage, type SubmitOrderResult } from "@/modules/offline/lib/order-response";
 import {
@@ -59,11 +60,16 @@ interface CashierWorkflowStore extends CashierWorkflowState {
   fiscalIssued: Record<string, IssuedFiscalDocument>;
   /** Comprobantes POS80 ya impresos, indexados por carrito (reintento sin reimprimir). */
   pos80Issued: Record<string, { invoice: FallbackInvoice; signature: string }>;
+  /** Último rechazo del portero offline que la UI puede reintentar con confirmación/PIN. */
+  pendingSaleGate: SaleGateInfo | null;
   load: (pharmacyId?: string) => Promise<void>;
   ensureSession: () => Promise<void>;
   selectCashBox: (id: string | null) => void;
   openSession: () => Promise<void>;
-  registerSale: (saleType?: "local" | "digital") => Promise<{ facturacion: any; ordenId: string; offline?: boolean; fiscalFallback?: boolean; printError?: string } | null>;
+  registerSale: (
+    saleType?: "local" | "digital",
+    retry?: { confirmStockZero?: boolean; pin?: string },
+  ) => Promise<{ facturacion: any; ordenId: string; offline?: boolean; fiscalFallback?: boolean; printError?: string } | null>;
   saveQuote: () => Promise<{ quoteNumber: string | null; ordenId: string; order: Record<string, any> } | null>;
   saveDeliveryNote: () => Promise<{ quoteNumber: string | null; ordenId: string; order: Record<string, any> } | null>;
   checkFiscalHealth: () => Promise<void>;
@@ -78,7 +84,7 @@ interface CashierWorkflowStore extends CashierWorkflowState {
 }
 
 const initialState: CashierWorkflowState &
-  Pick<CashierWorkflowStore, "currentRate" | "fiscalIssued" | "pos80Issued"> = {
+  Pick<CashierWorkflowStore, "currentRate" | "fiscalIssued" | "pos80Issued" | "pendingSaleGate"> = {
   isLoading: false,
   isSubmitting: false,
   isCashierRole: true,
@@ -94,6 +100,7 @@ const initialState: CashierWorkflowState &
   fiscalAvailable: null,
   fiscalIssued: {},
   pos80Issued: {},
+  pendingSaleGate: null,
 };
 
 // Un solo intento de auto-apertura por montaje del POS: evita reintentos en
@@ -296,7 +303,11 @@ export const useCashierWorkflowStore = create<CashierWorkflowStore>((set, get) =
     }
   },
 
-  registerSale: async (saleType: "local" | "digital" = "local") => {
+  registerSale: async (
+    saleType: "local" | "digital" = "local",
+    retry?: { confirmStockZero?: boolean; pin?: string },
+  ) => {
+    set({ pendingSaleGate: null });
     const { activeSession } = get();
     if (!activeSession?.id) {
       set({ errorMessage: "No hay sesión de caja activa" });
@@ -327,6 +338,8 @@ export const useCashierWorkflowStore = create<CashierWorkflowStore>((set, get) =
       set({ errorMessage: "No hay productos en la orden" });
       return null;
     }
+    if (retry?.confirmStockZero === true) order.confirmStockZero = true;
+    if (typeof retry?.pin === "string" && retry.pin.trim() !== "") order.pin = retry.pin.trim();
 
     // S26/B2/D11: antes de imprimir ni cobrar, la terminal anota la intención de
     // venta en la base local. Si la base no puede escribir (modo solo lectura,
@@ -448,6 +461,7 @@ export const useCashierWorkflowStore = create<CashierWorkflowStore>((set, get) =
           mantenerIntencion = true;
           set({
             isSubmitting: false,
+            pendingSaleGate: pos80.persistGate ?? null,
             errorMessage: `El comprobante salió en la POS80 pero la venta no se pudo registrar: ${
               pos80.persistError ?? "error desconocido"
             }. No vuelvas a imprimir: verificá el listado de órdenes y registrala desde ahí.`,
@@ -490,6 +504,7 @@ export const useCashierWorkflowStore = create<CashierWorkflowStore>((set, get) =
           console.error("❌ [registerSale] Error en modo simple:", motivo);
           set({
             isSubmitting: false,
+            pendingSaleGate: saleGateFromError(error),
             errorMessage: `No se pudo enviar la venta: ${motivo}. La orden pudo haberse registrado: verificá el listado de órdenes antes de reintentar.`,
           });
           return null;
@@ -645,9 +660,9 @@ export const useCashierWorkflowStore = create<CashierWorkflowStore>((set, get) =
           saleType: "local",
           sessionId: activeSession.id,
           controlNumber,
-          // Volver a cobrar el mismo carrito es un reintento: primero se pregunta
-          // al libro si el comprobante ya quedo registrado.
-          reconcileFirst: Boolean(alreadyIssued),
+          // Con reintento de portero (confirmación/PIN) sabemos que el sidecar
+          // rechazó antes de escribir: no hace falta reconciliar contra el libro.
+          reconcileFirst: Boolean(alreadyIssued) && retry === undefined,
           submitOrder: submitOrderTracked,
           findPersistedInvoice: (control) => findIssuedInvoice(activeSession.cashBoxId, control),
         });
@@ -660,7 +675,7 @@ export const useCashierWorkflowStore = create<CashierWorkflowStore>((set, get) =
           // Comprobante impreso sin venta registrada (B2): la intencion queda viva
           // para que al arrancar la terminal pida reconciliarla.
           mantenerIntencion = true;
-          set({ isSubmitting: false, errorMessage: mensaje });
+          set({ isSubmitting: false, pendingSaleGate: persist.gate ?? null, errorMessage: mensaje });
           return null;
         }
 
@@ -688,10 +703,12 @@ export const useCashierWorkflowStore = create<CashierWorkflowStore>((set, get) =
 
       let result: Awaited<ReturnType<typeof cashierAccountantService.submitOrder>> | null = null;
       let transportFailed = false;
+      let submitError: unknown = null;
       try {
         result = await cashierAccountantService.submitOrder(order, saleType, activeSession.id);
       } catch (error) {
         transportFailed = true;
+        submitError = error;
         console.error(
           "❌ [registerSale] Error fiscal digital:",
           error instanceof Error ? error.message : "Error de transporte",
@@ -731,6 +748,7 @@ export const useCashierWorkflowStore = create<CashierWorkflowStore>((set, get) =
         // se informa la duda y no se inventa un resultado.
         set({
           isSubmitting: false,
+          pendingSaleGate: saleGateFromError(submitError),
           errorMessage:
             "No hubo respuesta del servidor al registrar la venta. La orden pudo haberse registrado: verificá el listado de órdenes antes de reintentar.",
         });
@@ -750,7 +768,11 @@ export const useCashierWorkflowStore = create<CashierWorkflowStore>((set, get) =
     } catch (error: any) {
       const mensaje = error.response?.data?.message || error.message || "Error al procesar la venta";
       console.error("❌ [registerSale] Error:", mensaje);
-      set({ isSubmitting: false, errorMessage: mensaje });
+      set({
+        isSubmitting: false,
+        pendingSaleGate: saleGateFromError(error),
+        errorMessage: mensaje,
+      });
       return null;
     } finally {
       // S26/B2: la intencion se limpia en todo final que no sea "papel impreso

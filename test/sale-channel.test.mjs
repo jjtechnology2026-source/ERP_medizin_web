@@ -223,6 +223,7 @@ beforeEach(() => {
     fiscalAvailable: true,
     fiscalIssued: {},
     pos80Issued: {},
+    pendingSaleGate: null,
     errorMessage: null,
     infoMessage: null,
     isSubmitting: false,
@@ -732,5 +733,72 @@ test("reintentar una venta POS80 no imprime un segundo comprobante (S1)", async 
   assert.equal(submits.length, 2);
   assert.equal(usbState.transfers, transfersPrimero, "no se volvio a imprimir");
   assert.equal(submits[1].order.numeroControlInterno, controlPrimero, "mismo numero de control");
+});
+
+
+// S1/S18/S23: el rechazo de una compuerta offline queda expuesto para que la UI
+// pida confirmación/PIN y reintente la MISMA orden con el dato.
+test("pendingSaleGate expone el rechazo offline y el reintento manda confirmación y PIN (S1)", async () => {
+  setCart(makeCart("ORD-GATE-1"));
+  let intentos = 0;
+  cashierAccountantService.submitOrder = async (order) => {
+    intentos += 1;
+    submits.push({ order });
+    if (intentos === 1) {
+      const err = new Error("gate");
+      err.response = {
+        data: {
+          success: false,
+          offline: true,
+          code: "STOCK_ZERO_CONFIRMATION_REQUIRED",
+          requiresConfirmation: true,
+          message: "confirma la venta sin stock",
+        },
+      };
+      throw err;
+    }
+    return { ordenId: "o-1", facturacion: { success: true, numeroControl: null, urlPdf: null, error: null } };
+  };
+
+  const primero = await store().registerSale("digital");
+  assert.equal(primero, null);
+  assert.equal(store().pendingSaleGate?.code, "STOCK_ZERO_CONFIRMATION_REQUIRED");
+  assert.equal(store().pendingSaleGate?.requiresConfirmation, true);
+  assert.equal(store().pendingSaleGate?.requiresSupervisorPin, false);
+
+  const segundo = await store().registerSale("digital", { confirmStockZero: true });
+  assert.notEqual(segundo, null);
+  assert.equal(submits.length, 2);
+  assert.equal(submits[1].order.confirmStockZero, true);
+  assert.equal(store().pendingSaleGate, null);
+
+  setCart(makeCart("ORD-GATE-2"));
+  submits.length = 0;
+  intentos = 0;
+  cashierAccountantService.submitOrder = async (order) => {
+    intentos += 1;
+    submits.push({ order });
+    if (intentos === 1) {
+      const err = new Error("gate");
+      err.response = {
+        data: {
+          success: false,
+          offline: true,
+          code: "DISCOUNT_LIMIT_EXCEEDED",
+          requiresSupervisorPin: true,
+          message: "descuento sobre el límite",
+        },
+      };
+      throw err;
+    }
+    return { ordenId: "o-2", facturacion: { success: true, numeroControl: null, urlPdf: null, error: null } };
+  };
+
+  const conPin = await store().registerSale("digital");
+  assert.equal(conPin, null);
+  assert.equal(store().pendingSaleGate?.requiresSupervisorPin, true);
+  const reintento = await store().registerSale("digital", { pin: "1234" });
+  assert.notEqual(reintento, null);
+  assert.equal(submits[1].order.pin, "1234");
 });
 

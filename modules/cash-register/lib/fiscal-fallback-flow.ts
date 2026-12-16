@@ -37,6 +37,7 @@ import type { NoFiscalTicket, NoFiscalPrintResult } from "./pos80-print.ts";
 import type { TicketHeader, TicketMoneyLine } from "./pos80-ticket.ts";
 import type { CreateZReportDto } from "@/modules/cash-register/types/fiscal-z-report.types";
 import type { SaleChannel } from "./channel-detect.ts";
+import { saleGateFromError, type SaleGateInfo } from "./sale-gate.ts";
 
 export type PrintFn = (ticket: NoFiscalTicket) => Promise<NoFiscalPrintResult>;
 
@@ -261,6 +262,8 @@ export interface OrderFallbackOutcome {
   invoice: FallbackInvoice;
   printError?: string;
   persistError?: string;
+  /** Rechazo del portero offline (confirmación/PIN) al persistir tras imprimir. */
+  persistGate?: SaleGateInfo | null;
 }
 
 export async function runOrderFallback<TResult extends { ordenId: string }>(
@@ -304,6 +307,7 @@ export async function runOrderFallback<TResult extends { ordenId: string }>(
   let ordenId = inputs.initialResult?.ordenId ?? "";
   let persisted = ordenId !== "";
   let persistError: string | undefined;
+  let persistGate: SaleGateInfo | null = null;
   if (inputs.transportFailed) {
     try {
       const retry = await inputs.submitOrder(
@@ -318,6 +322,7 @@ export async function runOrderFallback<TResult extends { ordenId: string }>(
       // y el call site anunciaba "Venta registrada": una venta perdida en
       // silencio con el ticket en la mano del cliente (Regla R6).
       persistError = messageOf(error, "error desconocido al registrar");
+      persistGate = saleGateFromError(error);
       console.error(
         "❌ [registerSale] Reintento de persistencia de la venta fallo:",
         persistError,
@@ -336,6 +341,7 @@ export async function runOrderFallback<TResult extends { ordenId: string }>(
     persisted,
     invoice,
     ...(persistError ? { persistError } : {}),
+    ...(persistGate === null ? {} : { persistGate }),
   };
 }
 
