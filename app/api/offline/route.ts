@@ -295,12 +295,46 @@ export async function POST(req: NextRequest) {
       // cierre se encola para que el loop de sincronizacion lo reintente. Si el
       // backend confirma o rechaza con un 4xx, la respuesta online no cambia.
       if (isClosePath(url)) {
-        const { closeSendUnconfirmed } = await import(
+        const { closeSendUnconfirmed, closeAlreadyClosed } = await import(
           "@/modules/offline/server/close-pending.ts"
         );
 
         if (closeSendUnconfirmed(respuesta)) {
           return await resolverCierrePendiente(payload.data, respuesta);
+        }
+
+        if (closeAlreadyClosed(respuesta)) {
+          try {
+            const [
+              { getOfflineDriver },
+              { closeSessionIdFrom },
+              { markLeaseClosed },
+              { clearPendingClose },
+            ] = await Promise.all([
+              import("@/modules/offline/server/store.ts"),
+              import("@/modules/offline/server/close-pending.ts"),
+              import("@/modules/offline/lib/repos/lease.ts"),
+              import("@/modules/offline/lib/repos/cierre-pendiente.ts"),
+            ]);
+            const driver = await getOfflineDriver();
+            const sesionCerrada = closeSessionIdFrom(payload.data, driver);
+
+            if (sesionCerrada !== null) {
+              markLeaseClosed(driver, sesionCerrada);
+              clearPendingClose(driver);
+              driver.run(
+                "UPDATE outbox SET state = 'done', next_attempt_at = NULL, last_error = NULL WHERE idempotency_key = ? AND state <> 'done'",
+                [`cierre:${sesionCerrada}`],
+              );
+            }
+          } catch {
+            // El backend ya confirmo que el turno estaba cerrado.
+          }
+
+          return NextResponse.json(
+            { success: true, offline: true, alreadyClosed: true, data: respuesta.ok ? respuesta.body : null },
+            { status: 200 },
+          );
         }
 
         // Cierre confirmado por el backend: el lease local deja de estar abierto

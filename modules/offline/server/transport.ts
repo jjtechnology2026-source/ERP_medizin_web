@@ -21,6 +21,7 @@ import type {
 } from "../lib/sync/engine.ts";
 import type { OutboxItem } from "../lib/outbox/engine.ts";
 import type { Forwarder, ForwardRequest, ForwardResult } from "./forward.ts";
+import { closeAlreadyClosed } from "./close-pending.ts";
 
 export interface TransportAuth {
   headers(): Promise<Record<string, string>> | Record<string, string>;
@@ -196,10 +197,17 @@ export function createHttpTransport(
             return clasificarPush(
               await enviar({ url: "/admin/arqueos", method: "POST", data: item.payload }),
             );
-          case "cierre":
-            return clasificarPush(
-              await enviar({ url: "/admin/sesiones/cierre", method: "POST", data: item.payload }),
-            );
+          case "cierre": {
+            const res = await enviar({
+              url: "/admin/sesiones/cierre",
+              method: "POST",
+              data: item.payload,
+            });
+            if (closeAlreadyClosed(res)) {
+              return { ok: true, status: 200, response: res.ok ? res.body : null };
+            }
+            return clasificarPush(res);
+          }
           case "z.report":
             return await pushZ(item);
           default:

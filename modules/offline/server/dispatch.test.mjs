@@ -1610,6 +1610,7 @@ test("Anular con devolución emite la nota de crédito y encola la devolución c
     id: "devolucion:ORD-0001",
     client_op_id: "devolucion:ORD-0001",
     caja_id: "caja-1",
+    sesion_caja_id: "ses-1",
     tipo: "Devolucion",
     moneda: "VES",
     monto_original: 123.4,

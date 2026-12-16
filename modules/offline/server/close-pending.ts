@@ -32,6 +32,24 @@ export function closeSendUnconfirmed(res: ForwardResult): boolean {
   );
 }
 
+/** `true` cuando el backend rechaza el cierre porque el turno ya estaba cerrado. */
+export function closeAlreadyClosed(res: ForwardResult): boolean {
+  if (!res.ok || (res.status !== 400 && res.status !== 409)) return false;
+  const body = res.body;
+  let mensaje = "";
+  if (typeof body === "string") mensaje = body;
+  else if (typeof body === "object" && body !== null && !Array.isArray(body)) {
+    const rec = body as Record<string, unknown>;
+    const raw = rec.message ?? rec.error ?? rec.detail;
+    if (typeof raw === "string") mensaje = raw;
+  }
+  const normalizado = mensaje
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase();
+  return /ya (esta|fue) cerrad|sesion ya cerrad/.test(normalizado);
+}
+
 /** Turno del cierre: lo que venga en el body o el lease abierto en esta terminal. */
 export function closeSessionIdFrom(body: unknown, driver: SqlDriver): string | null {
   const delBody = sesionDeBody(body);

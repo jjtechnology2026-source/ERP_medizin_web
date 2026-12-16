@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import { createHttpTransport } from "./transport.ts";
+import { closeAlreadyClosed } from "./close-pending.ts";
 
 // Transporte real de sincronizacion del POS offline (S2, S11, S15 / casos A6,
 // A8, C9, E2 de `odd/tasks/pos-offline-desktop.md`).
@@ -453,5 +454,22 @@ test("un 429 propaga retryAfterMs al resultado del push (S1)", async () => {
   assert.equal(push.ok, false);
   assert.equal(push.errorKind, "server");
   assert.equal(push.retryAfterMs, 120_000);
+});
+
+
+// S1/C2: si el backend dice que la sesion ya estaba cerrada, el push del cierre
+// es exito idempotente y no un conflicto permanente.
+test("un cierre rechazado por sesión ya cerrada se trata como aplicado (C2)", async () => {
+  const res = { ok: true, status: 400, body: { success: false, message: "La sesión ya está cerrada" } };
+  assert.equal(closeAlreadyClosed(res), true);
+
+  const forwarder = forwarderFalso(() => res);
+  const transport = createHttpTransport(forwarder, authFalso(), { sesionCajaId: "ses-1" });
+  const cierre = item({ kind: "cierre", entityId: "ses-1", payload: { sesion_caja_id: "ses-1" } });
+
+  const push = await transport.push(cierre);
+  assert.equal(push.ok, true);
+  const confirm = await transport.confirm(cierre, push);
+  assert.equal(confirm.status, "applied");
 });
 
