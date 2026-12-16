@@ -1591,6 +1591,8 @@ async function anularConDevolucionEnCurso(
       idempotencyKey: clave,
       state: "blocked",
       payload: {
+        id: clave,
+        client_op_id: clave,
         sesion_caja_id: orden.sesionCajaId,
         tipo: "devolucion",
         metodo: metodoPago,
@@ -1922,6 +1924,10 @@ function guardarTransaccion(ctx: OfflineRequestContext, now: string): OfflineRes
       entityId: guardado.id,
       idempotencyKey: guardado.id,
       payload: {
+        // Id determinista del movimiento: si el POST se corta y se reintenta, el
+        // backend puede reconocer la misma operacion y no duplicar el gasto.
+        id: guardado.id,
+        client_op_id: guardado.id,
         sesion_caja_id: sesionCajaId,
         tipo,
         metodo,

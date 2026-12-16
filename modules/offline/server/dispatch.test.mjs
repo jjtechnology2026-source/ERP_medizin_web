@@ -371,6 +371,11 @@ test("transaccion guarda el movimiento de caja y lo encola (S6)", async (t) => {
   assert.equal(filas[0].kind, "transaccion");
   assert.equal(filas[0].entityId, movimiento.id);
   assert.equal(filas[0].idempotencyKey, movimiento.id);
+  // S1: el cuerpo que viaja al backend lleva el id determinista para que un
+  // reintento tras perder la respuesta no duplique el movimiento.
+  const payload = JSON.parse(filas[0].payloadJson);
+  assert.equal(payload.id, movimiento.id);
+  assert.equal(payload.client_op_id, movimiento.id);
 });
 
 // C8/S23: el traspaso de efectivo entre cajas no se hace offline. Se rechaza con
@@ -1591,6 +1596,8 @@ test("Anular con devolución emite la nota de crédito y encola la devolución c
   assert.equal(filas[0].idempotencyKey, "devolucion:ORD-0001");
   assert.equal(filas[0].state, "pending");
   assert.deepEqual(JSON.parse(filas[0].payloadJson), {
+    id: "devolucion:ORD-0001",
+    client_op_id: "devolucion:ORD-0001",
     sesion_caja_id: "ses-1",
     tipo: "devolucion",
     metodo: "Efectivo",
