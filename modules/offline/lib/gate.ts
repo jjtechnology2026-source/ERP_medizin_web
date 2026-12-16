@@ -113,6 +113,19 @@ const Z_CAPTURE_PATH = /^\/admin\/farmacias\/[^/]+\/z-reports\/captura-maquina$/
 /** Cierre de caja: exige internet y, si no confirma, deja el turno en CIERRE_PENDIENTE (S4, C2). */
 const CLOSE_PATH = /^\/admin\/sesiones\/cierre(?:\/|$)/;
 
+/**
+ * Rutas del backend que se llaman SIN sesion: el login (todavia no hay agente
+ * autenticado) y el refresh (la sesion vencio). En escritorio van por
+ * `/api/offline`, asi que se reenvian antes de la guarda de token.
+ */
+const PUBLIC_BACKEND_PATHS = [/^\/login_agent$/, /^\/auth\/refresh-token$/];
+
+/** `true` si el path se reenvia al backend sin exigir sesion. */
+export function isPublicBackendPath(path: string): boolean {
+  const normalizado = normalizePath(path);
+  return PUBLIC_BACKEND_PATHS.some((patron) => patron.test(normalizado));
+}
+
 /** `true` si el path es el cierre de caja (acepta query, mayusculas y barra final). */
 export function isClosePath(path: string): boolean {
   return CLOSE_PATH.test(normalizePath(path));

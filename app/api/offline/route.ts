@@ -38,6 +38,7 @@ import {
   TRAY_SUBSTITUTE_PATH,
   UPDATE_GATE_PATH,
   isClosePath,
+  isPublicBackendPath,
   localHandlerFor,
 } from "@/modules/offline/lib/gate.ts";
 import { CAPABILITIES } from "@/modules/offline/lib/platform.ts";
@@ -110,6 +111,36 @@ export async function POST(req: NextRequest) {
     // la pantalla de login (una terminal sin turno abierto puede actualizarse).
     if (url === UPDATE_GATE_PATH) {
       return await resolverPorteroActualizacion();
+    }
+
+    // Login: es la unica ruta que se llama SIN sesion (todavia no hay agente).
+    // En web va por /api/proxy, que no exige token; en escritorio pasa por aca,
+    // y exigirle sesion era rechazar el propio login con "sin sesion".
+    if (isPublicBackendPath(url)) {
+      const basePublica = apiBaseUrl();
+
+      if (!basePublica) {
+        return NextResponse.json(
+          { success: false, message: "API_URL no configurada" },
+          { status: 500 },
+        );
+      }
+
+      const { createAxiosForwarder } = await import("@/modules/offline/server/forward.ts");
+      const respuestaPublica = await createAxiosForwarder(basePublica).forward({
+        url,
+        method,
+        data: payload.data,
+        params,
+        headers: cabecerasHaciaElBackend({}, headersDelCliente, req),
+      });
+
+      if (!respuestaPublica.ok) {
+        // Sin red no hay login posible: la UI muestra "se necesita internet" (A1).
+        return NextResponse.json(NEEDS_INTERNET_BODY, { status: 503 });
+      }
+
+      return NextResponse.json(respuestaPublica.body, { status: respuestaPublica.status });
     }
 
     // El agente ya esta autenticado por next-auth (cookie httpOnly, mismo origen
@@ -899,7 +930,10 @@ function cabecerasHaciaElBackend(
   req: NextRequest,
 ): Record<string, string> {
   const cabeceras: Record<string, string> = { "Content-Type": "application/json", ...delCliente };
-  const delToken = (token as { accessToken?: unknown }).accessToken;
+  const delToken =
+    token !== null && typeof token === "object"
+      ? (token as { accessToken?: unknown }).accessToken
+      : undefined;
   const reenviado =
     req.headers.get("authorization") ??
     delCliente.Authorization ??

@@ -210,3 +210,27 @@ test("proxyBaseUrl devuelve el proxy en web y la ruta offline en desktop (S1, G4
   assert.equal(proxyBaseUrl({ offline: false }), "/api/proxy");
   assert.equal(proxyBaseUrl({ offline: true }), "/api/offline");
 });
+
+// El login es la unica llamada al backend que se hace sin sesion: en escritorio
+// pasa por /api/offline y la guarda de token la rechazaba con "sin sesion"
+// antes de llegar al backend.
+test("isPublicBackendPath: /login_agent y el refresh no exigen sesion (A1, A2)", async () => {
+  const { isPublicBackendPath } = await import("./gate.ts");
+  assert.equal(isPublicBackendPath("/login_agent"), true);
+  assert.equal(isPublicBackendPath("/LOGIN_AGENT"), true);
+  assert.equal(isPublicBackendPath("/login_agent?x=1"), true);
+  assert.equal(isPublicBackendPath("/auth/refresh-token"), true);
+  assert.equal(isPublicBackendPath("/admin/Orders/insertorder"), false);
+  assert.equal(isPublicBackendPath("/offline/status"), false);
+});
+
+test("la ruta offline reenvia el login antes de la guarda de sesion", async () => {
+  const { readFileSync } = await import("node:fs");
+  const src = readFileSync(new URL("../../../app/api/offline/route.ts", import.meta.url), "utf8");
+  const publico = src.indexOf("isPublicBackendPath(url)");
+  const guarda = src.indexOf("getToken({");
+  assert.ok(publico > 0, "falta la rama publica");
+  assert.ok(guarda > publico, "la rama publica tiene que ir antes de getToken");
+  assert.match(src, /if \(!respuestaPublica\.ok\)/);
+  assert.match(src, /NEEDS_INTERNET_BODY, \{ status: 503 \}/);
+});
