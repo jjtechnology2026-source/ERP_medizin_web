@@ -25,6 +25,7 @@ import type { SqlDriver } from "../lib/db/driver.ts";
 import { DISK_FULL_STATUS, diskFullBody, isDiskFullError } from "../lib/db/disk.ts";
 import { localHandlerFor, type LocalHandler } from "../lib/gate.ts";
 import { enqueue, lastOutboxSeq, releaseBlocked } from "../lib/outbox/engine.ts";
+import { monedaDePago } from "../lib/payment-currency.ts";
 import {
   clearSaleIntent,
   discardSaleIntent,
@@ -1190,7 +1191,7 @@ function leerPagos(modelo: Record<string, unknown>, tasa: string): LocalOrderInp
     }
 
     const metodo = requerirTexto(pago.method ?? pago.metodo, "metodo del pago");
-    const moneda = texto(pago.currency) ?? texto(pago.moneda) ?? "VES";
+    const moneda = monedaDePago(metodo, pago.currency, pago.moneda);
     const montoMayor = numeroDe(pago.amount ?? pago.monto, "monto del pago");
     const montoOriginal = aCentimos(montoMayor);
 
@@ -1829,7 +1830,7 @@ function guardarTransaccion(ctx: OfflineRequestContext, now: string): OfflineRes
     return { status: 409, body: NO_SESSION_BODY };
   }
   const metodo = requerirTexto(cuerpo.metodo ?? cuerpo.method, "metodo");
-  const moneda = texto(cuerpo.moneda) ?? texto(cuerpo.currency) ?? "VES";
+  const moneda = monedaDePago(metodo, cuerpo.currency, cuerpo.moneda);
   const tasa = tasaDe(cuerpo.tasa ?? cuerpo.rate);
   const montoMayor = numeroDe(cuerpo.monto_original ?? cuerpo.montoOriginal ?? cuerpo.amount, "monto_original");
   const montoOriginal = aCentimos(montoMayor);

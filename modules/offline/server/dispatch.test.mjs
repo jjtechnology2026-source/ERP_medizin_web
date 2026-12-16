@@ -2261,3 +2261,42 @@ test("la tasa MANUAL del cajero manda sobre la congelada en la venta offline", a
   const payloadOutbox = JSON.parse(filaOutbox.payloadJson);
   assert.equal(payloadOutbox.order.rate, 42.25, "el backend recibe la tasa manual cobrada");
 });
+
+// S1/D1: el POS manda los pagos en divisa como method "dollars" /
+// "divisaElectronica" sin campo currency. El libro de caja no puede grabarlos
+// como bolivares: el arqueo quedaria corto por (tasa - 1) * monto.
+test("los pagos dollars y divisaElectronica sin currency se registran en USD (S1)", async (t) => {
+  const driver = await openBaseDePrueba(t, "dispatch-divisa");
+  upsertProducts(driver, [producto("prod-1", "7590001", "L1", 10)]);
+
+  const res = await handleOfflineRequest(
+    pedido(driver, {
+      path: "/admin/Orders/insertorder",
+      params: { sesion_caja_id: "ses-1" },
+      body: cuerpoVenta({
+        id: "ORD-USD-1",
+        totalreal: 10,
+        totalsystem: 10,
+        medications: [{ barCode: "7590001", name: "Amoxicilina", price: 10, quantity: 1, lote: "L1" }],
+        payments: [
+          { method: "dollars", amount: 6 },
+          { method: "divisaElectronica", amount: 4, bank_account_id: "b-1" },
+        ],
+      }),
+    }),
+  );
+
+  assert.equal(res.status, 201);
+
+  const filas = driver
+    .all(
+      "SELECT metodo, moneda, monto_original AS montoOriginal, monto_ves AS montoVes FROM cash_movement_local ORDER BY metodo",
+    )
+    .map((fila) => ({ ...fila }));
+
+  assert.deepEqual(filas, [
+    { metodo: "divisaElectronica", moneda: "USD", montoOriginal: 400, montoVes: 14600 },
+    { metodo: "dollars", moneda: "USD", montoOriginal: 600, montoVes: 21900 },
+  ]);
+});
+
