@@ -376,6 +376,13 @@ test("transaccion guarda el movimiento de caja y lo encola (S6)", async (t) => {
   const payload = JSON.parse(filas[0].payloadJson);
   assert.equal(payload.id, movimiento.id);
   assert.equal(payload.client_op_id, movimiento.id);
+  // Contrato real de CreateTransaccionCajaDto (enums PascalCase y campos del backend).
+  assert.equal(payload.caja_id, "caja-1");
+  assert.equal(payload.tipo, "Gasto");
+  assert.equal(payload.moneda, "VES");
+  assert.equal(payload.monto_original, 10.5);
+  assert.equal(payload.tasa_cambio, 36.5);
+  assert.equal(payload.metodo_pago, "Efectivo");
 });
 
 // C8/S23: el traspaso de efectivo entre cajas no se hace offline. Se rechaza con
@@ -546,6 +553,8 @@ test("Z offline de maquina fiscal guarda la captura y el registro en una sola fi
   const payloadCaptura = JSON.parse(primeras[0].payloadJson);
   assert.deepEqual(payloadCaptura.capturaMaquina.maquina, maquina);
   assert.equal(payloadCaptura.registro.origen, "maquina_fiscal");
+  assert.equal(payloadCaptura.capturaMaquina.fiscal_serial, "SER-1");
+  assert.equal(payloadCaptura.registro.fiscal_serial, "SER-1");
   assert.equal(payloadCaptura.registro.z_number, 42);
   assert.equal(readTraySnapshot(driver).counts.zPending, 1);
 
@@ -1598,15 +1607,13 @@ test("Anular con devolución emite la nota de crédito y encola la devolución c
   assert.deepEqual(JSON.parse(filas[0].payloadJson), {
     id: "devolucion:ORD-0001",
     client_op_id: "devolucion:ORD-0001",
-    sesion_caja_id: "ses-1",
-    tipo: "devolucion",
-    metodo: "Efectivo",
+    caja_id: "caja-1",
+    tipo: "Devolucion",
     moneda: "VES",
     monto_original: 123.4,
-    monto_ves: 123.4,
-    tasa: "36.5",
-    order_id: "ORD-0001",
-    device_time: NOW,
+    tasa_cambio: 36.5,
+    metodo_pago: "Efectivo",
+    descripcion: "Anulación de venta offline ORD-0001",
   });
 
   assert.equal(driver.get("SELECT count(*) AS total FROM cash_movement_local").total, antesCaja);
@@ -2420,5 +2427,204 @@ test("dos transacciones de turno sin id explicito no se pisan (S1)", async (t) =
   );
   assert.equal(conId.body.movementId, repetida.body.movementId);
   assert.equal(driver.get("SELECT count(*) AS total FROM cash_movement_local").total, 3);
+});
+
+
+// S1: el PIN del agente que autoriza descuento o negativo no puede quedar
+// persistido en order_local/outbox ni viajar al backend.
+test("el PIN de supervisor no se guarda ni se reenvia en el payload de la venta (S1)", async (t) => {
+  const driver = await openBaseDePrueba(t, "dispatch-pin-no-leak");
+  configurarPin(driver);
+  saveLease(driver, leaseAbierto());
+  upsertProducts(driver, [producto("prod-1", "7590001", "L1", 10)]);
+
+  const res = await handleOfflineRequest(
+    pedido(driver, {
+      path: "/admin/Orders/insertorder",
+      params: { sesion_caja_id: "ses-1" },
+      body: cuerpoVenta({
+        medications: [
+          { productId: "prod-1", barCode: "7590001", name: "Amoxicilina", price: 10, quantity: 1, lote: "L1", discount: 6 },
+        ],
+        totalreal: 4,
+        totalsystem: 4,
+        supervisorPin: PIN,
+        payments: [{ method: "cash", amount: 4, currency: "USD" }],
+      }),
+    }),
+  );
+  assert.equal(res.status, 201);
+
+  const orden = getLocalOrder(driver, "ORD-0001");
+  const objetoOrden = orden.payload.order ?? orden.payload;
+  assert.equal("supervisorPin" in objetoOrden, false);
+  assert.equal("supervisor_pin" in objetoOrden, false);
+  assert.equal("pin" in objetoOrden, false);
+  const fila = filasOutbox(driver)[0];
+  const payloadCola = JSON.parse(fila.payloadJson);
+  const objetoCola = payloadCola.order ?? payloadCola;
+  assert.equal("supervisorPin" in objetoCola, false);
+  assert.equal("supervisor_pin" in objetoCola, false);
+  assert.equal("pin" in objetoCola, false);
+});
+
+// S1/D7/R12: la compuerta mira la CANTIDAD de la linea, no solo el stock del lote.
+test("una linea que supera el stock de un controlado se bloquea (D7, S1)", async (t) => {
+  const driver = await openBaseDePrueba(t, "dispatch-controlado-cantidad");
+  saveLease(driver, leaseAbierto());
+  upsertProducts(driver, [producto("prod-ctl", "7590100", "L1", 1, true)]);
+  const antes = estadoBase(driver);
+
+  for (const extra of [{}, { confirmStockZero: true }]) {
+    const res = await handleOfflineRequest(
+      pedido(driver, {
+        path: "/admin/Orders/insertorder",
+        params: { sesion_caja_id: "ses-1" },
+        body: cuerpoVenta({
+          ...extra,
+          medications: [
+            { productId: "prod-ctl", barCode: "7590100", name: "Controlado", price: 6.17, quantity: 3, lote: "L1" },
+          ],
+        }),
+      }),
+    );
+
+    assert.equal(res.status, 409);
+    assert.equal(res.body.code, "CONTROLLED_WITHOUT_STOCK");
+    assert.deepEqual(estadoBase(driver), antes);
+  }
+});
+
+// S1/E1/R12: pedir mas de lo disponible exige confirmacion, marca negativo y
+// alimenta el tope anti abuso; dos lineas del mismo lote suman su cantidad.
+test("el sobreconsumo no controlado exige confirmacion y marca la venta en negativo (S1)", async (t) => {
+  const driver = await openBaseDePrueba(t, "dispatch-sobreconsumo");
+  saveLease(driver, leaseAbierto());
+  upsertProducts(driver, [producto("prod-1", "7590001", "L1", 5)]);
+  const antes = estadoBase(driver);
+
+  const sinConfirmar = await handleOfflineRequest(
+    pedido(driver, {
+      path: "/admin/Orders/insertorder",
+      params: { sesion_caja_id: "ses-1" },
+      body: cuerpoVenta({
+        medications: [
+          { productId: "prod-1", barCode: "7590001", name: "Amoxicilina", price: 6.17, quantity: 6, lote: "L1" },
+        ],
+      }),
+    }),
+  );
+  assert.equal(sinConfirmar.status, 409);
+  assert.equal(sinConfirmar.body.code, "STOCK_ZERO_CONFIRMATION_REQUIRED");
+  assert.deepEqual(estadoBase(driver), antes);
+
+  const confirmada = await handleOfflineRequest(
+    pedido(driver, {
+      path: "/admin/Orders/insertorder",
+      params: { sesion_caja_id: "ses-1" },
+      body: cuerpoVenta({
+        confirmStockZero: true,
+        medications: [
+          { productId: "prod-1", barCode: "7590001", name: "Amoxicilina", price: 6.17, quantity: 6, lote: "L1" },
+        ],
+      }),
+    }),
+  );
+  assert.equal(confirmada.status, 201);
+  assert.equal(driver.get("SELECT negative_stock AS n FROM order_local WHERE id = 'ORD-0001'").n, 1);
+  assert.equal(
+    driver.get(
+      "SELECT stock_server + (SELECT sum(delta) FROM stock_movement_local WHERE product_id = 'prod-1' AND lote = 'L1') AS stock FROM product_cache WHERE product_id = 'prod-1' AND lote = 'L1'",
+    ).stock,
+    -1,
+  );
+});
+
+// S1/C9: sin fiscal_date el Z usa la fecha LOCAL del equipo, no la fecha UTC.
+test("el Z offline sin fiscal_date usa la fecha local y no la UTC (S1, C9)", async (t) => {
+  const driver = await openBaseDePrueba(t, "dispatch-z-fecha-local");
+  saveLease(driver, leaseAbierto());
+
+  const res = await handleOfflineRequest(
+    pedido(driver, {
+      path: "/admin/farmacias/farm-1/z-reports",
+      body: { z_number: 7, sesion_caja_id: "ses-1", origen: "libro" },
+      now: "2026-01-02T01:00:00.000Z",
+    }),
+  );
+
+  assert.equal(res.status, 201);
+  const fila = filasOutbox(driver).find((f) => f.kind === "z.report");
+  const payload = JSON.parse(fila.payloadJson);
+  assert.equal(payload.registro.fiscal_date, "2026-01-01");
+});
+
+// S1/C3: un arqueo ya sincronizado no se puede cambiar sin internet; uno en
+// conflicto se rearma con el recuento explicito.
+test("un recuento de arqueo sobre la fila done se rechaza y sobre conflict se rearma (S1)", async (t) => {
+  const driver = await openBaseDePrueba(t, "dispatch-arqueo-estados");
+  saveLease(driver, leaseAbierto());
+  const conteo = { efectivo_ves: 100 };
+
+  const primero = await handleOfflineRequest(
+    pedido(driver, {
+      path: "/admin/arqueos",
+      body: { conteo_fisico: conteo, now: "2026-01-01T10:00:00.000Z" },
+    }),
+  );
+  assert.equal(primero.status, 201);
+
+  driver.run("UPDATE outbox SET state = 'done' WHERE idempotency_key = 'arqueo:ses-1'");
+  const antes = driver.get("SELECT conteo_fisico_json AS c FROM arqueo_local WHERE sesion_caja_id = 'ses-1'").c;
+
+  const sobreDone = await handleOfflineRequest(
+    pedido(driver, {
+      path: "/admin/arqueos",
+      body: { conteo_fisico: { efectivo_ves: 120 } },
+      now: "2026-01-01T10:05:00.000Z",
+    }),
+  );
+  assert.equal(sobreDone.status, 409);
+  assert.equal(sobreDone.body.code, "ARQUEO_ALREADY_SYNCED");
+  assert.equal(
+    driver.get("SELECT conteo_fisico_json AS c FROM arqueo_local WHERE sesion_caja_id = 'ses-1'").c,
+    antes,
+  );
+
+  driver.run("UPDATE outbox SET state = 'conflict' WHERE idempotency_key = 'arqueo:ses-1'");
+  const sobreConflict = await handleOfflineRequest(
+    pedido(driver, {
+      path: "/admin/arqueos",
+      body: { conteo_fisico: { efectivo_ves: 120 } },
+      now: "2026-01-01T10:06:00.000Z",
+    }),
+  );
+  assert.equal(sobreConflict.status, 201);
+  const fila = driver.get("SELECT state, payload_json AS p FROM outbox WHERE idempotency_key = 'arqueo:ses-1'");
+  assert.equal(fila.state, "pending");
+  assert.equal(JSON.parse(fila.p).conteo_fisico.efectivo_ves, 120);
+});
+
+// S1: si la nota de credito ya existe en el backend (respuesta perdida), el
+// reintento con el mismo numero_control es exito idempotente y no borra la reserva.
+test("reintentar una nota de crédito ya emitida se trata como éxito idempotente (S1)", async (t) => {
+  const driver = await openBaseDePrueba(t, "dispatch-tray-anular-duplicada");
+  await ventaEnConflicto(driver, { numeroControlInterno: "001-001", serieFiscal: "SER-1" });
+  const forwarder = forwarderAnulacion(() =>
+    ok(
+      { success: false, message: "Error en repositorio: Repository(Conflict(\"Ya existe una nota de crédito con ese numero_control\"))" },
+      400,
+    ),
+  );
+
+  const res = await handleOfflineRequest(
+    pedido(driver, { path: TRAY_REFUND_PATH, body: { orderId: "ORD-0001", pin: PIN }, forwarder }),
+  );
+
+  assert.equal(res.status, 200);
+  assert.equal(res.body.data.alreadyRequested, true);
+  assert.equal(getLocalOrder(driver, "ORD-0001").status, "refunded");
+  const fila = driver.get("SELECT state FROM outbox WHERE idempotency_key = 'devolucion:ORD-0001'");
+  assert.equal(fila.state, "pending");
 });
 

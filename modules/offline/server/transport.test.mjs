@@ -428,3 +428,17 @@ test("un 401 del backend se clasifica como auth y no como rechazo (A9)", async (
   assert.equal(push.status, 401);
   assert.equal(push.errorKind, "auth");
 });
+
+// S1/A8/S26: un 200 con cuerpo vacio, HTML de portal cautivo o JSON roto no es
+// un rechazo de la venta: la confirmacion queda pendiente y se reintenta.
+test("un 200 con cuerpo ilegible al confirmar queda pending, no conflict (S1)", async () => {
+  for (const body of ["", "<html>portal cautivo</html>", ["no", "objeto"], {}]) {
+    const forwarder = forwarderFalso(() => ok(body, 200));
+    const transport = createHttpTransport(forwarder, authFalso(), { sesionCajaId: "ses-1" });
+
+    const confirm = await transport.confirm(item(), { ok: true, status: 200 });
+
+    assert.equal(confirm.status, "pending", `body ${JSON.stringify(body)} debe reintentar`);
+  }
+});
+

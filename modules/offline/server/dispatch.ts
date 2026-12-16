@@ -718,6 +718,15 @@ function fechaLocalDe(iso: string): string | null {
   return `${y}-${m}-${d}`;
 }
 
+/** Copia el modelo sin los campos de PIN que solo consume el gate local. */
+function sinCamposDePin(modelo: Record<string, unknown>): Record<string, unknown> {
+  const copia = { ...modelo };
+  delete copia.pin;
+  delete copia.supervisorPin;
+  delete copia.supervisor_pin;
+  return copia;
+}
+
 /**
  * ModelOrder del POS -> venta local.
  *
@@ -743,8 +752,13 @@ function leerOrden(
   const tasa = tasaManual ? tasaDe(modelo.rate) : (tasaCongelada ?? tasaDe(modelo.rate));
   const deviceTime = texto(modelo.date) ?? now;
   // El body que viaja al backend lleva la misma tasa con la que se cobro local.
+  // El PIN del agente nunca se guarda ni se reenvia: es una credencial que solo
+  // valida el gate local.
+  const modeloLimpio = sinCamposDePin(modelo);
   const payload =
-    tasaManual || tasaCongelada === null ? modelo : { ...modelo, rate: Number(tasaCongelada) };
+    tasaManual || tasaCongelada === null
+      ? modeloLimpio
+      : { ...modeloLimpio, rate: Number(tasaCongelada) };
 
   return {
     id: orderId,
@@ -784,7 +798,10 @@ interface LineaVenta {
 interface CompuertaLinea {
   productId: string;
   lote: string;
+  /** Stock efectivo disponible antes de esta linea (ya descuenta lineas previas). */
   stock: number;
+  /** Stock que quedaria despues de la linea; negativo = venta en negativo. */
+  restante: number;
   gate: ReturnType<typeof sellGate>;
 }
 
@@ -834,22 +851,38 @@ function evaluarCompuertasVenta(
   const confirmStockZero =
     modelo.confirmStockZero === true || modelo.confirm_stock_zero === true;
   const comprobaciones: CompuertaLinea[] = [];
+  const consumido = new Map<string, number>();
 
   for (const linea of lineas) {
     const filas = findByProductId(ctx.driver, linea.productId);
     const isControlled = filas.some((fila) => fila.controlled === true);
     // D8: sin fila en product_cache no es "hay 0", es "no se": NaN hace que
     // sellGate devuelva catalog_missing y la venta se rechace antes de escribir.
-    const stock =
+    const stockBase =
       filas.length === 0 ? Number.NaN : effectiveStock(ctx.driver, linea.productId, linea.lote);
+    const clave = `${linea.productId}\u0000${linea.lote}`;
+    const usado = consumido.get(clave) ?? 0;
+    const disponible = Number.isFinite(stockBase) ? stockBase - usado : Number.NaN;
+    const restante = Number.isFinite(disponible) ? disponible - linea.qty : Number.NaN;
     const gate = sellGate({
       isControlled,
-      effectiveStock: stock,
+      effectiveStock: disponible,
+      quantity: linea.qty,
       offline: true,
       zeroConfirmed: confirmStockZero,
     });
 
-    comprobaciones.push({ productId: linea.productId, lote: linea.lote, stock, gate });
+    if (Number.isFinite(stockBase)) {
+      consumido.set(clave, usado + linea.qty);
+    }
+
+    comprobaciones.push({
+      productId: linea.productId,
+      lote: linea.lote,
+      stock: disponible,
+      restante,
+      gate,
+    });
   }
 
   const controlada = comprobaciones.find(
@@ -919,7 +952,9 @@ function evaluarCompuertasVenta(
     };
   }
 
-  const negativeStock = comprobaciones.some((item) => item.stock <= 0);
+  const negativeStock = comprobaciones.some(
+    (item) => Number.isFinite(item.restante) && item.restante < 0,
+  );
 
   if (!negativeStock) {
     return { negativeStock: false };
@@ -1593,15 +1628,13 @@ async function anularConDevolucionEnCurso(
       payload: {
         id: clave,
         client_op_id: clave,
-        sesion_caja_id: orden.sesionCajaId,
-        tipo: "devolucion",
-        metodo: metodoPago,
+        ...(lease?.cajaId ? { caja_id: lease.cajaId } : {}),
+        tipo: "Devolucion",
         moneda: "VES",
         monto_original: totalVes,
-        monto_ves: totalVes,
-        tasa: String(tasa),
-        order_id: orderId,
-        device_time: now,
+        tasa_cambio: tasa,
+        metodo_pago: metodoPagoBackend(metodoPago) ?? metodoPago,
+        descripcion: observaciones,
       },
       now,
     });
@@ -1627,7 +1660,10 @@ async function anularConDevolucionEnCurso(
     return { status: 503, body: NEEDS_INTERNET_BODY };
   }
 
-  if (nota.status < 200 || nota.status >= 300) {
+  const notaDuplicada =
+    (nota.status === 400 || nota.status === 409) && esNotaCreditoYaEmitida(nota.body);
+
+  if (!notaDuplicada && (nota.status < 200 || nota.status >= 300)) {
     liberarReservaDevolucion(ctx.driver, reserva.seq, clave);
     return respuestaDeSalida(nota.status >= 500 ? 502 : 409, {
       message:
@@ -1636,7 +1672,7 @@ async function anularConDevolucionEnCurso(
     });
   }
 
-  const notaId = idDeRespuesta(nota.body);
+  const notaId = notaDuplicada ? null : idDeRespuesta(nota.body);
 
   // La nota de credito ya existe en el backend: recien ahora la devolucion puede
   // viajar en el proximo ciclo de sincronizacion. En la MISMA transaccion se
@@ -1653,10 +1689,12 @@ async function anularConDevolucionEnCurso(
       orderId,
       facturaId,
       outboxSeq: reserva.seq,
-      alreadyRequested: false,
+      alreadyRequested: notaDuplicada,
       ...(notaId === null ? {} : { notaCreditoId: notaId }),
     },
-    message: "Nota de crédito emitida y devolución encolada",
+    message: notaDuplicada
+      ? "La nota de crédito ya estaba emitida; devolución encolada"
+      : "Nota de crédito emitida y devolución encolada",
   });
 }
 
@@ -1794,6 +1832,14 @@ function idDeRespuesta(body: unknown): string | null {
   return texto(data.id ?? data._id);
 }
 
+function esNotaCreditoYaEmitida(body: unknown): boolean {
+  const mensaje = (mensajeDelBackend(body) ?? "")
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase();
+  return /ya existe.*nota de credito|nota de credito.*ya existe|numero_control.*existe/.test(mensaje);
+}
+
 function mensajeDelBackend(body: unknown): string | null {
   if (typeof body === "string" && body.trim() !== "") {
     return body.trim();
@@ -1820,15 +1866,50 @@ function esRegistro(valor: unknown): valor is Record<string, unknown> {
 /* Caja y arqueo (S6, C3)                                              */
 /* ------------------------------------------------------------------ */
 
-/** Tipos de movimiento que el libro local del turno si administra (C8). */
-const TIPOS_TRANSACCION_LOCAL = new Set([
-  "apertura",
-  "venta",
-  "devolucion",
-  "anulacion",
-  "gasto",
-  "ajuste",
-]);
+/** Tipos que el backend admite en POST /admin/transacciones (enum PascalCase). */
+const TIPOS_TRANSACCION_BACKEND: Record<string, string> = {
+  venta: "Venta",
+  gasto: "Gasto",
+  devolucion: "Devolucion",
+};
+
+/** Metodos del POS -> enum MetodoPagoCaja del backend. */
+const METODOS_PAGO_BACKEND: Record<string, string> = {
+  efectivo: "Efectivo",
+  cash: "Efectivo",
+  dollars: "Efectivo",
+  dollar: "Efectivo",
+  usd: "Efectivo",
+  efectivousd: "Efectivo",
+  tarjetadebito: "TarjetaDebito",
+  tarjeta: "TarjetaDebito",
+  debito: "TarjetaDebito",
+  tarjetacredito: "TarjetaCredito",
+  transferencia: "Transferencia",
+  transfer: "Transferencia",
+  pagomovil: "PagoMovil",
+  mobile: "PagoMovil",
+  cheque: "Cheque",
+  biopago: "Biopago",
+  cashea: "Cashea",
+  divisaelectronica: "DivisaElectronica",
+  credito: "Credito",
+  credit: "Credito",
+  saldofavor: "SaldoFavor",
+};
+
+function normalizarClaveMetodo(metodo: string): string {
+  return metodo
+    .trim()
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[\s_-]/g, "");
+}
+
+function metodoPagoBackend(metodo: string): string | null {
+  return METODOS_PAGO_BACKEND[normalizarClaveMetodo(metodo)] ?? null;
+}
 
 /** `transaccion`: movimiento del turno (gasto, devolucion, apertura) local. */
 function guardarTransaccion(ctx: OfflineRequestContext, now: string): OfflineResponse {
@@ -1856,7 +1937,9 @@ function guardarTransaccion(ctx: OfflineRequestContext, now: string): OfflineRes
     };
   }
 
-  if (!TIPOS_TRANSACCION_LOCAL.has(tipo)) {
+  const tipoBackend = TIPOS_TRANSACCION_BACKEND[tipo];
+
+  if (tipoBackend === undefined) {
     return {
       status: 400,
       body: {
@@ -1875,7 +1958,34 @@ function guardarTransaccion(ctx: OfflineRequestContext, now: string): OfflineRes
     return { status: 409, body: NO_SESSION_BODY };
   }
   const metodo = requerirTexto(cuerpo.metodo ?? cuerpo.method, "metodo");
+  const metodoBackend = metodoPagoBackend(metodo);
+
+  if (metodoBackend === null) {
+    return {
+      status: 400,
+      body: {
+        success: false,
+        offline: true,
+        code: "UNSUPPORTED_PAYMENT_METHOD",
+        message: `El método de pago "${metodo}" no tiene equivalente en el servidor: no se puede registrar sin conexión.`,
+      },
+    };
+  }
+
   const moneda = monedaDePago(metodo, cuerpo.currency, cuerpo.moneda);
+  const monedaBackend = esVes(moneda) ? "VES" : moneda.trim().toUpperCase();
+
+  if (monedaBackend !== "VES" && monedaBackend !== "USD") {
+    return {
+      status: 400,
+      body: {
+        success: false,
+        offline: true,
+        code: "UNSUPPORTED_CURRENCY",
+        message: `La moneda "${moneda}" no está soportada por el servidor.`,
+      },
+    };
+  }
   const tasa = tasaDe(cuerpo.tasa ?? cuerpo.rate);
   const montoMayor = numeroDe(cuerpo.monto_original ?? cuerpo.montoOriginal ?? cuerpo.amount, "monto_original");
   const montoOriginal = aCentimos(montoMayor);
@@ -1895,6 +2005,11 @@ function guardarTransaccion(ctx: OfflineRequestContext, now: string): OfflineRes
   // el movimiento se identifica por su (turno, tipo, metodo, moneda), que es la
   // misma regla del libro de caja: reintentar no suma dos veces.
   const idExplicito = texto(cuerpo.id) ?? texto(cuerpo.client_op_id);
+  const cajaId =
+    texto(cuerpo.caja_id) ?? texto(cuerpo.cajaId) ?? texto(loadLease(ctx.driver)?.cajaId);
+  const descripcion =
+    texto(cuerpo.descripcion) ??
+    (orderId === null ? null : `Movimiento offline ${tipo} de ${orderId}`);
 
   // Sin id explicito, un movimiento de turno (sin orden) estrena id propio: la
   // clave derivada de (turno, tipo, metodo, moneda) pisaria dos gastos distintos
@@ -1924,19 +2039,17 @@ function guardarTransaccion(ctx: OfflineRequestContext, now: string): OfflineRes
       entityId: guardado.id,
       idempotencyKey: guardado.id,
       payload: {
-        // Id determinista del movimiento: si el POST se corta y se reintenta, el
-        // backend puede reconocer la misma operacion y no duplicar el gasto.
+        // Cuerpo con los nombres del CreateTransaccionCajaDto real del backend.
+        // Id determinista: un reintento tras perder la respuesta manda el mismo.
         id: guardado.id,
         client_op_id: guardado.id,
-        sesion_caja_id: sesionCajaId,
-        tipo,
-        metodo,
-        moneda,
+        ...(cajaId === null ? {} : { caja_id: cajaId }),
+        tipo: tipoBackend,
+        moneda: monedaBackend,
         monto_original: montoMayor,
-        monto_ves: montoVesMayor,
-        tasa,
-        ...(orderId === null ? {} : { order_id: orderId }),
-        device_time: deviceTime,
+        tasa_cambio: Number(tasa),
+        metodo_pago: metodoBackend,
+        ...(descripcion === null ? {} : { descripcion }),
       },
       now,
     });
@@ -1979,6 +2092,23 @@ function guardarArqueo(ctx: OfflineRequestContext, now: string): OfflineResponse
 
   const clave = `arqueo:${sesionCajaId}`;
   const payload = { ...cuerpo, sesion_caja_id: sesionCajaId, conteo_fisico: conteo };
+  const previa = ctx.driver.get<{ state: string }>(
+    "SELECT state FROM outbox WHERE idempotency_key = ?",
+    [clave],
+  );
+
+  if (previa?.state === "done") {
+    return {
+      status: 409,
+      body: {
+        success: false,
+        offline: true,
+        code: "ARQUEO_ALREADY_SYNCED",
+        message:
+          "El arqueo de este turno ya está registrado en el sistema: un recuento no se puede cambiar sin internet.",
+      },
+    };
+  }
 
   const arqueo = ctx.driver.transaction(() => {
     const guardado = saveArqueo(ctx.driver, {
@@ -1997,8 +2127,17 @@ function guardarArqueo(ctx: OfflineRequestContext, now: string): OfflineResponse
     });
 
     // Si el arqueo todavia no viajo, un recuento del mismo turno actualiza el
-    // cuerpo que se subira; la fila sigue siendo una sola (idempotencia).
-    if (fila.state !== "done" && fila.state !== "conflict") {
+    // cuerpo que se subira; la fila sigue siendo una sola (idempotencia). Si
+    // habia quedado en conflicto, el recuento explicito la rearma.
+    if (fila.state === "conflict") {
+      ctx.driver.run(
+        `UPDATE outbox
+            SET state = 'pending', attempts = 0, next_attempt_at = NULL,
+                last_error = NULL, payload_json = ?
+          WHERE seq = ?`,
+        [JSON.stringify(payload), fila.seq],
+      );
+    } else if (fila.state !== "done") {
       ctx.driver.run("UPDATE outbox SET payload_json = ? WHERE seq = ?", [
         JSON.stringify(payload),
         fila.seq,
@@ -2049,7 +2188,7 @@ function guardarCapturaZMaquina(ctx: OfflineRequestContext, now: string): Offlin
   }
 
   const fecha =
-    texto(cuerpo.fiscal_date) ?? texto(cuerpo.fiscalDate) ?? now.slice(0, 10);
+    texto(cuerpo.fiscal_date) ?? texto(cuerpo.fiscalDate) ?? fechaLocalDe(now) ?? now.slice(0, 10);
   const numeroCrudo = cuerpo.z_number_maquina ?? cuerpo.zNumberMaquina ?? cuerpo.z_number ?? cuerpo.zNumber;
   const lecturaMaquina = registro(cuerpo.maquina);
   const sesionCajaId =
@@ -2061,6 +2200,7 @@ function guardarCapturaZMaquina(ctx: OfflineRequestContext, now: string): Offlin
     fecha,
     numeroZ: numeroZDe(numeroCrudo),
     lecturaMaquina,
+    fiscalSerial: texto(cuerpo.fiscal_serial) ?? texto(cuerpo.fiscalSerial),
     totales: totalesZ(ctx.driver, sesionCajaId, lecturaMaquina),
     sesionCajaId,
     cajaId: lease.cajaId,
@@ -2101,6 +2241,7 @@ function guardarReporteZ(ctx: OfflineRequestContext, now: string): OfflineRespon
     fechaDeclarada ??
     texto(captura?.registro.fiscal_date) ??
     texto(captura?.capturaMaquina.fiscal_date) ??
+    fechaLocalDe(now) ??
     now.slice(0, 10);
   const numeroCrudo = cuerpo.z_number ?? cuerpo.zNumber;
   const numeroZ =
@@ -2124,6 +2265,7 @@ function guardarReporteZ(ctx: OfflineRequestContext, now: string): OfflineRespon
     fecha,
     numeroZ,
     lecturaMaquina: modo === "maquina_fiscal" ? maquina : null,
+    fiscalSerial,
     totales: totalesZ(ctx.driver, sesionCajaId, modo === "maquina_fiscal" ? maquina : null),
     sesionCajaId,
     cajaId: lease.cajaId,
@@ -2240,7 +2382,7 @@ function recapturarZ(ctx: OfflineRequestContext, now: string): OfflineResponse {
   const sesionCajaId =
     texto(cuerpo.sesion_caja_id) ?? texto(cuerpo.sesionCajaId) ?? lease.sesionCajaId;
   const fecha =
-    texto(cuerpo.fiscal_date) ?? texto(cuerpo.fiscalDate) ?? now.slice(0, 10);
+    texto(cuerpo.fiscal_date) ?? texto(cuerpo.fiscalDate) ?? fechaLocalDe(now) ?? now.slice(0, 10);
   const maquina = registro(
     cuerpo.maquina ?? cuerpo.lectura_maquina ?? cuerpo.lecturaMaquina,
   );
@@ -2267,6 +2409,11 @@ function recapturarZ(ctx: OfflineRequestContext, now: string): OfflineResponse {
     fecha,
     numeroZ,
     lecturaMaquina: modo === "maquina_fiscal" ? maquina : null,
+    fiscalSerial:
+      texto(cuerpo.fiscal_serial) ??
+      texto(cuerpo.fiscalSerial) ??
+      texto(maquina?.fiscal_serial) ??
+      texto(maquina?.fiscalSerial),
     totales: totalesZ(ctx.driver, sesionCajaId, modo === "maquina_fiscal" ? maquina : null),
     sesionCajaId,
     cajaId: lease.cajaId,

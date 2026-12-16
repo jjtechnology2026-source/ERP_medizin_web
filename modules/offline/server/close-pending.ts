@@ -25,7 +25,11 @@ export function closeSendUnconfirmed(res: ForwardResult): boolean {
     return true;
   }
 
-  return res.status >= 500 && res.status <= 599;
+  return (
+    res.status === 408 ||
+    res.status === 429 ||
+    (res.status >= 500 && res.status <= 599)
+  );
 }
 
 /** Turno del cierre: lo que venga en el body o el lease abierto en esta terminal. */

@@ -323,3 +323,11 @@ test("reintentar el cierre rearma la fila cierre que quedo en conflict (C2)", as
   assert.equal(JSON.parse(driver.get("SELECT payload_json AS p FROM outbox WHERE seq = ?", [item.seq]).p).conteo_fisico.ves, 100);
 });
 
+
+// S1/C2/S4: un 408 o 429 al enviar el cierre tampoco confirma la operacion: el
+// turno entra en CIERRE_PENDIENTE igual que con un 5xx o caida de red.
+test("un 408 o 429 al cerrar deja el cierre pendiente (C2, S4)", () => {
+  assert.equal(closeSendUnconfirmed({ ok: true, status: 408, body: {} }), true);
+  assert.equal(closeSendUnconfirmed({ ok: true, status: 429, body: {} }), true);
+});
+

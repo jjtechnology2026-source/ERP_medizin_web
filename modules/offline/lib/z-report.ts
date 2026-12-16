@@ -27,6 +27,8 @@ export interface ZPendingInput {
   sesionCajaId: string;
   cajaId: string;
   agenteId: string;
+  /** Serial de la maquina fiscal (maquina_fiscal); se preserva para el backend. */
+  fiscalSerial?: string | null;
 }
 
 export interface ZPendingValidation {
@@ -92,6 +94,10 @@ export function construirPayloadZ(input: ZPendingInput): {
     : null;
 
   const registro: Record<string, unknown> = {};
+  const serialMaquina =
+    typeof input.fiscalSerial === "string" && input.fiscalSerial.trim() !== ""
+      ? input.fiscalSerial.trim()
+      : "";
 
   if (numero !== null) {
     registro.z_number = numero;
@@ -102,10 +108,12 @@ export function construirPayloadZ(input: ZPendingInput): {
   }
 
   // POS80: el serial sintetico es el mismo que arma el fallback online
-  // (`farmacia-fecha-Nº Z`). La maquina fiscal no lo inventa: si no vino en la
-  // captura, el backend lo deriva de la captura/farmacia.
+  // (`farmacia-fecha-Nº Z`). La maquina fiscal usa el serial real si vino; si no,
+  // el backend lo deriva de la captura/farmacia.
   if (input.modo === "pos80" && farmacia !== "" && fecha !== "" && numero !== null) {
     registro.fiscal_serial = `${farmacia}-${fecha}-${numero}`;
+  } else if (input.modo === "maquina_fiscal" && serialMaquina !== "") {
+    registro.fiscal_serial = serialMaquina;
   }
 
   if (lectura !== null) {
@@ -124,6 +132,9 @@ export function construirPayloadZ(input: ZPendingInput): {
     capturaMaquina = { fiscal_date: fecha };
     if (numero !== null) {
       capturaMaquina.z_number_maquina = numero;
+    }
+    if (serialMaquina !== "") {
+      capturaMaquina.fiscal_serial = serialMaquina;
     }
     if (sesion !== "") {
       capturaMaquina.sesion_caja_id = sesion;

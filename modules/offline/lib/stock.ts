@@ -30,6 +30,8 @@ export interface SellGateInput {
    * No numerico (NaN/Infinity) significa SIN DATOS DE CATALOGO: no es "hay 0".
    */
   effectiveStock: number;
+  /** Unidades que pide la linea (por defecto 1). */
+  quantity?: number;
   /** La terminal esta operando sin red. */
   offline: boolean;
   /** El cajero ya confirmo explicitamente vender sin stock en esta linea. */
@@ -65,16 +67,24 @@ export interface SellGate {
  */
 export function sellGate(input: SellGateInput): SellGate {
   const stock = input.effectiveStock;
+  const quantity =
+    typeof input.quantity === "number" && Number.isFinite(input.quantity) && input.quantity > 0
+      ? input.quantity
+      : 1;
 
   if (!Number.isFinite(stock)) {
     return { allowed: false, requiresConfirmation: false, reason: "catalog_missing" };
   }
 
-  if (input.isControlled && stock < 1) {
+  // Controlado: no puede quedar stock negativo. Vender exactamente lo disponible
+  // (stock 1, cantidad 1) deja el lote en 0 y si esta permitido.
+  if (input.isControlled && stock < quantity) {
     return { allowed: false, requiresConfirmation: false, reason: "controlled_without_stock" };
   }
 
-  if (input.offline && stock <= 0) {
+  // Sin red: si la linea pide mas de lo disponible (incluye stock 0) exige
+  // confirmacion explicita; vender exactamente el stock disponible no exige.
+  if (input.offline && stock < quantity) {
     if (input.zeroConfirmed) {
       return { allowed: true, requiresConfirmation: false, reason: "ok" };
     }

@@ -144,10 +144,20 @@ export function createHttpTransport(
       return { status: "conflict", detail: `HTTP ${res.status} al confirmar la orden` };
     }
 
-    const raiz = esRegistro(res.body) ? res.body : {};
+    if (!esRegistro(res.body)) {
+      // 200 vacio, HTML de un portal cautivo o JSON truncado: el estado real no
+      // se sabe. Se reintenta, nunca se marca la venta en conflicto.
+      return { status: "pending", detail: "respuesta de confirmacion ilegible" };
+    }
+
+    const raiz = res.body;
     const cuerpo = esRegistro(raiz.data) && typeof raiz.saleStatus !== "string" ? raiz.data : raiz;
     const saleStatus = typeof cuerpo.saleStatus === "string" ? cuerpo.saleStatus : "";
     const reasonCode = typeof cuerpo.reasonCode === "string" ? cuerpo.reasonCode : undefined;
+
+    if (saleStatus.trim() === "") {
+      return { status: "pending", detail: "la confirmacion no trajo saleStatus" };
+    }
 
     if (saleStatus === "Pending") {
       return { status: "pending", detail: "el backend todavia esta procesando la orden" };
