@@ -57,7 +57,32 @@ export interface RunSyncOptions {
  * Sin token o sin lease no hace nada: el turno no tiene dueño y subir ventas
  * huerfanas es peor que esperar. Devuelve el resumen o `null` si no corrio.
  */
-export async function runOfflineSync(
+// Un solo ciclo en vuelo por base: el loop periodico y /offline/sync pueden
+// coincidir, y dos ciclos solapados rearmarian filas en vuelo y duplicarian POSTs.
+const inFlight = new WeakMap<object, Promise<SyncCycleSummary | null>>();
+
+export function runOfflineSync(
+  driver: SqlDriver,
+  options: RunSyncOptions,
+): Promise<SyncCycleSummary | null> {
+  const existente = inFlight.get(driver);
+
+  if (existente !== undefined) {
+    return existente;
+  }
+
+  const promesa = runOfflineSyncOnce(driver, options).finally(() => {
+    if (inFlight.get(driver) === promesa) {
+      inFlight.delete(driver);
+    }
+  });
+
+  inFlight.set(driver, promesa);
+
+  return promesa;
+}
+
+async function runOfflineSyncOnce(
   driver: SqlDriver,
   options: RunSyncOptions,
 ): Promise<SyncCycleSummary | null> {

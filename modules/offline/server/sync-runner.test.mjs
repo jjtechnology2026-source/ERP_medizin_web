@@ -308,3 +308,54 @@ test("un ciclo drenado deja el ultimo resumen y emite sync-result (D11, S21)", a
     cerrar();
   }
 });
+
+// S1/A6: el loop periodico y /offline/sync comparten el mismo ciclo en vuelo.
+// Dos llamadas concurrentes no pueden empujar la misma fila dos veces.
+test("dos ciclos concurrentes comparten el en vuelo y empujan una sola vez", async () => {
+  const { driver, cerrar } = await base();
+
+  try {
+    saveAgentToken(driver, "token-sync");
+    let inserts = 0;
+    let liberar;
+    const compuerta = new Promise((resolve) => {
+      liberar = resolve;
+    });
+    let avisoPrimero;
+    const primero = new Promise((resolve) => {
+      avisoPrimero = resolve;
+    });
+
+    const forwarder = {
+      async forward(req) {
+        if (req.url.startsWith("/admin/Orders/insertorder")) {
+          inserts += 1;
+          avisoPrimero();
+          await compuerta;
+          return { ok: true, status: 200, body: [{ id: "ORD-1" }] };
+        }
+
+        if (req.url.startsWith("/admin/Orders/por-cliente/")) {
+          return { ok: true, status: 200, body: { orderId: "ORD-1", saleStatus: "Completed" } };
+        }
+
+        return { ok: false, reason: "network", message: "sin red" };
+      },
+    };
+
+    const a = runOfflineSync(driver, { forwarder });
+    await primero;
+    const b = runOfflineSync(driver, { forwarder });
+    liberar();
+
+    const [resumenA, resumenB] = await Promise.all([a, b]);
+
+    assert.equal(inserts, 1);
+    assert.equal(resumenA.done, 1);
+    assert.deepEqual(resumenB, resumenA);
+    assert.equal(driver.get("SELECT state FROM outbox WHERE entity_id = 'ORD-1'").state, "done");
+  } finally {
+    resetSyncLoopForTests();
+    cerrar();
+  }
+});
