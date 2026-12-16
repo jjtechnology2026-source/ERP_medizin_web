@@ -1,7 +1,7 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
   "productName": "Mara POS",
-  "version": "1.0.13",
+  "version": "1.0.14",
   "identifier": "com.mara.pos",
   "build": {
     "frontendDist": "http://127.0.0.1:4319",
