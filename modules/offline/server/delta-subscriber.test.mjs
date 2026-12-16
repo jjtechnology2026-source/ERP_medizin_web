@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { openSqliteDriver } from "../lib/db/driver.ts";
 import { migrate } from "../lib/db/migrate.ts";
 import { effectiveStock } from "../lib/repos/catalog.ts";
-import { attachDeltaSubscriber } from "./delta-subscriber.ts";
+import { attachDeltaSubscriber, ensureDeltaSubscriber, stopDeltaSubscriber } from "./delta-subscriber.ts";
 
 // Regla S5 y casos E3, E4 de `odd/tasks/pos-offline-desktop.md`: el suscriptor
 // aplica el delta al cache local, ignora lo que no entiende y un broker caido
@@ -127,3 +127,42 @@ test("un error del broker no tira la caja y se puede cortar (E4)", async () => {
     cerrar();
   }
 });
+
+// S1/S22: abrir turno en otra farmacia tiene que resuscribir el topico nuevo, no
+// quedar pegado al primero.
+test("ensureDeltaSubscriber cambia de farmacia cortando el suscriptor anterior", async (t) => {
+  const { driver, cerrar } = await base();
+  const prevUrl = process.env.MQTT_URL;
+  process.env.MQTT_URL = "mqtt://127.0.0.1:1";
+  t.after(() => {
+    if (prevUrl === undefined) delete process.env.MQTT_URL;
+    else process.env.MQTT_URL = prevUrl;
+    stopDeltaSubscriber();
+  });
+
+  const arranques = [];
+  let detenido = false;
+  const starter = async (_driver, config) => {
+    arranques.push(config.pharmacyId);
+    return {
+      topic: `inventory/delta/${config.pharmacyId}`,
+      stop() {
+        detenido = true;
+      },
+      isConnected: () => false,
+    };
+  };
+
+  try {
+    assert.equal(await ensureDeltaSubscriber(driver, "F-1", starter), true);
+    assert.equal(await ensureDeltaSubscriber(driver, "F-1", starter), true);
+    assert.deepEqual(arranques, ["F-1"]);
+
+    assert.equal(await ensureDeltaSubscriber(driver, "F-2", starter), true);
+    assert.equal(detenido, true, "el suscriptor de F-1 se corta al cambiar de farmacia");
+    assert.deepEqual(arranques, ["F-1", "F-2"]);
+  } finally {
+    cerrar();
+  }
+});
+

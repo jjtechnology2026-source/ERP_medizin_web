@@ -112,32 +112,46 @@ export async function startDeltaSubscriber(
 }
 
 let current: DeltaSubscriber | null = null;
+let currentPharmacyId: string | null = null;
 
 /**
- * Arranca el suscriptor una sola vez por proceso. Sin `MQTT_URL` no hace nada:
- * la terminal funciona igual y el cache se refresca por HTTP.
+ * Arranca el suscriptor una sola vez por farmacia. Sin `MQTT_URL` no hace nada:
+ * la terminal funciona igual y el cache se refresca por HTTP. Si la terminal
+ * abre turno en otra farmacia, corta el suscriptor anterior y se suscribe al
+ * topico nuevo.
  */
 export async function ensureDeltaSubscriber(
   driver: SqlDriver,
   pharmacyId: string,
+  starter: (driver: SqlDriver, config: DeltaSubscriberConfig) => Promise<DeltaSubscriber> = startDeltaSubscriber,
 ): Promise<boolean> {
-  if (current !== null) return true;
+  const farmacia = typeof pharmacyId === "string" ? pharmacyId.trim() : "";
+
+  if (current !== null) {
+    if (farmacia !== "" && currentPharmacyId === farmacia) return true;
+    stopDeltaSubscriber();
+  }
+
+  if (farmacia === "") return false;
 
   const url = process.env.MQTT_URL;
 
-  if (!url || pharmacyId === "") return false;
+  if (!url) return false;
 
   try {
-    current = await startDeltaSubscriber(driver, {
+    current = await starter(driver, {
       url,
       username: process.env.MQTT_USERNAME,
       password: process.env.MQTT_PASSWORD,
-      pharmacyId,
+      pharmacyId: farmacia,
     });
+    currentPharmacyId = farmacia;
 
     return true;
   } catch {
     // Broker mal configurado o inalcanzable: no es un error de caja.
+    current = null;
+    currentPharmacyId = null;
     return false;
   }
 }
@@ -145,6 +159,7 @@ export async function ensureDeltaSubscriber(
 export function stopDeltaSubscriber(): void {
   current?.stop();
   current = null;
+  currentPharmacyId = null;
 }
 
 /** ¿El suscriptor MQTT de esta terminal esta conectado ahora mismo? (E4) */
