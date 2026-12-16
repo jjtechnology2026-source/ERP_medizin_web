@@ -571,6 +571,54 @@ fn request_update_gate(port: u16) -> Value {
     }
 }
 
+/// Marca de descarga de actualizacion en curso (F2). Si la app muere a mitad de
+/// la descarga (corte de luz, kill), el arranque siguiente la encuentra y
+/// reintenta cuando el portero lo permite (turno cerrado y cola vacia).
+const UPDATE_PENDING_FILE: &str = "update-pending.txt";
+
+fn marcar_descarga_pendiente(dir: &Path, version: &str) -> Result<(), String> {
+    std::fs::create_dir_all(dir)
+        .map_err(|error| format!("no se pudo crear {}: {error}", dir.display()))?;
+    std::fs::write(dir.join(UPDATE_PENDING_FILE), version.trim())
+        .map_err(|error| format!("no se pudo marcar la descarga pendiente: {error}"))
+}
+
+fn leer_descarga_pendiente(dir: &Path) -> Option<String> {
+    let texto = std::fs::read_to_string(dir.join(UPDATE_PENDING_FILE)).ok()?;
+    let version = texto.trim();
+    if version.is_empty() {
+        None
+    } else {
+        Some(version.to_string())
+    }
+}
+
+fn limpiar_descarga_pendiente(dir: &Path) {
+    let _ = std::fs::remove_file(dir.join(UPDATE_PENDING_FILE));
+}
+
+/// Compara dos versiones "X.Y.Z" componente a componente (descarta sufijos de
+/// pre-release/build tras '-' o '+'). "1.0.10" es MAYOR que "1.0.9".
+fn comparar_versiones(a: &str, b: &str) -> std::cmp::Ordering {
+    fn partes(v: &str) -> Vec<u64> {
+        v.trim()
+            .trim_start_matches('v')
+            .split(['-', '+'])
+            .next()
+            .unwrap_or("")
+            .split('.')
+            .map(|p| p.trim().parse::<u64>().unwrap_or(0))
+            .collect()
+    }
+
+    let mut pa = partes(a);
+    let mut pb = partes(b);
+    let largo = pa.len().max(pb.len());
+    pa.resize(largo, 0);
+    pb.resize(largo, 0);
+    pa.cmp(&pb)
+}
+
 /// Consulta el endpoint firmado del updater (F1, F5).
 ///
 /// Devuelve `available`, `up_to_date` o `unreachable`. Un fallo del endpoint o
@@ -649,6 +697,13 @@ async fn update_install(app: AppHandle) -> Result<Value, String> {
         return Ok(json!({ "installed": false, "deferred": false, "upToDate": true }));
     };
 
+    // F2: la marca queda escrita ANTES de descargar. Si la luz se corta a mitad
+    // de la descarga, el proximo arranque la ve y reintenta cuando el portero lo
+    // permite; el turno no se toca.
+    if let Ok(dir) = app.path().app_data_dir() {
+        let _ = marcar_descarga_pendiente(&dir, &update.version);
+    }
+
     update
         .download_and_install(|_chunk, _total| {}, || {})
         .await
@@ -710,7 +765,75 @@ fn arrancar_shell(app: &AppHandle) -> Result<(), String> {
         .fullscreen(false)
         .build()
         .map(|_| ())
-        .map_err(|error| format!("no se pudo abrir la ventana principal: {error}"))
+        .map_err(|error| format!("no se pudo abrir la ventana principal: {error}"))?;
+
+    // F2: si quedo una descarga de actualizacion a medias (corte de luz), se
+    // retoma en segundo plano respetando el portero (turno abierto / pendientes).
+    retomar_descarga_pendiente(app.clone());
+
+    Ok(())
+}
+
+/// Reanuda una descarga de actualizacion que quedo a medias (F2), en segundo
+/// plano: espera a que el portero permita instalar (sin turno abierto ni
+/// pendientes), reintenta la descarga y reinicia. El turno local no se toca.
+fn retomar_descarga_pendiente(app: AppHandle) {
+    let Ok(dir) = app.path().app_data_dir() else { return };
+
+    if leer_descarga_pendiente(&dir).is_none() {
+        return;
+    }
+
+    std::thread::spawn(move || loop {
+        let Ok(dir) = app.path().app_data_dir() else { return };
+        let Some(pendiente) = leer_descarga_pendiente(&dir) else { return };
+        let actual = app.package_info().version.to_string();
+
+        // La version nueva ya quedo instalada tras el reinicio: se limpia la marca.
+        if comparar_versiones(&actual, &pendiente) != std::cmp::Ordering::Less {
+            limpiar_descarga_pendiente(&dir);
+            return;
+        }
+
+        let Some(port) = sidecar_port(&app) else {
+            std::thread::sleep(Duration::from_secs(30));
+            continue;
+        };
+
+        let gate = request_update_gate(port);
+
+        if gate.get("allowed").and_then(Value::as_bool) == Some(true) {
+            let intento = tauri::async_runtime::block_on(async {
+                let updater = app.updater().map_err(|error| error.to_string())?;
+
+                match updater.check().await.map_err(|error| error.to_string())? {
+                    Some(update) => {
+                        let _ = marcar_descarga_pendiente(&dir, &update.version);
+                        update
+                            .download_and_install(|_chunk, _total| {}, || {})
+                            .await
+                            .map_err(|error| error.to_string())?;
+                        Ok::<bool, String>(true)
+                    }
+                    None => Ok::<bool, String>(false),
+                }
+            });
+
+            match intento {
+                Ok(true) => app.restart(),
+                Ok(false) => {
+                    limpiar_descarga_pendiente(&dir);
+                    return;
+                }
+                Err(error) => log_line(
+                    &app,
+                    &format!("AVISO: reintento de descarga de actualizacion fallo: {error}"),
+                ),
+            }
+        }
+
+        std::thread::sleep(Duration::from_secs(60));
+    });
 }
 
 pub fn run() {
@@ -743,6 +866,30 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn compara_versiones_numericamente() {
+        use std::cmp::Ordering;
+        assert_eq!(comparar_versiones("1.0.10", "1.0.9"), Ordering::Greater);
+        assert_eq!(comparar_versiones("1.0.9", "1.0.10"), Ordering::Less);
+        assert_eq!(comparar_versiones("1.0.11", "1.0.11"), Ordering::Equal);
+        assert_eq!(comparar_versiones("v1.2.0", "1.2"), Ordering::Equal);
+        assert_eq!(comparar_versiones("2.0.0-beta.1", "2.0.0"), Ordering::Equal);
+    }
+
+    #[test]
+    fn marca_de_descarga_pendiente_ida_y_vuelta() {
+        let dir = std::env::temp_dir().join(format!("mara-pos-f2-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+
+        assert_eq!(leer_descarga_pendiente(&dir), None);
+        marcar_descarga_pendiente(&dir, "1.0.12").expect("marca");
+        assert_eq!(leer_descarga_pendiente(&dir).as_deref(), Some("1.0.12"));
+        limpiar_descarga_pendiente(&dir);
+        assert_eq!(leer_descarga_pendiente(&dir), None);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn parsea_el_codigo_de_estado_http() {

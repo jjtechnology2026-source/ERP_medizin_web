@@ -7,23 +7,78 @@ pegar y el inventario de deudas con archivo, causa y criterio de cierre.
 
 ## PROMPT PARA LA SESIÓN NUEVA (copiar y pegar)
 
-> Estoy retomando el POS offline de Mara. Leé primero
-> `odd/tasks/pos-offline-desktop.md` (specs S1-S28, tareas T1-T33, matriz de 63
-> casos borde, sección **Entrega** con el corte en 10 PRs) y
-> `docs/pos-offline-operacion.md` (runbook). El diseño está en
-> `docs/planificacion-modo-offline-desktop.md`.
+> Estoy retomando el POS offline de Mara (web + escritorio, mismo código). Ésta es
+> la sesión de **caza de bugs potenciales** después de que la parte funcional y los
+> arreglos de escritorio quedaran cerrados.
 >
-> Estado: la rama `feat/pos-offline-desktop` (ERP, ~53 commits, ~330 tests
-> offline) y la rama `feat/pos-offline-backend` en el worktree
-> `/home/enzo/medizin/Backend-administrativo-worktrees/pos-offline` (7 commits)
-> están **sin pushear y sin PR**. La ronda de correcciones offline (T24-T33,
-> specs S21-S28) está cerrada; lo que queda es la lista de deudas de
-> `docs/handoff-pos-offline.md` (§ Deudas): cifrado en reposo (H3), superficies
-> de UI del aviso sanitario (E6), integración real contra SurrealDB (D6/C5) y
-> las decisiones de producto pendientes. Corré los tests con `TMPDIR=/var/tmp`
-> (el `/tmp` de la máquina se llena). No pushees ni abras PR sin que te lo pida.
-> Todo lo escrito se lee en español; los artefactos técnicos (código, commits)
-> van en inglés.
+> Leé primero `odd/tasks/pos-offline-desktop.md` (specs S1-S28, tareas T1-T33,
+> matriz de 63 casos borde, sección **Entrega**), `docs/pos-offline-operacion.md`
+> (runbook), `docs/handoff-pos-offline.md` (§ Deudas abiertas y notas de entorno)
+> y `AGENTS.md` (reglas del repo: web y escritorio son el mismo código; la
+> plataforma la decide el build; la web no se entera del modo offline).
+>
+> Estado: rama `feat/pos-offline-desktop` (ERP) con la feature completa + merge de
+> `origin/master`, pusheada a origin; `feat/pos-offline-backend` en el worktree
+> `/home/enzo/medizin/Backend-administrativo-worktrees/pos-offline` (7 commits),
+> también pusheada. Última versión publicada en R2: **1.0.12**
+> (`maraerp/desktop/`, mismo link del login). Hay una app de escritorio Linux
+> compilada localmente y un harness de pruebas que se describe abajo.
+>
+> **Qué buscar**: bugs potenciales de lógica en el sistema offline que todavía no
+> se hayan visto. Los chequeos en vivo ya cubrieron: login (online/offline/A1/A2),
+> lease firmado y vencido, tasa congelada y ajuste manual (API/MANUAL), compuertas
+> de venta (controlado stock 0, stock 0 con confirmación, crédito, traspaso,
+> descuento >10 % con PIN y bloqueo por 3 intentos), intención de venta (B2),
+> doble clic, degradación 5xx a cola, conflicto 409 → bandeja → Completar con PIN,
+> Sustituir producto con PIN, arqueo, Z en los tres orígenes (máquina fiscal con
+> captura, pos80, libro) y su orden antes del cierre, sincronización completa tras
+> reconectar, rearme de fila `syncing` tras corte, incidente `rejected_no_stock`
+> con conteo de lote, `CIERRE_PENDIENTE` y cierre sin red. Quedan por revisar
+> áreas como: concurrencia de requests locales, estados límite del outbox y de
+> la cola de Z, combinaciones de arqueo/cierre/Z, TTL del catálogo y refresco en
+> vivo, errores de red parciales (respuesta cortada, 429, 408), ventas con muchas
+> líneas/montos límite, doble abrir caja, PIN y lease en combinaciones raras,
+> recuperación de la base (corrupta/solo lectura) y todo lo que no esté
+> explícitamente cubierto por los tests.
+>
+> **Cómo probar en local (Linux)**: compilá el shell con
+> `cd src-tauri && npx tauri build --no-bundle` y ejecutalo con
+> `WEBKIT_DISABLE_COMPOSITING_MODE=1 src-tauri/target/release/mara-pos`. El shell
+> exporta al sidecar `NEXTAUTH_SECRET` (en `~/.local/share/com.mara.pos/nexauth-secret.txt`),
+> `NEXTAUTH_URL`, `NEXT_PUBLIC_API_URL` (`MARA_POS_API_URL` la pisa), `OFFLINE_DB_PATH`,
+> `MARA_POS_APP_VERSION` y `MARA_POS_LEASE_PUBKEY`. Para probar el sidecar sin la
+> ventana: `cd src-tauri/sidecar && PORT=<p> HOSTNAME=127.0.0.1 NODE_ENV=production
+> NEXT_PUBLIC_BUILD_TARGET=desktop OFFLINE_DB_PATH=/var/tmp/<x>/pos.db
+> NEXTAUTH_SECRET=<32+> NEXTAUTH_URL=http://127.0.0.1:<p>
+> NEXT_PUBLIC_API_URL=https://medizins.com MARA_POS_API_URL=<backend> node --experimental-sqlite server.js`.
+> El camino de pruebas que funcionó: un backend simulado en Node que firma leases
+> ed25519 (formato de `modules/offline/server/lease-verify.ts`: clave cruda de 32
+> bytes base64 y `signature: "ed25519:" + base64`), emite verificador PBKDF2
+> (`pbkdf2-sha256$210000$salt$hash`) y responde `insertorder`, `por-cliente`,
+> `medications/cursor`, `Rate` (GET y POST), `z-reports`, `arqueos`, `cierre`;
+> sesión mintada con `next-auth/jwt` `encode` usando el secreto del sidecar y la
+> cookie `next-auth.session-token` (en escritorio la cookie NO es `Secure`).
+> Ojo con el backoff del outbox: para forzar reintentos reseteá
+> `outbox.next_attempt_at = NULL`.
+>
+> **Tests**: `TMPDIR=/var/tmp node --experimental-sqlite --experimental-strip-types
+> --test modules/offline/lib/*.test.mjs modules/offline/lib/db/*.test.mjs
+> modules/offline/lib/repos/*.test.mjs modules/offline/lib/outbox/*.test.mjs
+> modules/offline/lib/sync/*.test.mjs modules/offline/server/*.test.mjs` (540
+> tests) y `TMPDIR=/var/tmp npx tsc --noEmit`. La suite de la app
+> (`test/*.test.mjs`) tiene 9 archivos que necesitan
+> `--import ./test/register-loader.mjs` (como en package.json). Rust:
+> `cd src-tauri && cargo test --lib` (11). Backend:
+> `CARGO_TARGET_DIR=/var/tmp/pos-offline-target cargo test -p accountant` etc.
+>
+> Si encontrás un bug: arreglo mínimo + test que falle antes y pase después +
+> commit en inglés + `scripts/release-desktop.sh <version> --allow-dirty` (con las
+> credenciales R2 del entorno; la clave de firma está en
+> `/var/tmp/mara-updater-signer`, y hay que pasarla a `~/.tauri/mara.key`).
+> No pushees a `master` ni abras PR sin que te lo pida. Todo lo escrito se lee en
+> español; los artefactos técnicos (código, commits) van en inglés. Deudas
+> abiertas: H3 (cifrado en reposo), C7 (estado local de aprobación de supervisor),
+> D6/C5 (integración real SurrealDB), D9 (correlativos fiscales), MQTT por entorno.
 
 ---
 
@@ -31,7 +86,7 @@ pegar y el inventario de deudas con archivo, causa y criterio de cierre.
 
 | Dónde | Rama | Commits | Verificación |
 | --- | --- | --- | --- |
-| `~/medizin/ERP_medizin_web` | `feat/pos-offline-desktop` | ~53 | suite offline completa + `tsc` limpio; `next build` desktop OK |
+| `~/medizin/ERP_medizin_web` | `feat/pos-offline-desktop` (pusheada) | ~90 | suite offline 540/540 + `tsc` limpio; Rust 11/11; web build y desktop build OK; **Mara POS 1.0.12** publicada en R2 |
 | `~/medizin/Backend-administrativo-worktrees/pos-offline` | `feat/pos-offline-backend` | 7 | `orders_actions` 562, `medications_agent` 85, `accountant` lease 6, `agent` 21, `role_guard` 20 |
 | Mismo repo, worktree | — | — | `cargo-xwin` disponible en la máquina |
 
@@ -214,6 +269,16 @@ en `agent_cache.pin_hash` al emitir el lease y `clearLease` no lo borra
 intentos/5 minutos y la auditoría en `pin_attempt` no cambian. La autorización
 por un supervisor distinto presente en la terminal queda como extensión futura,
 no como deuda abierta.
+
+#### F2 — Reanudación de la descarga del update — RESUELTA
+
+`update_install` escribe `update-pending.txt` en `app_data_dir` ANTES de
+`download_and_install`. Si la app muere a mitad de la descarga (corte de luz,
+kill), `retomar_descarga_pendiente` (hilo de fondo al arrancar) ve la marca y
+reintenta en bucle: espera a que el portero permita instalar (sin turno abierto
+ni pendientes), vuelve a chequear y descarga, y reinicia. Cuando la versión
+instalada ya alcanza la marcada, limpia la marca. El turno local no se toca
+(SQLite WAL). `cargo test --lib` cubre la comparación de versiones y la marca.
 
 #### C7 — Estado local de aprobación de supervisor pendiente
 La aprobación de cierre por supervisor exige internet; sin red el estado queda
