@@ -1348,7 +1348,45 @@ function sustituirEnBandeja(ctx: OfflineRequestContext, now: string): OfflineRes
  * POS no lo puede conocer de antemano. Con el id se lee el detalle (lineas,
  * pagos) para armar el DTO exacto de `POST /admin/notas-credito`.
  */
+// Claves de devolucion con la nota de credito en vuelo en ESTE proceso: una
+// segunda llamada simultanea responde "ya encolada" mientras la primera hace el
+// POST, pero una reserva blocked huerfana (proceso caido) si se reintenta.
+const devolucionesEnVuelo = new Set<string>();
+
 async function anularConDevolucion(
+  ctx: OfflineRequestContext,
+  now: string,
+): Promise<OfflineResponse> {
+  const cuerpo = registro(primerElemento(ctx.body));
+  const orderId = cuerpo === null ? null : texto(cuerpo.orderId ?? cuerpo.order_id);
+  const clave = orderId === null ? null : `devolucion:${orderId}`;
+
+  if (clave !== null && devolucionesEnVuelo.has(clave)) {
+    const fila = ctx.driver.get<{ seq: number }>(
+      "SELECT seq FROM outbox WHERE idempotency_key = ?",
+      [clave],
+    );
+
+    return respuestaDeSalida(200, {
+      data: { orderId, outboxSeq: fila?.seq ?? 0, alreadyRequested: true },
+      message: "La devolución ya estaba encolada",
+    });
+  }
+
+  if (clave !== null) {
+    devolucionesEnVuelo.add(clave);
+  }
+
+  try {
+    return await anularConDevolucionEnCurso(ctx, now);
+  } finally {
+    if (clave !== null) {
+      devolucionesEnVuelo.delete(clave);
+    }
+  }
+}
+
+async function anularConDevolucionEnCurso(
   ctx: OfflineRequestContext,
   now: string,
 ): Promise<OfflineResponse> {
@@ -1375,12 +1413,14 @@ async function anularConDevolucion(
   // `refunded`; un reintento del mismo clic tiene que seguir siendo idempotente
   // y devolver la devolucion ya encolada, no un 409 de "estado actual refunded".
   const clave = `devolucion:${orderId}`;
-  const yaEncolada = ctx.driver.get<{ seq: number }>(
-    "SELECT seq FROM outbox WHERE idempotency_key = ?",
+  const yaEncolada = ctx.driver.get<{ seq: number; state: string }>(
+    "SELECT seq, state FROM outbox WHERE idempotency_key = ?",
     [clave],
   );
 
-  if (yaEncolada !== undefined) {
+  // Una reserva `blocked` que sobrevivio a un corte durante el POST no es una
+  // devolucion encolada: hay que retomar el POST con su mismo numero_control.
+  if (yaEncolada !== undefined && yaEncolada.state !== "blocked") {
     return respuestaDeSalida(200, {
       data: { orderId, outboxSeq: yaEncolada.seq, alreadyRequested: true },
       message: "La devolución ya estaba encolada",
@@ -1536,13 +1576,13 @@ async function anularConDevolucion(
   // Nace en `blocked` para que un ciclo de sincronizacion no empuje la devolucion
   // antes de que exista la nota de credito; se suelta al aceptarla el backend.
   const reserva = ctx.driver.transaction(() => {
-    const existente = ctx.driver.get<{ seq: number }>(
-      "SELECT seq FROM outbox WHERE idempotency_key = ?",
+    const existente = ctx.driver.get<{ seq: number; state: string }>(
+      "SELECT seq, state FROM outbox WHERE idempotency_key = ?",
       [clave],
     );
 
     if (existente !== undefined) {
-      return { seq: existente.seq, nueva: false };
+      return { seq: existente.seq, nueva: existente.state === "blocked" };
     }
 
     const fila = enqueue(ctx.driver, {

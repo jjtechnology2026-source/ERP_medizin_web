@@ -2342,3 +2342,34 @@ test("un producto fuera del catalogo local bloquea con CATALOG_MISSING (D8)", as
   assert.deepEqual(estadoBase(driver), antes);
 });
 
+
+// S1/S8: si el proceso muere durante el POST de la nota de credito, la reserva
+// queda en blocked. El reintento de Anular tiene que retomar el POST con el
+// mismo numero_control en vez de responder "ya encolada" y dejar el turno trabado.
+test("una reserva blocked tras un corte se reintenta en vez de quedar trabada (S1)", async (t) => {
+  const driver = await openBaseDePrueba(t, "dispatch-tray-anular-blocked");
+  await ventaEnConflicto(driver, { numeroControlInterno: "001-001", serieFiscal: "SER-1" });
+  driver.run(
+    `INSERT INTO outbox (kind, entity_id, payload_json, idempotency_key, state, attempts, created_at)
+     VALUES ('transaccion', 'devolucion:ORD-0001', '{}', 'devolucion:ORD-0001', 'blocked', 0, ?)`,
+    [NOW],
+  );
+  const forwarder = forwarderAnulacion((req) => {
+    assert.equal(req.data.numero_control, "NC-ORD-0001");
+    return ok({ success: true, data: { id: "NC-1" } }, 201);
+  });
+
+  const res = await handleOfflineRequest(
+    pedido(driver, { path: TRAY_REFUND_PATH, body: { orderId: "ORD-0001", pin: PIN }, forwarder }),
+  );
+
+  assert.equal(res.status, 200);
+  assert.equal(res.body.data.alreadyRequested, false);
+  assert.equal(forwarder.calls.filter((call) => call.method === "POST").length, 1);
+  assert.equal(
+    driver.get("SELECT state FROM outbox WHERE idempotency_key = 'devolucion:ORD-0001'").state,
+    "pending",
+  );
+  assert.equal(getLocalOrder(driver, "ORD-0001").status, "refunded");
+});
+
