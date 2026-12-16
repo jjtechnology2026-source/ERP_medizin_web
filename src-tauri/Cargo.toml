@@ -1,6 +1,6 @@
 [package]
 name = "mara-pos"
-version = "1.0.12"
+version = "1.0.13"
 description = "Mara POS desktop shell: Tauri v2 + sidecar Next standalone"
 authors = ["Mara POS"]
 license = ""

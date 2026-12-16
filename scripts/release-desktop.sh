@@ -84,14 +84,20 @@ command -v git  >/dev/null || die "falta git"
 
 [ -f "$CONF" ] || die "no existe $CONF: primero hay que crear el shell de escritorio (T11 de odd/tasks/pos-offline-desktop.md)"
 
-# Credenciales: se cargan sin eco y sin imprimir valores.
-if [ -f "$ENV_FILE" ]; then
-  set -a
-  # shellcheck disable=SC1090
-  . "$ENV_FILE" >/dev/null 2>&1
-  set +a
-else
-  warn "no hay $ENV_FILE en la raiz: se usan las variables del entorno"
+# Credenciales: se cargan sin eco y sin imprimir valores. Se leen .env y
+# .env.local (mismo orden que Next: lo local pisa lo versionado por ambiente).
+CARGO_ALGUN_ENV=false
+for env_candidate in "$ENV_FILE" ".env.local"; do
+  if [ -f "$env_candidate" ]; then
+    CARGO_ALGUN_ENV=true
+    set -a
+    # shellcheck disable=SC1090
+    . "$env_candidate" >/dev/null 2>&1
+    set +a
+  fi
+done
+if [ "$CARGO_ALGUN_ENV" = false ]; then
+  warn "no hay $ENV_FILE ni .env.local en la raiz: se usan las variables del entorno"
 fi
 
 MISSING=()
