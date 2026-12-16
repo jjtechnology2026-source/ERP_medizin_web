@@ -277,40 +277,52 @@ test("una venta sin turno abierto no se guarda (A1, A4)", async (t) => {
 });
 
 // D8: la linea se ata al producto del cache (producto + lote reales) para que el
-// stock efectivo hable del mismo libro. Si el codigo no esta en el cache, se usa
-// el codigo normalizado y la venta no se pierde.
-test("las lineas se resuelven contra el cache y caen al codigo de barras (D8)", async (t) => {
+// stock efectivo hable del mismo libro. Un codigo que no esta en el cache no se
+// agrega a ciegas: se rechaza pidiendo busqueda/refresco.
+test("las lineas se resuelven contra el cache y rechazan el codigo sin catalogo (D8)", async (t) => {
   const driver = await openBaseDePrueba(t, "dispatch-lineas");
   upsertProducts(driver, [producto("prod-1", "7590001", "L1", 10), producto("prod-1", "7590001", "L2", 4)]);
 
-  const res = await handleOfflineRequest(
+  const conCache = await handleOfflineRequest(
     pedido(driver, {
       path: "/admin/Orders/insertorder",
       params: { sesion_caja_id: "ses-1" },
       body: [
         modeloOrden({
-          // La línea sin cache tiene stock efectivo 0 (D8/E1): se confirma explícitamente.
-          confirmStockZero: true,
           medications: [
             // Con lote: se ata al lote del cache.
             { barCode: "7590001", name: "Amoxicilina 500 mg", price: 6.17, quantity: 1, lote: "L2" },
-            // Sin cache: cae al codigo de barras normalizado.
-            { barCode: " 7590002 ", name: "Producto suelto", price: 3.5, quantity: 1 },
           ],
-          totalreal: 9.67,
+          totalreal: 6.17,
         }),
       ],
     }),
   );
 
-  assert.equal(res.status, 201);
+  assert.equal(conCache.status, 201);
   const lineas = driver
     .all("SELECT product_id AS productId, lote FROM order_item_local ORDER BY product_id ASC, lote ASC")
     .map((fila) => ({ ...fila }));
-  assert.deepEqual(lineas, [
-    { productId: "7590002", lote: "" },
-    { productId: "prod-1", lote: "L2" },
-  ]);
+  assert.deepEqual(lineas, [{ productId: "prod-1", lote: "L2" }]);
+
+  const sinCache = await handleOfflineRequest(
+    pedido(driver, {
+      path: "/admin/Orders/insertorder",
+      params: { sesion_caja_id: "ses-1" },
+      body: [
+        modeloOrden({
+          id: "ORD-SIN-CACHE",
+          confirmStockZero: true,
+          medications: [{ barCode: " 7590002 ", name: "Producto suelto", price: 3.5, quantity: 1 }],
+          totalreal: 3.5,
+        }),
+      ],
+    }),
+  );
+
+  assert.equal(sinCache.status, 409);
+  assert.equal(sinCache.body.code, "CATALOG_MISSING");
+  assert.equal(driver.get("SELECT count(*) AS total FROM order_local WHERE id = 'ORD-SIN-CACHE'").total, 0);
 });
 
 /* ------------------------------------------------------------------ */
@@ -2298,5 +2310,35 @@ test("los pagos dollars y divisaElectronica sin currency se registran en USD (S1
     { metodo: "divisaElectronica", moneda: "USD", montoOriginal: 400, montoVes: 14600 },
     { metodo: "dollars", moneda: "USD", montoOriginal: 600, montoVes: 21900 },
   ]);
+});
+
+
+// D8: un producto que no esta en el catalogo local no se vende a ciegas. Aunque
+// el cajero confirme venta sin stock, la compuerta tiene que decir CATALOG_MISSING
+// y no dejar orden, ni stock, ni caja, ni outbox.
+test("un producto fuera del catalogo local bloquea con CATALOG_MISSING (D8)", async (t) => {
+  const driver = await openBaseDePrueba(t, "dispatch-catalogo-missing");
+  upsertProducts(driver, [producto("prod-1", "7590001", "L1", 10)]);
+  const antes = estadoBase(driver);
+
+  const res = await handleOfflineRequest(
+    pedido(driver, {
+      path: "/admin/Orders/insertorder",
+      params: { sesion_caja_id: "ses-1" },
+      body: cuerpoVenta({
+        id: "ORD-D8",
+        totalreal: 5,
+        totalsystem: 5,
+        confirmStockZero: true,
+        medications: [{ productId: "P-FANTASMA", name: "Fantasma", price: 5, quantity: 1, lote: "L1" }],
+        payments: [{ method: "cash", amount: 5, currency: "VES" }],
+      }),
+    }),
+  );
+
+  assert.equal(res.status, 409);
+  assert.equal(res.body.code, "CATALOG_MISSING");
+  assert.equal(res.body.productId, "P-FANTASMA");
+  assert.deepEqual(estadoBase(driver), antes);
 });
 

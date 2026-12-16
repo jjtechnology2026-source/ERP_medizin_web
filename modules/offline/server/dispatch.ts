@@ -838,7 +838,10 @@ function evaluarCompuertasVenta(
   for (const linea of lineas) {
     const filas = findByProductId(ctx.driver, linea.productId);
     const isControlled = filas.some((fila) => fila.controlled === true);
-    const stock = effectiveStock(ctx.driver, linea.productId, linea.lote);
+    // D8: sin fila en product_cache no es "hay 0", es "no se": NaN hace que
+    // sellGate devuelva catalog_missing y la venta se rechace antes de escribir.
+    const stock =
+      filas.length === 0 ? Number.NaN : effectiveStock(ctx.driver, linea.productId, linea.lote);
     const gate = sellGate({
       isControlled,
       effectiveStock: stock,
