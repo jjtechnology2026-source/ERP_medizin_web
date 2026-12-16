@@ -131,18 +131,19 @@ test("3 PIN incorrectos bloquean 5 minutos y el bloqueo informa los minutos rest
   const { driver } = await baseDePrueba(t, "pin-bloqueo");
   cachearAgente(driver);
 
-  const primero = requireOfflinePin(driver, AGENT, "0000", T0);
+  const M0 = 1_000_000;
+  const primero = requireOfflinePin(driver, AGENT, "0000", T0, M0);
   assert.equal(primero.ok, false);
   assert.equal(primero.code, "PIN_INVALID");
   assert.equal(primero.attemptsLeft, 2);
   assert.match(primero.message, /2/);
 
-  const segundo = requireOfflinePin(driver, AGENT, "0000", T0);
+  const segundo = requireOfflinePin(driver, AGENT, "0000", T0, M0);
   assert.equal(segundo.ok, false);
   assert.equal(segundo.code, "PIN_INVALID");
   assert.equal(segundo.attemptsLeft, 1);
 
-  const tercero = requireOfflinePin(driver, AGENT, "0000", T0);
+  const tercero = requireOfflinePin(driver, AGENT, "0000", T0, M0);
   assert.equal(tercero.ok, false);
   assert.equal(tercero.code, "PIN_LOCKED");
   assert.equal(tercero.remainingMinutes, PIN_LOCK_MINUTES);
@@ -150,7 +151,7 @@ test("3 PIN incorrectos bloquean 5 minutos y el bloqueo informa los minutos rest
   assert.match(tercero.message, /5/);
 
   // Durante el bloqueo ni el PIN correcto pasa.
-  const durante = requireOfflinePin(driver, AGENT, PIN, masMinutos(T0, 2));
+  const durante = requireOfflinePin(driver, AGENT, PIN, masMinutos(T0, 2), M0 + 2 * 60_000);
   assert.equal(durante.ok, false);
   assert.equal(durante.code, "PIN_LOCKED");
   assert.equal(durante.remainingMinutes, 3);
@@ -168,8 +169,14 @@ test("3 PIN incorrectos bloquean 5 minutos y el bloqueo informa los minutos rest
     ],
   );
 
-  // Cumplidos los 5 minutos, el PIN correcto vuelve a autorizar.
-  const despues = requireOfflinePin(driver, AGENT, PIN, masMinutos(T0, PIN_LOCK_MINUTES + 1));
+  // Cumplidos los 5 minutos (en ambos relojes), el PIN correcto vuelve a autorizar.
+  const despues = requireOfflinePin(
+    driver,
+    AGENT,
+    PIN,
+    masMinutos(T0, PIN_LOCK_MINUTES + 1),
+    M0 + (PIN_LOCK_MINUTES + 1) * 60_000,
+  );
   assert.equal(despues.ok, true);
   assert.equal(despues.code, "ok");
   assert.equal(listPinAttempts(driver, AGENT).length, 5);
@@ -322,14 +329,15 @@ test("tras cerrar la sesión el PIN incorrecto sigue bloqueando y el bloqueo sob
   saveLease(driver, leaseDelAgente());
   clearLease(driver);
 
-  assert.equal(requireOfflinePin(driver, AGENT, "0000", T0).code, "PIN_INVALID");
-  assert.equal(requireOfflinePin(driver, AGENT, "0000", T0).code, "PIN_INVALID");
-  assert.equal(requireOfflinePin(driver, AGENT, "0000", T0).code, "PIN_LOCKED");
+  const M0 = 3_000_000;
+  assert.equal(requireOfflinePin(driver, AGENT, "0000", T0, M0).code, "PIN_INVALID");
+  assert.equal(requireOfflinePin(driver, AGENT, "0000", T0, M0).code, "PIN_INVALID");
+  assert.equal(requireOfflinePin(driver, AGENT, "0000", T0, M0).code, "PIN_LOCKED");
 
   // Volver a limpiar la licencia no borra el bloqueo ni el verificador.
   clearLease(driver);
 
-  const durante = requireOfflinePin(driver, AGENT, PIN, masMinutos(T0, 1));
+  const durante = requireOfflinePin(driver, AGENT, PIN, masMinutos(T0, 1), M0 + 60_000);
   assert.equal(durante.ok, false);
   assert.equal(durante.code, "PIN_LOCKED");
   assert.equal(durante.remainingMinutes, 4);
@@ -346,15 +354,56 @@ test("tras cerrar la sesión el PIN incorrecto sigue bloqueando y el bloqueo sob
   });
   migrate(segunda);
 
-  const trasReinicio = requireOfflinePin(segunda, AGENT, PIN, masMinutos(T0, 1));
+  const trasReinicio = requireOfflinePin(segunda, AGENT, PIN, masMinutos(T0, 1), M0 + 60_000);
   assert.equal(trasReinicio.ok, false);
   assert.equal(trasReinicio.code, "PIN_LOCKED");
   assert.equal(trasReinicio.remainingMinutes, 4);
   assert.equal(listPinAttempts(segunda, AGENT).length, 5);
 
   // Cumplido el bloqueo, el mismo agente vuelve a autorizar aunque no haya lease.
-  const despues = requireOfflinePin(segunda, AGENT, PIN, masMinutos(T0, PIN_LOCK_MINUTES + 1));
+  const despues = requireOfflinePin(
+    segunda,
+    AGENT,
+    PIN,
+    masMinutos(T0, PIN_LOCK_MINUTES + 1),
+    M0 + (PIN_LOCK_MINUTES + 1) * 60_000,
+  );
   assert.equal(despues.ok, true);
   assert.equal(isSupervisorApproval(despues.approval), true);
   assert.equal(listPinAttempts(segunda, AGENT).length, 6);
 });
+
+// H5/S1: adelantar el reloj de pared no puede vencer el bloqueo de 5 minutos.
+// El uptime monotono sigue midiendo el tiempo real aunque la hora salte.
+test("adelantar el reloj de pared no saltea el bloqueo de PIN (H5)", async (t) => {
+  const { driver } = await baseDePrueba(t, "pin-reloj-adelante");
+  cachearAgente(driver);
+  const M0 = 2_000_000;
+
+  assert.equal(requireOfflinePin(driver, AGENT, "0000", T0, M0).code, "PIN_INVALID");
+  assert.equal(requireOfflinePin(driver, AGENT, "0000", T0, M0).code, "PIN_INVALID");
+  assert.equal(requireOfflinePin(driver, AGENT, "0000", T0, M0).code, "PIN_LOCKED");
+
+  // El atacante salta el reloj 6 minutos (el monotono no avanzo).
+  const saltado = requireOfflinePin(
+    driver,
+    AGENT,
+    PIN,
+    masMinutos(T0, PIN_LOCK_MINUTES + 1),
+    M0,
+  );
+  assert.equal(saltado.ok, false);
+  assert.equal(saltado.code, "PIN_LOCKED");
+  assert.equal(saltado.remainingMinutes, PIN_LOCK_MINUTES);
+
+  // Pasados de verdad los 5 minutos (uptime monotono), recien ahi autoriza.
+  const real = requireOfflinePin(
+    driver,
+    AGENT,
+    PIN,
+    masMinutos(T0, PIN_LOCK_MINUTES + 1),
+    M0 + (PIN_LOCK_MINUTES + 1) * 60_000,
+  );
+  assert.equal(real.ok, true);
+});
+

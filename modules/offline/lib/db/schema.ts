@@ -330,4 +330,12 @@ ALTER TABLE product_cache ADD COLUMN vencimiento TEXT;
 ALTER TABLE order_local ADD COLUMN expired_lot INTEGER NOT NULL DEFAULT 0;
 `,
   },
+  {
+    version: 9,
+    name: "bloqueo-pin-monotono",
+    // H5/S18: el bloqueo de PIN se mide tambien con el uptime monotono del
+    // sistema (inmune a adelantar el reloj de pared), para que un salto de hora
+    // no venza los 5 minutos de bloqueo ni permita fuerza bruta.
+    sql: "ALTER TABLE pin_attempt ADD COLUMN locked_uptime_ms INTEGER;",
+  },
 ];

@@ -18,6 +18,7 @@
 //   propio mensaje explícito y nunca se autoriza en silencio.
 // - Cada intento se audita en `pin_attempt`.
 
+import { uptime } from "node:os";
 import type { SqlDriver } from "./db/driver.ts";
 import { parsePinVerifier, verifyPinAgainstVerifier } from "./pin-verifier.ts";
 import { loadAgent } from "./repos/agent-cache.ts";
@@ -101,11 +102,17 @@ export function isSupervisorApproval(value: unknown): value is SupervisorApprova
  * ruta/local que llama es lo que permite respuestas explícitas y distintas. El
  * verificador cacheado sigue disponible aunque no haya lease vigente.
  */
+/** Reloj monotono del sistema (ms desde el arranque), inmune al reloj de pared. */
+export function monotonicNowMs(): number {
+  return Math.floor(uptime() * 1000);
+}
+
 export function requireOfflinePin(
   driver: SqlDriver,
   agentId: string,
   pin: string | null | undefined,
   nowIso: string,
+  monotonicMs: number = monotonicNowMs(),
 ): PinCheckResult {
   const nowMs = Date.parse(nowIso);
 
@@ -120,10 +127,34 @@ export function requireOfflinePin(
   let failedStreak = ultimo?.failedStreak ?? 0;
   let lockedUntil = ultimo?.lockedUntil ?? null;
   const lockedMs = lockedUntil === null ? null : Date.parse(lockedUntil);
+  const lockedUptimeMs =
+    typeof ultimo?.lockedUptimeMs === "number" && Number.isFinite(ultimo.lockedUptimeMs)
+      ? ultimo.lockedUptimeMs
+      : null;
+  const monoValido = Number.isFinite(monotonicMs);
+
+  // H5: el bloqueo se mide con los dos relojes. El de pared da los minutos que
+  // ve el cajero; el uptime monotono impide que adelantar la hora del equipo
+  // venza los 5 minutos. Si el equipo se reinicio (uptime menor) el monotono no
+  // es comparable y manda el reloj de pared.
+  const wallActive = lockedMs !== null && Number.isFinite(lockedMs) && lockedMs > nowMs;
+  const monoComparable = monoValido && lockedUptimeMs !== null && monotonicMs >= lockedUptimeMs;
+  const monoElapsed = monoComparable ? monotonicMs - lockedUptimeMs : null;
+  const monoActive = monoElapsed !== null && monoElapsed < PIN_LOCK_MS;
+  const lockedMsRestante =
+    lockedMs !== null && Number.isFinite(lockedMs) && lockedMs > nowMs ? lockedMs - nowMs : null;
+  const monoMsRestante =
+    monoElapsed !== null && monoElapsed < PIN_LOCK_MS ? PIN_LOCK_MS - monoElapsed : null;
 
   // 1. Bloqueo vigente: ni siquiera el PIN correcto pasa.
-  if (lockedMs !== null && Number.isFinite(lockedMs) && lockedMs > nowMs) {
-    const remainingMinutes = Math.max(1, Math.ceil((lockedMs - nowMs) / 60_000));
+  if (wallActive || monoActive) {
+    const restantes = [lockedMsRestante, monoMsRestante].filter(
+      (valor): valor is number => valor !== null && valor > 0,
+    );
+    const remainingMinutes =
+      restantes.length === 0
+        ? 1
+        : Math.max(1, Math.ceil(Math.min(...restantes) / 60_000));
 
     recordPinAttempt(driver, {
       agentId,
@@ -131,6 +162,7 @@ export function requireOfflinePin(
       result: "locked",
       failedStreak,
       lockedUntil,
+      lockedUptimeMs,
     });
 
     return {
@@ -143,7 +175,7 @@ export function requireOfflinePin(
   }
 
   // 2. El bloqueo venció: la racha arranca de cero para los intentos nuevos.
-  if (lockedMs !== null) {
+  if (lockedMs !== null || lockedUptimeMs !== null) {
     failedStreak = 0;
     lockedUntil = null;
   }
@@ -204,6 +236,7 @@ export function requireOfflinePin(
 
   if (failedStreak >= MAX_PIN_ATTEMPTS) {
     lockedUntil = new Date(nowMs + PIN_LOCK_MS).toISOString();
+    const lockedAtMonotonic = monoValido ? Math.floor(monotonicMs) : null;
 
     recordPinAttempt(driver, {
       agentId,
@@ -211,6 +244,7 @@ export function requireOfflinePin(
       result: "locked",
       failedStreak,
       lockedUntil,
+      lockedUptimeMs: lockedAtMonotonic,
     });
 
     return {

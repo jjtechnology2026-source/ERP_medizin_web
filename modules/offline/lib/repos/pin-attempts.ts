@@ -15,6 +15,8 @@ export interface PinAttemptInput {
   result: PinAttemptResult;
   failedStreak: number;
   lockedUntil: string | null;
+  /** Uptime monotono (ms) al momento de bloquear; inmune al reloj de pared. */
+  lockedUptimeMs?: number | null;
 }
 
 export interface PinAttemptRecord {
@@ -24,6 +26,7 @@ export interface PinAttemptRecord {
   result: PinAttemptResult;
   failedStreak: number;
   lockedUntil: string | null;
+  lockedUptimeMs: number | null;
 }
 
 const SELECT_COLUMNS = `
@@ -32,20 +35,22 @@ const SELECT_COLUMNS = `
   at,
   result,
   failed_streak AS failedStreak,
-  locked_until AS lockedUntil
+  locked_until AS lockedUntil,
+  locked_uptime_ms AS lockedUptimeMs
 `;
 
 /** Registra un intento. Nunca se borra: la auditoría queda consultable. */
 export function recordPinAttempt(driver: SqlDriver, input: PinAttemptInput): void {
   driver.run(
-    `INSERT INTO pin_attempt (agent_id, at, result, failed_streak, locked_until)
-     VALUES (?, ?, ?, ?, ?)`,
+    `INSERT INTO pin_attempt (agent_id, at, result, failed_streak, locked_until, locked_uptime_ms)
+     VALUES (?, ?, ?, ?, ?, ?)`,
     [
       input.agentId,
       input.at,
       input.result,
       input.failedStreak,
       input.lockedUntil,
+      input.lockedUptimeMs ?? null,
     ],
   );
 }
