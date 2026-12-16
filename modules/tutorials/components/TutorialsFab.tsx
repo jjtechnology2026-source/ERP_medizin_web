@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { HiOutlineQuestionMarkCircle, HiOutlineSearch, HiOutlineX } from "react-icons/hi";
 import ModalWrapper from "@/components/shared/modals/ModalWrapper";
 import { useTutorials } from "../hooks/useTutorials";
@@ -24,11 +24,112 @@ function embedUrl(tutorial: Tutorial): string | null {
   return `https://www.youtube-nocookie.com/embed/${encodeURIComponent(tutorial.videoId)}?rel=0&autoplay=1`;
 }
 
+/** Where the button was left, so it stays there on the next screen. */
+const POSITION_KEY = "tutorials-fab-position-v1";
+/** Movement below this many pixels is a click, not a drag. */
+const DRAG_THRESHOLD = 6;
+
+type Position = { x: number; y: number };
+
+function clampPosition(x: number, y: number, width: number, height: number): Position {
+  const margin = 8;
+  return {
+    x: Math.min(Math.max(margin, x), Math.max(margin, window.innerWidth - width - margin)),
+    y: Math.min(Math.max(margin, y), Math.max(margin, window.innerHeight - height - margin)),
+  };
+}
+
 export default function TutorialsFab({ surface = "erp" }: { surface?: TutorialSurface }) {
   const [isOpen, setIsOpen] = useState(false);
   const [term, setTerm] = useState("");
   const [selected, setSelected] = useState<Tutorial | null>(null);
   const { tutorials, isLoading, isError } = useTutorials(surface);
+
+  // `null` = default spot (bottom right). Once dragged, the button is pinned to
+  // the position the cashier left it in, so it never covers the checkout button
+  // on a screen where that matters.
+  const [position, setPosition] = useState<Position | null>(null);
+  const fabRef = useRef<HTMLButtonElement>(null);
+  const dragRef = useRef<{
+    startX: number;
+    startY: number;
+    originX: number;
+    originY: number;
+    width: number;
+    height: number;
+    moved: boolean;
+  } | null>(null);
+
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(POSITION_KEY);
+      const el = fabRef.current;
+      if (!raw || !el) return;
+      const saved = JSON.parse(raw) as Position;
+      const rect = el.getBoundingClientRect();
+      setPosition(clampPosition(saved.x, saved.y, rect.width, rect.height));
+    } catch {
+      // Posición guardada ilegible: se queda en el rincón por defecto.
+    }
+  }, []);
+
+  useEffect(() => {
+    if (position) {
+      try {
+        localStorage.setItem(POSITION_KEY, JSON.stringify(position));
+      } catch {
+        // Sin almacenamiento (incógnito): la posición vale sólo para esta visita.
+      }
+    }
+  }, [position]);
+
+  useEffect(() => {
+    function onResize() {
+      const el = fabRef.current;
+      if (!el) return;
+      setPosition((current) =>
+        current ? clampPosition(current.x, current.y, el.offsetWidth, el.offsetHeight) : current,
+      );
+    }
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
+
+  function handlePointerDown(event: React.PointerEvent<HTMLButtonElement>) {
+    const el = fabRef.current;
+    if (!el || event.button !== 0) return;
+    const rect = el.getBoundingClientRect();
+    dragRef.current = {
+      startX: event.clientX,
+      startY: event.clientY,
+      originX: rect.left,
+      originY: rect.top,
+      width: rect.width,
+      height: rect.height,
+      moved: false,
+    };
+    el.setPointerCapture(event.pointerId);
+  }
+
+  function handlePointerMove(event: React.PointerEvent<HTMLButtonElement>) {
+    const drag = dragRef.current;
+    if (!drag) return;
+    const dx = event.clientX - drag.startX;
+    const dy = event.clientY - drag.startY;
+    if (!drag.moved && Math.hypot(dx, dy) < DRAG_THRESHOLD) return;
+    drag.moved = true;
+    setPosition(clampPosition(drag.originX + dx, drag.originY + dy, drag.width, drag.height));
+  }
+
+  function handlePointerUp(event: React.PointerEvent<HTMLButtonElement>) {
+    const drag = dragRef.current;
+    const el = fabRef.current;
+    dragRef.current = null;
+    if (el?.hasPointerCapture(event.pointerId)) el.releasePointerCapture(event.pointerId);
+    if (!drag) return;
+    // A click opens the panel; a drag only moves the button.
+    if (!drag.moved) setIsOpen(true);
+  }
 
   const results = useMemo(() => {
     const needle = searchKey(term.trim());
@@ -55,16 +156,27 @@ export default function TutorialsFab({ surface = "erp" }: { surface?: TutorialSu
 
   return (
     <>
-      {/* Sits above the global order notifications (`bottom-4 right-4 z-[300]`)
-          and above the mobile action bar, without covering the checkout button. */}
+      {/* Says what it does and can be dragged out of the way: a bare "?" is
+          invisible to a cashier who has never opened it, and a fixed corner can
+          cover the checkout button on a small screen. */}
       <button
+        ref={fabRef}
         type="button"
-        onClick={() => setIsOpen(true)}
+        onPointerDown={handlePointerDown}
+        onPointerMove={handlePointerMove}
+        onPointerUp={handlePointerUp}
+        onPointerCancel={() => {
+          dragRef.current = null;
+        }}
         aria-label="Tutoriales en video"
-        title="Tutoriales en video"
-        className="fixed bottom-20 right-4 z-[310] flex size-12 items-center justify-center rounded-full bg-[#0057FF] text-white shadow-lg shadow-blue-600/30 transition-transform active:scale-95 md:size-14"
+        title="Tutoriales en video — arrastralo si te tapa"
+        style={{ touchAction: "none", ...(position ? { left: position.x, top: position.y, right: "auto", bottom: "auto" } : {}) }}
+        className={`fixed z-[310] flex h-11 cursor-grab select-none items-center gap-2 rounded-full bg-[#0057FF] px-4 text-white shadow-lg shadow-blue-600/30 transition-shadow hover:shadow-xl active:cursor-grabbing ${
+          position ? "" : "bottom-20 right-4"
+        }`}
       >
-        <HiOutlineQuestionMarkCircle size={26} aria-hidden="true" />
+        <HiOutlineQuestionMarkCircle size={20} aria-hidden="true" />
+        <span className="text-sm font-bold">Tutoriales</span>
       </button>
 
       <ModalWrapper isOpen={isOpen} onClose={close} zIndex={400}>
