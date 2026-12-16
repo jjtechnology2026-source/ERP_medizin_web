@@ -28,6 +28,7 @@ import {
   rearmStale,
   type OutboxItem,
 } from "../outbox/engine.ts";
+import { getLocalOrder, setOrderStatus } from "../repos/orders.ts";
 import { logSync } from "../repos/sync-log.ts";
 import { classifySyncOutcome } from "../stock.ts";
 
@@ -225,7 +226,18 @@ function resolverFalloDePush(
 
   // Un rechazo de negocio sin status tambien es definitivo: va a la bandeja.
   if (push.errorKind === "rejected" || esRechazoDefinitivo(push.status)) {
-    markConflict(driver, item.seq, `rechazado: ${detalle}`);
+    const motivo = `rechazado: ${detalle}`;
+
+    markConflict(driver, item.seq, motivo);
+
+    // La venta local tiene que quedar en conflicto tambien: la bandeja, sus
+    // salidas legales y el contador de conflictos del cierre leen el estado de
+    // la orden, no el del outbox. Sin esto un rechazo 4xx dejaba la orden en
+    // `pending`, la bandeja en 0 conflictos y el cierre sin bloquearse.
+    if (item.kind === "order.created" && getLocalOrder(driver, item.entityId) !== null) {
+      setOrderStatus(driver, item.entityId, "conflict", { lastError: motivo });
+    }
+
     summary.conflicts += 1;
 
     // C2: el conflicto no se saltea. Corta el ciclo y bloquea el cierre hasta que

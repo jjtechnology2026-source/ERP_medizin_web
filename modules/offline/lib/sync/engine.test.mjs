@@ -535,3 +535,28 @@ test("el ciclo sube ventas, después el Z y al final el cierre (T27, §7.1)", as
     stoppedBy: "empty",
   });
 });
+
+// El rechazo 4xx del backend tiene que dejar la orden local en conflicto: la
+// bandeja y el cierre leen order_local.status, no el estado del outbox.
+test("rechazo definitivo del push deja la orden local en conflicto", async (t2) => {
+  const driver = await openBaseDePrueba(t2, "engine-rechazo-orden");
+  const { createLocalOrder, getLocalOrder } = await import("../repos/orders.ts");
+  createLocalOrder(driver, {
+    id: "ORD-RECH",
+    sesionCajaId: "ses-1",
+    agentId: "agente-1",
+    total: 617,
+    currency: "USD",
+    rate: "36.5",
+    items: [{ productId: "prod-1", lote: "L1", qty: 1, price: 617, total: 617 }],
+    payload: { id: "ORD-RECH" },
+  });
+  encolarVenta(driver, "ORD-RECH");
+  const { transport } = transporteFalso({
+    push: () => ({ ok: false, status: 409, errorKind: "rejected", message: "cliente duplicado" }),
+  });
+  const summary = await runSyncCycle(driver, transport, { now: T0 });
+  assert.equal(summary.conflicts, 1);
+  assert.equal(getLocalOrder(driver, "ORD-RECH").status, "conflict");
+  assert.match(getLocalOrder(driver, "ORD-RECH").lastError ?? "", /rechazado/);
+});
