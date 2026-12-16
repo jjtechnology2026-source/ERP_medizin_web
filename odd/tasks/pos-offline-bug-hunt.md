@@ -1,0 +1,46 @@
+# Caza de bugs del POS offline (después de T33)
+
+Sesión de revisión de lógica del sistema offline de Mara (web + escritorio, mismo código) sobre `feat/pos-offline-desktop` (v1.0.12 publicada en R2). Se buscan bugs de lógica no cubiertos en vivo y se corrige cada uno con arreglo mínimo, test RED→GREEN y commit en inglés.
+
+## Specs
+
+- **S1** — Revisar los huecos no cubiertos en vivo:
+  > "Quedan por revisar: concurrencia de requests locales, estados límite del outbox y de la cola de Z, combinaciones arqueo/cierre/Z, TTL del catálogo y refresco en vivo, errores de red parciales (respuesta cortada, 429, 408), ventas con muchas líneas/montos límite, doble apertura de caja, combinaciones raras de PIN/lease, recuperación de base (corrupta/solo lectura) y todo lo que no esté explícitamente cubierto por tests."
+- **S2** — Protocolo de corrección:
+  > "Si encontrás un bug: arreglo mínimo + test que falle antes y pase después + commit en inglés + scripts/release-desktop.sh <version> --allow-dirty (clave de firma en /var/tmp/mara-updater-signer; pasarla a ~/.tauri/mara.key). No pushees a master ni abras PR sin que te lo pida."
+- **S3** — Reglas del repo que no se rompen (AGENTS.md): mismo código web/escritorio, plataforma por build, la web no se entera del offline, NEXTAUTH_URL/cookie de escritorio, tests con TMPDIR=/var/tmp.
+  > "la plataforma la decide el build; la web no se entera del modo offline"
+
+## Tasks
+
+| ID | Tarea | Specs | Ruta | Commit |
+| --- | --- | --- | --- | --- |
+| T1 | Orden FIFO: arqueo/Z/cierre/transacción no adelantan ventas pendientes | S1 | inline | pendiente |
+| T2 | Conflictos del outbox (Z/arqueo/transacción/cierre) bloquean el cierre | S1 | inline | pendiente |
+| T3 | 401 en sync no convierte ventas en conflicto (reintenta tras refrescar sesión) | S1 | inline | pendiente |
+| T4 | Ciclos de sync solapados: single-flight y rearme solo al arranque | S1 | inline | pendiente |
+| T5 | Pagos en divisa (method dollars/divisaElectronica) al libro de caja en USD | S1 | inline | pendiente |
+| T6 | Lease firmado atado a la fila session_lease (no se puede editar vencimiento) | S1 | inline | pendiente |
+| T7 | Producto fuera del catálogo local bloquea con CATALOG_MISSING (D8) | S1 | inline | pendiente |
+| T8 | Cerrar turno cierra el lease local (portero de update y /sesiones/activa) | S1 | inline | pendiente |
+| T9 | Devolución con reserva blocked tras crash se reintenta en vez de quedar trabada | S1 | inline | pendiente |
+| T10 | Sustituir producto recalcula los movimientos de caja de la venta | S1 | inline | pendiente |
+| T11 | Transacciones de turno sin id explícito no se pisan entre sí | S1 | inline | pendiente |
+| T12 | Reintento explícito de cierre rearma la fila cierre en conflict | S1 | inline | pendiente |
+| T13 | Catálogo: TTL y refresco por farmacia no quedan pegados al primer turno/farmacia | S1 | inline | pendiente |
+
+## Log
+
+- **L1** (pedido original):
+  > Estoy retomando el POS offline de Mara (web + escritorio, mismo código). Ésta es la sesión de caza de bugs potenciales después de que la parte funcional y los arreglos de escritorio quedaran cerrados.
+  >
+  > Leé primero odd/tasks/pos-offline-desktop.md (specs S1-S28, tareas T1-T34, matriz de 63 casos borde, sección Entrega), docs/pos-offline-operacion.md (runbook), docs/handoff-pos-offline.md (§ Deudas abiertas y notas de entorno) y AGENTS.md (reglas del repo: web y escritorio son el mismo código; la plataforma la decide el build; la web no se entera del modo offline).
+  >
+  > Estado: rama feat/pos-offline-desktop (ERP) con la feature completa + merge de origin/master, pusheada a origin; feat/pos-offline-backend en el worktree /home/enzo/medizin/Backend-administrativo-worktrees/pos-offline (7 commits), también pusheada. Última versión publicada en R2: 1.0.12 (maraerp/desktop/, mismo link del login). Hay una app de escritorio Linux compilada localmente y un harness de pruebas que describo abajo.
+  >
+  > Qué buscar: bugs potenciales de lógica en el sistema offline que todavía no se hayan visto. [áreas ya cubiertas y las que quedan por revisar, citadas en S1]
+  >
+  > Cómo probar en local (Linux): ... [detalle de sidecar, backend simulado, backoff del outbox y suites de tests]
+  >
+  > Si encontrás un bug: arreglo mínimo + test que falle antes y pase después + commit en inglés + scripts/release-desktop.sh <version> --allow-dirty (clave de firma en /var/tmp/mara-updater-signer; pasarla a ~/.tauri/mara.key). No pushees a master ni abras PR sin que te lo pida. Deudas abiertas: H3 (cifrado en reposo), C7 (estado local de aprobación de supervisor), D6/C5 (SurrealDB real), D9 (correlativos fiscales), MQTT por entorno, y rotar los tokens de R2 que pasaste por chat.
+- **L2** (hallazgos de exploración): 3 exploradores read-only reportaron 15 candidatos; se verifican contra el código y se corrigen los confirmados. B5 (bloqueo de PIN salteable adelantando el reloj del SO) queda documentado como limitación abierta porque requiere un reloj monótono inmune a la manipulación del sistema.

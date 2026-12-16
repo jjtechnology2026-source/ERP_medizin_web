@@ -230,6 +230,15 @@ export function nextRunnable(driver: SqlDriver, now: string): OutboxItem | null 
       WHERE candidata.state IN ('pending', 'failed')
         AND (candidata.next_attempt_at IS NULL OR candidata.next_attempt_at <= ?)
         AND (candidata.depends_on IS NULL OR dependencia.state = 'done')
+        AND (
+          candidata.kind NOT IN ('transaccion', 'arqueo', 'z.report', 'cierre')
+          OR NOT EXISTS (
+            SELECT 1 FROM outbox anterior
+             WHERE anterior.seq < candidata.seq
+               AND anterior.kind IN ('order.created', 'transaccion')
+               AND anterior.state <> 'done'
+          )
+        )
       ORDER BY candidata.seq ASC
       LIMIT 1`,
     [at],
