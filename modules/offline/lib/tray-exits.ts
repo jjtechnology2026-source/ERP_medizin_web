@@ -21,6 +21,8 @@
 import { normalizeBarcode } from "../../cash-register/lib/barcode.ts";
 import type { SqlDriver } from "./db/driver.ts";
 import { rearmConflict } from "./outbox/engine.ts";
+import { addCashMovement } from "./repos/cash-ledger.ts";
+import { monedaDePago } from "./payment-currency.ts";
 import { getLocalOrder, setOrderStatus, type LocalOrder } from "./repos/orders.ts";
 import type { LegalExitId } from "./pending-items.ts";
 
@@ -376,6 +378,10 @@ export function sustituirLinea(driver: SqlDriver, input: SustituirLineaInput): L
       filaOutbox.seq,
     ]);
 
+    // El arqueo se calcula sobre cash_movement_local: si el total cambio y la
+    // caja no, el turno muestra una diferencia fantasma al cerrar.
+    actualizarCajaDeLaVenta(driver, orderId, orden.sesionCajaId, orden.rate, payloadOutbox, at);
+
     rearmConflict(driver, orderId, at);
     setOrderStatus(driver, orderId, "pending");
 
@@ -387,6 +393,86 @@ export function sustituirLinea(driver: SqlDriver, input: SustituirLineaInput): L
 
     return actualizada;
   });
+}
+
+/** Reescribe los movimientos de venta de la orden con los pagos del payload nuevo. */
+function actualizarCajaDeLaVenta(
+  driver: SqlDriver,
+  orderId: string,
+  sesionCajaId: string,
+  rate: string,
+  payloadOutbox: unknown,
+  now: string,
+): void {
+  const modelo =
+    esRegistro(payloadOutbox) && esRegistro(payloadOutbox.order)
+      ? payloadOutbox.order
+      : payloadOutbox;
+
+  if (!esRegistro(modelo) || !Array.isArray(modelo.payments)) {
+    return;
+  }
+
+  const tasa = Number(rate);
+  const agregados = new Map<string, { metodo: string; moneda: string; montoOriginal: number; montoVes: number }>();
+
+  for (const crudo of modelo.payments) {
+    if (!esRegistro(crudo)) {
+      throw new Error("El payload de la venta trae un pago que no es un objeto");
+    }
+
+    const metodoCrudo = texto(crudo.method) ?? texto(crudo.metodo);
+
+    if (metodoCrudo === null) {
+      throw new Error("El payload de la venta trae un pago sin metodo");
+    }
+
+    const monto = montoDePago(crudo);
+
+    if (monto === null) {
+      throw new Error("El payload de la venta trae un pago sin monto");
+    }
+
+    const moneda = monedaDePago(metodoCrudo, crudo.currency, crudo.moneda);
+    const montoOriginal = Math.round(monto * 100);
+    let montoVes: number;
+
+    if (moneda.trim().toUpperCase() === "VES") {
+      montoVes = montoOriginal;
+    } else {
+      if (!Number.isFinite(tasa) || tasa <= 0) {
+        throw new Error(`la tasa de la venta no es valida para recalcular la caja: ${rate}`);
+      }
+
+      montoVes = Math.round(monto * tasa * 100);
+    }
+
+    const clave = `${metodoCrudo}\u0000${moneda}`;
+    const actual = agregados.get(clave);
+
+    if (actual === undefined) {
+      agregados.set(clave, { metodo: metodoCrudo, moneda, montoOriginal, montoVes });
+    } else {
+      actual.montoOriginal += montoOriginal;
+      actual.montoVes += montoVes;
+    }
+  }
+
+  driver.run("DELETE FROM cash_movement_local WHERE order_id = ? AND tipo = 'venta'", [orderId]);
+
+  for (const movimiento of agregados.values()) {
+    addCashMovement(driver, {
+      sesionCajaId,
+      orderId,
+      tipo: "venta",
+      metodo: movimiento.metodo,
+      moneda: movimiento.moneda,
+      montoOriginal: movimiento.montoOriginal,
+      montoVes: movimiento.montoVes,
+      tasa: rate,
+      deviceTime: now,
+    });
+  }
 }
 
 function parsearPayload(raw: string): unknown {

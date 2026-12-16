@@ -5,6 +5,7 @@ import { effectiveStock, upsertProducts } from "./repos/catalog.ts";
 import { createLocalOrder, getLocalOrder, setOrderStatus } from "./repos/orders.ts";
 import { claim, enqueue, markConflict, markFailed } from "./outbox/engine.ts";
 import { openBaseDePrueba } from "./repos/testing.mjs";
+import { addCashMovement, expectedTotals } from "./repos/cash-ledger.ts";
 import { completarVenta, exitAvailability, sustituirLinea } from "./tray-exits.ts";
 
 // Salidas legales de la bandeja (S16, S17 / casos D5, D6, H4 de
@@ -640,3 +641,47 @@ test("sustituir sin fila de outbox en conflicto revierte la linea y el stock (S1
   );
   assert.deepEqual(foto(driver), antes);
 });
+
+// S1/C3: Sustituir cambia el total y los pagos del payload; los movimientos de
+// caja de la venta tienen que quedar con el monto nuevo o el arqueo muestra una
+// diferencia fantasma.
+test("sustituir recalcula el movimiento de caja de la venta para el arqueo (S1)", async (t) => {
+  const driver = await openBaseDePrueba(t, "tray-sustituir-caja");
+  prepararVenta(driver);
+  addCashMovement(driver, {
+    sesionCajaId: "ses-1",
+    orderId: "ORD-0001",
+    tipo: "venta",
+    metodo: "cash",
+    moneda: "USD",
+    montoOriginal: 1534,
+    montoVes: 55991,
+    tasa: "36.5",
+    deviceTime: T0,
+  });
+
+  sustituirLinea(driver, {
+    orderId: "ORD-0001",
+    from: { productId: "prod-1", lote: "L1" },
+    to: { productId: "prod-2", lote: "L2", qty: 3 },
+    now: "2026-01-01T10:10:00.000Z",
+  });
+
+  const movimientos = driver
+    .all(
+      "SELECT id, metodo, moneda, monto_original AS montoOriginal, monto_ves AS montoVes FROM cash_movement_local ORDER BY id",
+    )
+    .map((fila) => ({ ...fila }));
+
+  assert.deepEqual(movimientos, [
+    {
+      id: "cm:ORD-0001:venta:cash:USD",
+      metodo: "cash",
+      moneda: "USD",
+      montoOriginal: 3000,
+      montoVes: 109500,
+    },
+  ]);
+  assert.equal(expectedTotals(driver, "ses-1").totalVes, 109500);
+});
+
