@@ -446,17 +446,24 @@ export function leaseGate(
   }
 
   let firmaValida = false;
+  let payloadFirmado: Record<string, unknown> | null = null;
 
   try {
-    firmaValida = verifyLeaseSignature(
-      JSON.parse(payload) as Record<string, unknown>,
-      ancla.key,
-    );
+    payloadFirmado = JSON.parse(payload) as Record<string, unknown>;
+    firmaValida = verifyLeaseSignature(payloadFirmado, ancla.key);
   } catch {
     firmaValida = false;
   }
 
-  if (!firmaValida) {
+  if (!firmaValida || payloadFirmado === null) {
+    return permisoInvalido();
+  }
+
+  // H2/S1: los campos que deciden la vigencia (vencimiento, horas offline,
+  // sesion, terminal, farmacia, agente) tienen que ser EXACTAMENTE los que
+  // cubre la firma. Si no, editar session_lease extenderia el lease sin tocar
+  // la firma.
+  if (!payloadCoincideConFila(payloadFirmado, lease)) {
     return permisoInvalido();
   }
 
@@ -474,6 +481,36 @@ export function leaseGate(
   }
 
   return { ok: true, code: "OK", message: "" };
+}
+
+/**
+ * Compara los campos firmados del lease con la fila local que usa
+ * `isLeaseUsable`. Cualquier discrepancia (o fecha ilegible) invalida el
+ * permiso: la fila es solo una copia de lo que la firma cubre.
+ */
+function payloadCoincideConFila(payload: Record<string, unknown>, lease: OfflineLease): boolean {
+  const sesion = s(payload.sesion_caja_id).trim();
+  if (sesion === "" || sesion !== lease.sesionCajaId) return false;
+  if (s(payload.caja_id) !== lease.cajaId) return false;
+  if (s(payload.agent_id) !== lease.agentId) return false;
+  if (s(payload.pharmacy_id) !== lease.pharmacyId) return false;
+  if (s(payload.terminal_id) !== lease.terminalId) return false;
+  if (typeof payload.max_offline_hours !== "number" || payload.max_offline_hours !== lease.maxOfflineHours) {
+    return false;
+  }
+
+  const issued = fechaMs(payload.issued_at);
+  const expires = fechaMs(payload.expires_at);
+  const opened = fechaMs(lease.openedAt);
+  const expiry = fechaMs(lease.expiresAt);
+
+  return issued !== null && expires !== null && issued === opened && expires === expiry;
+}
+
+function fechaMs(valor: unknown): number | null {
+  if (typeof valor !== "string" || valor.trim() === "") return null;
+  const ms = Date.parse(valor);
+  return Number.isNaN(ms) ? null : ms;
 }
 
 /**

@@ -812,3 +812,30 @@ test("un lease sin min_app_version no bloquea por version (F6)", async (t) => {
     cerrar();
   }
 });
+
+// S1/H2: la fila session_lease es la que decide vencimiento y horas offline.
+// Editar expires_at o max_offline_hours en la base no puede extender un lease
+// cuya firma cubre otros valores: la fila tiene que coincidir con el payload
+// firmado.
+test("editar expires_at o max_offline_hours en session_lease invalida el lease (S1)", async (t) => {
+  const { driver, cerrar } = await base();
+
+  try {
+    const { privateKey, publicKeyBase64 } = parDeClaves();
+    const lease = leaseFirmado(privateKey);
+    const res = await emitir(driver, forwarderFalso(publicKeyBase64, lease));
+    assert.equal(res.ok, true);
+    assert.equal(leaseGate(driver, "2026-12-14T12:00:00Z").ok, true);
+
+    driver.run(
+      "UPDATE session_lease SET expires_at = '2099-01-01T00:00:00.000Z', max_offline_hours = 999999 WHERE sesion_caja_id = 'SES-1'",
+    );
+
+    const gate = leaseGate(driver, "2027-01-01T00:00:00Z");
+    assert.equal(gate.ok, false);
+    assert.equal(gate.code, "LEASE_INVALID");
+  } finally {
+    cerrar();
+  }
+});
+
