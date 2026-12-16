@@ -8,7 +8,7 @@
 // todo lo pendiente y el loop de sincronizacion la sigue reintentando.
 
 import type { SqlDriver } from "../lib/db/driver.ts";
-import { enqueue, lastOutboxSeq, type OutboxItem } from "../lib/outbox/engine.ts";
+import { enqueue, getOutboxByKey, lastOutboxSeq, type OutboxItem } from "../lib/outbox/engine.ts";
 import { loadLease } from "../lib/repos/lease.ts";
 import { markClosePending, type PendingClose } from "../lib/repos/cierre-pendiente.ts";
 import type { ForwardResult } from "./forward.ts";
@@ -76,14 +76,29 @@ export function registerPendingClose(
       at: input.at,
       lastError,
     });
+    const clave = `cierre:${close.sesionCajaId}`;
     const item = enqueue(driver, {
       kind: "cierre",
       entityId: close.sesionCajaId,
-      idempotencyKey: `cierre:${close.sesionCajaId}`,
+      idempotencyKey: clave,
       payload: input.payload ?? {},
       dependsOn: lastOutboxSeq(driver),
       now: input.at,
     });
+
+    // Un reintento explicito del cierre sobre una fila que quedo en conflicto
+    // la rearma: si no, CIERRE_PENDIENTE queda trabado para siempre.
+    if (item.state === "conflict") {
+      driver.run(
+        `UPDATE outbox
+            SET state = 'pending', attempts = 0, next_attempt_at = NULL,
+                last_error = NULL, payload_json = ?
+          WHERE idempotency_key = ? AND state = 'conflict'`,
+        [JSON.stringify(input.payload ?? {}), clave],
+      );
+
+      return { close, item: getOutboxByKey(driver, clave) ?? item };
+    }
 
     return { close, item };
   });

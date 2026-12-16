@@ -308,17 +308,27 @@ export async function POST(req: NextRequest) {
         // el turno como abierto).
         if (respuesta.ok && respuesta.status >= 200 && respuesta.status < 300) {
           try {
-            const [{ getOfflineDriver }, { closeSessionIdFrom }, { markLeaseClosed }] =
-              await Promise.all([
-                import("@/modules/offline/server/store.ts"),
-                import("@/modules/offline/server/close-pending.ts"),
-                import("@/modules/offline/lib/repos/lease.ts"),
-              ]);
+            const [
+              { getOfflineDriver },
+              { closeSessionIdFrom },
+              { markLeaseClosed },
+              { clearPendingClose },
+            ] = await Promise.all([
+              import("@/modules/offline/server/store.ts"),
+              import("@/modules/offline/server/close-pending.ts"),
+              import("@/modules/offline/lib/repos/lease.ts"),
+              import("@/modules/offline/lib/repos/cierre-pendiente.ts"),
+            ]);
             const driver = await getOfflineDriver();
             const sesionCerrada = closeSessionIdFrom(payload.data, driver);
 
             if (sesionCerrada !== null) {
               markLeaseClosed(driver, sesionCerrada);
+              clearPendingClose(driver);
+              driver.run(
+                "UPDATE outbox SET state = 'done', next_attempt_at = NULL, last_error = NULL WHERE idempotency_key = ? AND state <> 'done'",
+                [`cierre:${sesionCerrada}`],
+              );
             }
           } catch {
             // El cierre ya confirmo en el backend: no se convierte en error.

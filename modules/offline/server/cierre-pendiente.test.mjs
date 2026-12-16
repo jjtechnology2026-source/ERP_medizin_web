@@ -287,3 +287,39 @@ test("la UI de cierre muestra el estado CIERRE_PENDIENTE (C2)", () => {
   assert.match(gate, /closePending/);
   assert.match(gate, /CIERRE_PENDIENTE_MESSAGE|pendiente de cierre/i);
 });
+
+// S1/C2: si el cierre encolado termina en conflict, un reintento explicito del
+// cierre (otro POST que no confirma) tiene que rearmar la misma fila en vez de
+// dejar CIERRE_PENDIENTE trabado para siempre.
+test("reintentar el cierre rearma la fila cierre que quedo en conflict (C2)", async (t) => {
+  const driver = await openBaseDePrueba(t, "c2-rearmar-conflict");
+  const { item } = registerPendingClose(driver, {
+    sesionCajaId: "ses-1",
+    payload: { caja_id: "caja-1" },
+    at: NOW,
+    lastError: "409 sesion ya cerrada",
+  });
+
+  driver.run("UPDATE outbox SET state = 'conflict', last_error = '409 sesion ya cerrada' WHERE seq = ?", [item.seq]);
+
+  const reintento = registerPendingClose(driver, {
+    sesionCajaId: "ses-1",
+    payload: { caja_id: "caja-1", conteo_fisico: { ves: 100 } },
+    at: "2026-01-01T10:05:00.000Z",
+    lastError: "timeout",
+  });
+
+  assert.equal(reintento.item.seq, item.seq);
+  assert.equal(reintento.item.state, "pending");
+  assert.equal(reintento.item.attempts, 0);
+  assert.equal(reintento.item.nextAttemptAt, null);
+  assert.equal(
+    driver.get("SELECT count(*) AS total FROM outbox WHERE idempotency_key = 'cierre:ses-1'").total,
+    1,
+  );
+
+  const fila = nextRunnable(driver, "2026-01-01T10:06:00.000Z");
+  assert.equal(fila?.kind, "cierre");
+  assert.equal(JSON.parse(driver.get("SELECT payload_json AS p FROM outbox WHERE seq = ?", [item.seq]).p).conteo_fisico.ves, 100);
+});
+
