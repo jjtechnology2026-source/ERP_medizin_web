@@ -32,7 +32,8 @@ const tipoDocFromDoc = (doc: string) =>
  */
 export const esRif = (tipoDocumento: string | undefined, documento: string): boolean => {
   const tipo = (tipoDocumento || "").trim().toUpperCase();
-  if (tipo === "J") return true;
+  // J (jurídico) y G (gobierno) son RIF por definición, tengan los dígitos que tengan.
+  if (tipo === "J" || tipo === "G") return true;
   return cleanDocument(documento || "").replace(/\D/g, "").length === 9;
 };
 
