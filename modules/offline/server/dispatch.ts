@@ -1894,6 +1894,15 @@ function guardarTransaccion(ctx: OfflineRequestContext, now: string): OfflineRes
   // misma regla del libro de caja: reintentar no suma dos veces.
   const idExplicito = texto(cuerpo.id) ?? texto(cuerpo.client_op_id);
 
+  // Sin id explicito, un movimiento de turno (sin orden) estrena id propio: la
+  // clave derivada de (turno, tipo, metodo, moneda) pisaria dos gastos distintos
+  // del mismo metodo. Con orderId o id explicito se conserva la idempotencia.
+  const idMovimiento =
+    idExplicito ??
+    (orderId === null
+      ? `cm:${sesionCajaId}:${tipo}:${metodo}:${moneda}:${globalThis.crypto.randomUUID()}`
+      : undefined);
+
   const movimiento = ctx.driver.transaction(() => {
     const guardado = addCashMovement(ctx.driver, {
       sesionCajaId,
@@ -1905,7 +1914,7 @@ function guardarTransaccion(ctx: OfflineRequestContext, now: string): OfflineRes
       montoVes,
       tasa,
       deviceTime,
-      id: idExplicito ?? undefined,
+      id: idMovimiento,
     });
 
     enqueue(ctx.driver, {

@@ -2373,3 +2373,45 @@ test("una reserva blocked tras un corte se reintenta en vez de quedar trabada (S
   assert.equal(getLocalOrder(driver, "ORD-0001").status, "refunded");
 });
 
+
+// S1: dos gastos distintos del turno (sin id explicito) no pueden colapsar en el
+// mismo movimiento de caja. El id explicito/client_op_id sigue siendo idempotente.
+test("dos transacciones de turno sin id explicito no se pisan (S1)", async (t) => {
+  const driver = await openBaseDePrueba(t, "dispatch-transaccion-distintas");
+  saveLease(driver, leaseAbierto());
+
+  const primero = await handleOfflineRequest(
+    pedido(driver, {
+      path: "/admin/transacciones",
+      body: { tipo: "gasto", metodo: "efectivo", moneda: "VES", monto_original: 10, monto_ves: 10, tasa: "36.5" },
+    }),
+  );
+  const segundo = await handleOfflineRequest(
+    pedido(driver, {
+      path: "/admin/transacciones",
+      body: { tipo: "gasto", metodo: "efectivo", moneda: "VES", monto_original: 25, monto_ves: 25, tasa: "36.5" },
+    }),
+  );
+
+  assert.equal(primero.status, 201);
+  assert.equal(segundo.status, 201);
+  assert.notEqual(primero.body.movementId, segundo.body.movementId);
+  assert.equal(driver.get("SELECT count(*) AS total FROM cash_movement_local").total, 2);
+  assert.equal(driver.get("SELECT count(*) AS total FROM outbox WHERE kind = 'transaccion'").total, 2);
+
+  const conId = await handleOfflineRequest(
+    pedido(driver, {
+      path: "/admin/transacciones",
+      body: { id: "op-gasto-1", tipo: "gasto", metodo: "efectivo", moneda: "VES", monto_original: 5, monto_ves: 5, tasa: "36.5" },
+    }),
+  );
+  const repetida = await handleOfflineRequest(
+    pedido(driver, {
+      path: "/admin/transacciones",
+      body: { id: "op-gasto-1", tipo: "gasto", metodo: "efectivo", moneda: "VES", monto_original: 5, monto_ves: 5, tasa: "36.5" },
+    }),
+  );
+  assert.equal(conId.body.movementId, repetida.body.movementId);
+  assert.equal(driver.get("SELECT count(*) AS total FROM cash_movement_local").total, 3);
+});
+
