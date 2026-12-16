@@ -2234,3 +2234,30 @@ test("un lote sin fecha de vencimiento nunca se marca (E6)", async (t) => {
   assert.deepEqual(res.body.warnings, undefined);
   assert.equal(getLocalOrder(driver, "ORD-0001").expiredLot, false);
 });
+
+// D1/D2 + ajuste manual: una tasa puesta a mano por el cajero (toggle API/MANUAL)
+// manda sobre la congelada. Si no, el ticket cobrado con la tasa manual y la
+// orden que se registra quedarian con tasas distintas.
+test("la tasa MANUAL del cajero manda sobre la congelada en la venta offline", async (t) => {
+  const driver = await openBaseDePrueba(t, "dispatch-tasa-manual");
+  setMeta(driver, "rate", "50.5");
+  upsertProducts(driver, [producto("prod-1", "7590001", "L1", 10)]);
+
+  const res = await handleOfflineRequest(
+    pedido(driver, {
+      path: "/admin/Orders/insertorder",
+      params: { sesion_caja_id: "ses-1" },
+      body: cuerpoVenta({ rate: 42.25, rateManual: true }),
+    }),
+  );
+
+  assert.equal(res.status, 201);
+  const orden = getLocalOrder(driver, "ORD-0001");
+  assert.equal(orden.rate, "42.25");
+
+  const filaOutbox = driver.get(
+    "SELECT payload_json AS payloadJson FROM outbox WHERE entity_id = 'ORD-0001' AND kind = 'order.created'",
+  );
+  const payloadOutbox = JSON.parse(filaOutbox.payloadJson);
+  assert.equal(payloadOutbox.order.rate, 42.25, "el backend recibe la tasa manual cobrada");
+});

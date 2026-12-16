@@ -734,12 +734,16 @@ function leerOrden(
   expiredLot: boolean,
 ): LocalOrderInput {
   const tasaCongelada = tasaCongeladaDe(ctx.driver);
-  const tasa = tasaCongelada ?? tasaDe(modelo.rate);
+  // D1/D2: si la tasa del POS cambio a mitad de turno manda la congelada. Pero
+  // un ajuste MANUAL del cajero (rateManual, desde el toggle API/MANUAL) es una
+  // decision explicita y manda sobre la congelada: si no, el ticket cobrado con
+  // la tasa manual y la orden que se registra quedarian con tasas distintas.
+  const tasaManual = modelo.rateManual === true || modelo.rateSource === "manual";
+  const tasa = tasaManual ? tasaDe(modelo.rate) : (tasaCongelada ?? tasaDe(modelo.rate));
   const deviceTime = texto(modelo.date) ?? now;
-  // El body que viaja al backend lleva la misma tasa con la que se cobro local:
-  // si la tasa del POS cambio a mitad de turno manda la congelada (D1, D2).
+  // El body que viaja al backend lleva la misma tasa con la que se cobro local.
   const payload =
-    tasaCongelada === null ? modelo : { ...modelo, rate: Number(tasaCongelada) };
+    tasaManual || tasaCongelada === null ? modelo : { ...modelo, rate: Number(tasaCongelada) };
 
   return {
     id: orderId,

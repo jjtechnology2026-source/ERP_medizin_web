@@ -401,6 +401,7 @@ export const useCurrentOrderStore = create<CurrentOrderStore>()((set, get) => ({
     });
 
     const rate = useCurrencyStore.getState().getEffectiveRate();
+    const rateSource = useCurrencyStore.getState().rateSource;
     const subtotal = order.medications.reduce((s, m) => s + m.price * m.quantity, 0);
     const r2 = (n: number) => Math.round(n * 100) / 100;
 
@@ -494,6 +495,10 @@ export const useCurrentOrderStore = create<CurrentOrderStore>()((set, get) => ({
       totalreal: subtotal,
       totalsystem: subtotal,
       rate,
+      // Marca para el camino offline: una tasa puesta a mano por el cajero manda
+      // sobre la congelada al abrir turno (si no, el ticket cobrado y la orden
+      // registrada quedarian con tasas distintas).
+      ...(rateSource === "manual" ? { rateManual: true } : {}),
       payments: finalPayments,
       changes: [],
       totalPaidIn,
