@@ -23,6 +23,7 @@ import {
   type ProductUpsert,
 } from "../lib/repos/catalog.ts";
 import { recordCatalogChanges, type CatalogAuditChange } from "../lib/repos/catalog-audit.ts";
+import { getMeta, setMeta } from "../lib/repos/meta.ts";
 import type { Forwarder } from "./forward.ts";
 
 /** Pagina maxima que acepta el backend en el listado de inventario. */
@@ -191,6 +192,11 @@ async function descargarYGuardar(
     });
   }
 
+  // La frescura del snapshot se guarda tambien en meta: una farmacia sin
+  // productos (lista vacia valida) no tiene filas en product_cache y, sin esto,
+  // el TTL nunca avanzaria y se redescargaria el catalogo en cada tick.
+  setMeta(driver, snapshotKey(pharmacyId), JSON.stringify({ syncedAt: nowIso, ttlAt }));
+
   return {
     ok: true,
     skipped: false,
@@ -213,15 +219,18 @@ export async function refreshCatalogIfStale(
   const nowIso = canonical(options.now ?? new Date().toISOString());
   const ttlMs = normalizarTtl(options.ttlMs);
   const fila = latestCatalogRow(driver);
+  const metaSnap = leerSnapshotMeta(driver, options.pharmacyId);
+  const syncedAt = metaSnap?.syncedAt ?? fila?.syncedAt ?? null;
+  const ttlAt = metaSnap?.ttlAt ?? fila?.ttlAt ?? null;
 
-  if (isCatalogFresh(fila, nowIso, ttlMs)) {
+  if (syncedAt !== null && isCatalogFresh({ syncedAt, ttlAt } as CatalogProduct, nowIso, ttlMs)) {
     return {
       ok: true,
       skipped: true,
       products: 0,
       pages: 0,
-      syncedAt: fila?.syncedAt ?? null,
-      ttlAt: fila?.ttlAt ?? null,
+      syncedAt,
+      ttlAt,
     };
   }
 
@@ -229,6 +238,8 @@ export async function refreshCatalogIfStale(
 }
 
 let loopStarted = false;
+let loopOptions: (CatalogRefreshOptions & { intervalMs?: number }) | null = null;
+let loopForwarder: Forwarder | null = null;
 
 /**
  * Loop periodico de refresco por HTTP. Corre siempre, este o no conectado el
@@ -240,6 +251,11 @@ export function ensureCatalogRefreshLoop(
   forwarder: Forwarder,
   options: CatalogRefreshOptions & { intervalMs?: number },
 ): boolean {
+  // La terminal puede cambiar de farmacia/turno: el loop sigue usando las
+  // opciones vigentes y no queda pegado a la primera apertura.
+  loopOptions = options;
+  loopForwarder = forwarder;
+
   if (loopStarted) return true;
 
   loopStarted = true;
@@ -254,7 +270,9 @@ export function ensureCatalogRefreshLoop(
     try {
       // Corre con o sin MQTT: con el broker caido (E4) este es el camino que
       // mantiene el catalogo; con el broker vivo es la red de seguridad del TTL.
-      await refreshCatalogIfStale(driver, forwarder, options);
+      if (loopOptions !== null && loopForwarder !== null) {
+        await refreshCatalogIfStale(driver, loopForwarder, loopOptions);
+      }
     } catch {
       // Un refresco fallido se reintenta en el proximo tick; nunca tira la caja.
     }
@@ -271,6 +289,34 @@ export function ensureCatalogRefreshLoop(
 /** Solo para tests: apaga el loop periodico. */
 export function resetCatalogRefreshLoopForTests(): void {
   loopStarted = false;
+  loopOptions = null;
+  loopForwarder = null;
+}
+
+function snapshotKey(pharmacyId: string): string {
+  return `catalog_snapshot:${pharmacyId}`;
+}
+
+function leerSnapshotMeta(
+  driver: SqlDriver,
+  pharmacyId: string,
+): { syncedAt: string; ttlAt: string | null } | null {
+  const raw = getMeta(driver, snapshotKey(pharmacyId));
+
+  if (raw === null) return null;
+
+  try {
+    const parsed = JSON.parse(raw) as { syncedAt?: unknown; ttlAt?: unknown };
+
+    if (typeof parsed.syncedAt !== "string" || parsed.syncedAt.trim() === "") return null;
+
+    return {
+      syncedAt: parsed.syncedAt,
+      ttlAt: typeof parsed.ttlAt === "string" ? parsed.ttlAt : null,
+    };
+  } catch {
+    return null;
+  }
 }
 
 function construirUrl(pharmacyId: string, limit: number, cursor: string | null): string {

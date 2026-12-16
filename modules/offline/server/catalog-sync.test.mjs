@@ -338,3 +338,79 @@ test("el catalogo guarda el vencimiento del lote que expone el listado (E6)", as
   assert.equal(findByBarcode(driver, "7590003")[0].vencimiento, null);
   assert.equal(findByBarcode(driver, "7590004")[0].vencimiento, null);
 });
+
+// S1/S22: una farmacia sin productos (respuesta valida con lista vacia) tambien
+// tiene snapshot fresco: antes nunca se escribia synced_at y el TTL no avanzaba.
+test("un catalogo vacio tambien respeta el TTL y no se redescarga en cada tick (S22)", async (t) => {
+  const driver = await openBaseDePrueba(t, "catalog-sync-vacio");
+  const forwarder = forwarderDeCatalogo({ inicio: respuestaCatalogo([]) });
+
+  const primera = await refreshCatalogIfStale(driver, forwarder, {
+    pharmacyId: "F-1",
+    now: NOW,
+  });
+  assert.equal(primera.ok, true);
+  assert.equal(primera.skipped, false);
+  assert.equal(forwarder.calls.length, 1);
+
+  const fresca = await refreshCatalogIfStale(driver, forwarder, {
+    pharmacyId: "F-1",
+    now: "2026-12-14T10:02:00.000Z",
+  });
+  assert.equal(fresca.skipped, true);
+  assert.equal(forwarder.calls.length, 1, "dentro del TTL no se pide de nuevo");
+
+  const vencida = await refreshCatalogIfStale(driver, forwarder, {
+    pharmacyId: "F-1",
+    now: "2026-12-14T10:06:00.000Z",
+  });
+  assert.equal(vencida.skipped, false);
+  assert.equal(forwarder.calls.length, 2);
+});
+
+// S1/S22: al abrir turno en otra farmacia, el loop de refresco no queda pegado a
+// la primera farmacia que lo encendio.
+test("el loop de catalogo sigue la farmacia vigente y no la primera (S22)", async (t) => {
+  const driver = await openBaseDePrueba(t, "catalog-sync-loop-farmacia");
+  resetCatalogRefreshLoopForTests();
+
+  const pedidas = [];
+  const forwarder = {
+    async forward(req) {
+      const match = /^\/admin\/Pharmacy\/([^/]+)\/medications\/cursor/.exec(req.url);
+      const farmacia = match === null ? "?" : decodeURIComponent(match[1]);
+      pedidas.push(farmacia);
+      const id = farmacia === "F-2" ? "products:F2" : "products:F1";
+      return {
+        ok: true,
+        status: 200,
+        body: respuestaCatalogo([medicamento({ product_id: id, stock: 5 })]),
+      };
+    },
+  };
+
+  try {
+    ensureCatalogRefreshLoop(driver, forwarder, {
+      pharmacyId: "F-1",
+      ttlMs: 5,
+      intervalMs: 10,
+    });
+    await esperarHasta(() => pedidas.includes("F-1"), 2_000);
+
+    ensureCatalogRefreshLoop(driver, forwarder, {
+      pharmacyId: "F-2",
+      ttlMs: 5,
+      intervalMs: 10,
+    });
+    await esperarHasta(() => pedidas.includes("F-2"), 2_000);
+
+    assert.ok(pedidas.includes("F-2"), "el loop refresca la farmacia nueva");
+    assert.ok(
+      findByBarcode(driver, "7590001").some((fila) => fila.productId === "products:F2"),
+      "el catalogo de la farmacia nueva quedo cacheado",
+    );
+  } finally {
+    resetCatalogRefreshLoopForTests();
+  }
+});
+
