@@ -229,7 +229,7 @@ export function nextRunnable(driver: SqlDriver, now: string): OutboxItem | null 
        LEFT JOIN outbox dependencia ON dependencia.seq = candidata.depends_on
       WHERE candidata.state IN ('pending', 'failed')
         AND (candidata.next_attempt_at IS NULL OR candidata.next_attempt_at <= ?)
-        AND (candidata.depends_on IS NULL OR dependencia.state = 'done')
+        AND (candidata.depends_on IS NULL OR dependencia.seq IS NULL OR dependencia.state = 'done')
         AND (
           candidata.kind NOT IN ('transaccion', 'arqueo', 'z.report', 'cierre')
           OR NOT EXISTS (
@@ -321,7 +321,15 @@ export function markDone(driver: SqlDriver, seq: number, response?: unknown): vo
  * La fila queda en `failed`, o sea sigue en la cola: `nextRunnable` la devuelve
  * cuando vence `next_attempt_at`.
  */
-export function markFailed(driver: SqlDriver, seq: number, error: string, now: string): void {
+const RETRY_AFTER_CAP_MS = 3_600_000;
+
+export function markFailed(
+  driver: SqlDriver,
+  seq: number,
+  error: string,
+  now: string,
+  retryAfterMs?: number,
+): void {
   const at = canonical(now);
 
   driver.transaction(() => {
@@ -332,7 +340,13 @@ export function markFailed(driver: SqlDriver, seq: number, error: string, now: s
     }
 
     const attempts = row.attempts + 1;
-    const nextAttemptAt = new Date(Date.parse(at) + backoffDelayMs(attempts)).toISOString();
+    const esperaServidor =
+      typeof retryAfterMs === "number" && Number.isFinite(retryAfterMs) && retryAfterMs > 0
+        ? Math.min(Math.round(retryAfterMs), RETRY_AFTER_CAP_MS)
+        : null;
+    const nextAttemptAt = new Date(
+      Date.parse(at) + (esperaServidor ?? backoffDelayMs(attempts)),
+    ).toISOString();
 
     driver.run(
       "UPDATE outbox SET state = 'failed', attempts = ?, last_error = ?, next_attempt_at = ? WHERE seq = ?",

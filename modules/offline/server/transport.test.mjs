@@ -442,3 +442,16 @@ test("un 200 con cuerpo ilegible al confirmar queda pending, no conflict (S1)", 
   }
 });
 
+
+// S1/A8: el push propaga retryAfterMs al motor.
+test("un 429 propaga retryAfterMs al resultado del push (S1)", async () => {
+  const forwarder = forwarderFalso(() => ({ ok: true, status: 429, body: { message: "espera" }, retryAfterMs: 120_000 }));
+  const transport = createHttpTransport(forwarder, authFalso(), { sesionCajaId: "ses-1" });
+
+  const push = await transport.push(item());
+
+  assert.equal(push.ok, false);
+  assert.equal(push.errorKind, "server");
+  assert.equal(push.retryAfterMs, 120_000);
+});
+

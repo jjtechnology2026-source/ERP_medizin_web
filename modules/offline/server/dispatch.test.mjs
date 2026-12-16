@@ -2628,3 +2628,30 @@ test("reintentar una nota de crédito ya emitida se trata como éxito idempotent
   assert.equal(fila.state, "pending");
 });
 
+
+// S1: importes negativos no entran al libro local ni al outbox.
+test("total, precio o pago negativo se rechaza sin tocar la base (S1)", async (t) => {
+  const driver = await openBaseDePrueba(t, "dispatch-importes-negativos");
+  saveLease(driver, leaseAbierto());
+  upsertProducts(driver, [producto("prod-1", "7590001", "L1", 10)]);
+  const antes = estadoBase(driver);
+
+  const casos = [
+    { totalreal: -12.34 },
+    { payments: [{ method: "cash", amount: -10, currency: "USD" }] },
+    { medications: [{ productId: "prod-1", barCode: "7590001", name: "X", price: -1, quantity: 1, lote: "L1" }] },
+  ];
+  for (const extra of casos) {
+    const res = await handleOfflineRequest(
+      pedido(driver, {
+        path: "/admin/Orders/insertorder",
+        params: { sesion_caja_id: "ses-1" },
+        body: cuerpoVenta(extra),
+      }),
+    );
+    assert.equal(res.status, 400, JSON.stringify(extra));
+    assert.equal(res.body.code, "INVALID_AMOUNT");
+    assert.deepEqual(estadoBase(driver), antes);
+  }
+});
+

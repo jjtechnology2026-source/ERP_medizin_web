@@ -257,6 +257,7 @@ function clasificarPush(res: ForwardResult): PushResult {
     status: res.status,
     errorKind,
     message: mensajeDeRespuesta(res.body),
+    ...(typeof res.retryAfterMs === "number" ? { retryAfterMs: res.retryAfterMs } : {}),
   };
 }
 

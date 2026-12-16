@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import http from "node:http";
 import { readFileSync } from "node:fs";
 
-import { createAxiosForwarder, FORWARD_TIMEOUT_MS, PROBE_TIMEOUT_MS } from "./forward.ts";
+import { createAxiosForwarder, parseRetryAfterMs, FORWARD_TIMEOUT_MS, PROBE_TIMEOUT_MS } from "./forward.ts";
 
 // Salida HTTP del POS offline (S1, S2 / casos A8, A9, A10 de
 // `odd/tasks/pos-offline-desktop.md`).
@@ -168,3 +168,15 @@ test("sin URL del API el forwarder no se construye", () => {
   assert.throws(() => createAxiosForwarder(""), /NEXT_PUBLIC_API_URL/);
   assert.throws(() => createAxiosForwarder("   "), /NEXT_PUBLIC_API_URL/);
 });
+
+// S1/A8: Retry-After (segundos o fecha HTTP) se respeta en el backoff.
+test("Retry-After se traduce a milisegundos (S1)", () => {
+  assert.equal(parseRetryAfterMs("120"), 120_000);
+  assert.equal(parseRetryAfterMs(["30"]), 30_000);
+  assert.equal(parseRetryAfterMs("0"), 0);
+  assert.equal(parseRetryAfterMs("basura"), null);
+  const fechaFutura = new Date(Date.now() + 60_000).toUTCString();
+  const ms = parseRetryAfterMs(fechaFutura);
+  assert.ok(ms !== null && ms > 0 && ms <= 61_000);
+});
+

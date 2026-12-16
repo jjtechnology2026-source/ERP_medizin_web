@@ -39,7 +39,10 @@ function cuerpoRecaptura(overrides = {}) {
   return {
     fiscal_date: "2026-01-01",
     z_number: 55,
-    maquina: { z_report: { numero: 55, total_ves: 1234.5, ultimo_documento: 10 } },
+    maquina: {
+      serial_maquina: "SER-9",
+      z_report: { numero: 55, total_ves: 1234.5, ultimo_documento: 10 },
+    },
     motivo: "Z fisico extraviado en caja; se recaptura desde la lectura de la maquina",
     ...overrides,
   };
@@ -91,7 +94,11 @@ test("la recaptura encola el z.report desde la lectura de la maquina y audita qu
   assert.equal(filas[0].key, "z.report:ses-1:2026-01-01:maquina_fiscal:55");
   const payload = JSON.parse(filas[0].payload);
   assert.equal(payload.capturaMaquina.z_number_maquina, 55);
-  assert.equal(payload.capturaMaquina.maquina.z_report.total_ves, 1234.5);
+  assert.equal(payload.capturaMaquina.fiscal_serial, "SER-9");
+  assert.equal(payload.capturaMaquina.maquina.total, 1234.5);
+  assert.equal(payload.capturaMaquina.maquina.doc_to, "10");
+  assert.equal(payload.capturaMaquina.maquina.serial_maquina, undefined);
+  assert.equal(payload.registro.fiscal_serial, "SER-9");
   assert.equal(payload.registro.origen, "maquina_fiscal");
   assert.equal(payload.registro.sesion_caja_id, "ses-1");
 

@@ -87,6 +87,7 @@ function OfflineZRecaptureActive() {
           data: {
             fiscal_date: fecha.trim(),
             z_number: numero,
+            fiscal_serial: serial.trim(),
             motivo: motivo.trim(),
             maquina: {
               serial_maquina: serial.trim(),

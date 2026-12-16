@@ -3,6 +3,7 @@ import { CAPABILITIES } from "@/modules/offline/lib/platform";
 import { rateRequest } from "@/modules/core/api/rate-request";
 import { parseCashierSession } from "@/modules/offline/lib/session-response";
 import { parseSubmitOrderResponse, type SubmitOrderResult } from "@/modules/offline/lib/order-response";
+import { sessionIdFromOpenResponse } from "@/modules/offline/lib/session-response";
 import { getSession } from "next-auth/react";
 import axios from "axios";
 import type {
@@ -239,9 +240,7 @@ async fetchCurrentRate(): Promise<number> {
     // permiso offline del turno. Si el backend no lo firma, la caja abre igual
     // pero sin venta offline: la apertura no se bloquea por esto.
     if (CAPABILITIES.offline) {
-      const sesionCajaId = String(
-        data?.id ?? data?.sesion?.id ?? data?.sesion_caja_id ?? data?.sesionCaja?.id ?? "",
-      );
+      const sesionCajaId = sessionIdFromOpenResponse(data);
 
       if (sesionCajaId !== "") {
         try {

@@ -317,3 +317,28 @@ test("releaseBlocked rechaza una fila que no existe o que no esta en blocked (D5
   assert.equal(driver.get("SELECT state FROM outbox WHERE seq = ?", [pendiente.seq]).state, "pending");
   assert.equal(driver.get("SELECT count(*) AS total FROM outbox").total, 1);
 });
+
+// S1/A8: un 429/503 con retryAfterMs lo propaga el motor al outbox.
+test("markFailed respeta el retryAfterMs pedido por el servidor (S1)", async (t) => {
+  const driver = await openBaseDePrueba(t, "outbox-retry-after");
+  const item = enqueue(driver, venta("ORD-0001"));
+  assert.equal(claim(driver, item.seq, T0), true);
+
+  markFailed(driver, item.seq, "servidor: HTTP 429", T0, 30_000);
+
+  const row = driver.get("SELECT next_attempt_at AS next FROM outbox WHERE seq = ?", [item.seq]);
+  assert.equal(row.next, new Date(Date.parse(T0) + 30_000).toISOString());
+});
+
+// S1: si una dependencia desaparecio (p.ej. reserva de devolucion liberada), la
+// fila dependiente no queda trabada para siempre.
+test("una dependencia borrada no bloquea la fila dependiente (S1)", async (t) => {
+  const driver = await openBaseDePrueba(t, "outbox-dependencia-borrada");
+  const primera = enqueue(driver, venta("ORD-0001"));
+  const segunda = enqueue(driver, venta("ORD-0002", { dependsOn: primera.seq }));
+  driver.run("DELETE FROM outbox WHERE seq = ?", [primera.seq]);
+
+  const siguiente = nextRunnable(driver, T0);
+  assert.equal(siguiente.seq, segunda.seq);
+});
+

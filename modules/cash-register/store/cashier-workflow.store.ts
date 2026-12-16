@@ -9,7 +9,7 @@ import { resolveNotaCreditoPaymentMethod } from "@/modules/facturas/lib/nota-cre
 import fiscalPrinterClient from "@/modules/cash-register/api/fiscal-printer-client";
 import { buildFiscalPayload } from "@/modules/cash-register/lib/fiscal-payload";
 import { reconcileFiscalTotal } from "@/modules/cash-register/lib/money";
-import { facturacionRejected } from "@/modules/cash-register/lib/fiscal-fallback";
+import { facturacionRejected, type FallbackInvoice } from "@/modules/cash-register/lib/fiscal-fallback";
 import { runOrderFallback } from "@/modules/cash-register/lib/fiscal-fallback-flow";
 import { persistLocalSale, quoteBlockReasonForCart, issuedFiscalForCart, cartSignature, matchesControlNumber, type IssuedFiscalDocument } from "@/modules/cash-register/lib/local-sale-persist";
 import { offlineSaleIntentService } from "@/modules/cash-register/api/offline-sale-intent.service";
@@ -57,6 +57,8 @@ interface CashierWorkflowStore extends CashierWorkflowState {
    * otro.
    */
   fiscalIssued: Record<string, IssuedFiscalDocument>;
+  /** Comprobantes POS80 ya impresos, indexados por carrito (reintento sin reimprimir). */
+  pos80Issued: Record<string, { invoice: FallbackInvoice; signature: string }>;
   load: (pharmacyId?: string) => Promise<void>;
   ensureSession: () => Promise<void>;
   selectCashBox: (id: string | null) => void;
@@ -76,7 +78,7 @@ interface CashierWorkflowStore extends CashierWorkflowState {
 }
 
 const initialState: CashierWorkflowState &
-  Pick<CashierWorkflowStore, "currentRate" | "fiscalIssued"> = {
+  Pick<CashierWorkflowStore, "currentRate" | "fiscalIssued" | "pos80Issued"> = {
   isLoading: false,
   isSubmitting: false,
   isCashierRole: true,
@@ -91,6 +93,7 @@ const initialState: CashierWorkflowState &
   currentRate: 0,
   fiscalAvailable: null,
   fiscalIssued: {},
+  pos80Issued: {},
 };
 
 // Un solo intento de auto-apertura por montaje del POS: evita reintentos en
@@ -402,6 +405,11 @@ export const useCashierWorkflowStore = create<CashierWorkflowStore>((set, get) =
           return null;
         }
         stampChannel(chosen);
+        const cart = currentCart();
+        const cartKey = String(order.id);
+        const firma = cart ? cartSignature(cart) : "";
+        const emitida = get().pos80Issued[cartKey];
+        const reutilizar = emitida !== undefined && emitida.signature === firma ? emitida.invoice : null;
         const pos80 = await runOrderFallback({
           header,
           order,
@@ -411,6 +419,8 @@ export const useCashierWorkflowStore = create<CashierWorkflowStore>((set, get) =
           sessionId: activeSession.id,
           submitOrder: submitOrderTracked,
           print: printNoFiscalTicket,
+          existingInvoice: reutilizar,
+          alreadyPrinted: reutilizar !== null,
         });
         if (!pos80.printed) {
           // La orden NO se envio: `runOrderFallback` no registra sin papel, y
@@ -420,6 +430,14 @@ export const useCashierWorkflowStore = create<CashierWorkflowStore>((set, get) =
             errorMessage: `No se pudo imprimir el comprobante en la POS80: ${pos80.printError}. La venta no se registró.`,
           });
           return null;
+        }
+        if (reutilizar === null) {
+          set({
+            pos80Issued: {
+              ...get().pos80Issued,
+              [cartKey]: { invoice: pos80.invoice, signature: firma },
+            },
+          });
         }
         if (!pos80.persisted) {
           // El papel ya salio y el backend no registro la orden. Es la
@@ -436,9 +454,12 @@ export const useCashierWorkflowStore = create<CashierWorkflowStore>((set, get) =
           });
           return null;
         }
+        const restantesPos80 = { ...get().pos80Issued };
+        delete restantesPos80[cartKey];
         set({
           isSubmitting: false,
           errorMessage: null,
+          pos80Issued: restantesPos80,
           infoMessage: offlineSaved
             ? offlineSavedInfo(offlineResult)
             : "Venta registrada con comprobante POS80",

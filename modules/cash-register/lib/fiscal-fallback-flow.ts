@@ -10,6 +10,7 @@
 import {
   buildFallbackInvoice,
   applyFallbackInvoiceToOrder,
+  type FallbackInvoice,
   buildFallbackZReport,
   buildFallbackNote,
   type FallbackNote,
@@ -239,6 +240,10 @@ export interface OrderFallbackInputs<TResult extends { ordenId: string }> {
     sessionId: string,
   ) => Promise<TResult>;
   print: PrintFn;
+  /** Identidad ya impresa de este carrito: un reintento no emite otra. */
+  existingInvoice?: FallbackInvoice | null;
+  /** El papel ya salio en un intento anterior: no se imprime de nuevo. */
+  alreadyPrinted?: boolean;
 }
 
 export interface OrderFallbackOutcome {
@@ -253,6 +258,7 @@ export interface OrderFallbackOutcome {
    * sistema aunque el cliente se lleve el ticket (Regla R6, direccion inversa).
    */
   persisted: boolean;
+  invoice: FallbackInvoice;
   printError?: string;
   persistError?: string;
 }
@@ -261,17 +267,20 @@ export async function runOrderFallback<TResult extends { ordenId: string }>(
   inputs: OrderFallbackInputs<TResult>,
 ): Promise<OrderFallbackOutcome> {
   const order = inputs.order as unknown as FallbackOrderShape;
-  const invoice = buildFallbackInvoice(order);
+  const invoice = inputs.existingInvoice ?? buildFallbackInvoice(order);
   const fallbackOrder = applyFallbackInvoiceToOrder(inputs.order, invoice);
 
-  const printOutcome = await inputs.print(
-    buildSaleTicketForOrder({
-      header: inputs.header,
-      order,
-      controlNumber: invoice.numeroControl,
-      date: fmtDate(invoice.fecha),
-    }),
-  );
+  const printOutcome: NoFiscalPrintResult =
+    inputs.alreadyPrinted === true
+      ? { printed: true, via: "usb" as const }
+      : await inputs.print(
+          buildSaleTicketForOrder({
+            header: inputs.header,
+            order,
+            controlNumber: invoice.numeroControl,
+            date: fmtDate(invoice.fecha),
+          }),
+        );
 
   // Sin papel no hay venta: la orden NO se envia. Antes se enviaba igual y el
   // resultado del print solo se devolvia como dato informativo, asi que un
@@ -284,6 +293,7 @@ export async function runOrderFallback<TResult extends { ordenId: string }>(
       fiscalFallback: true,
       printed: false,
       persisted: false,
+      invoice,
       printError:
         printOutcome.error || "No se pudo imprimir el comprobante en la POS80",
     };
@@ -324,6 +334,7 @@ export async function runOrderFallback<TResult extends { ordenId: string }>(
     fiscalFallback: true,
     printed: true,
     persisted,
+    invoice,
     ...(persistError ? { persistError } : {}),
   };
 }

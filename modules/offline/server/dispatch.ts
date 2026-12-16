@@ -453,6 +453,12 @@ function guardarVenta(ctx: OfflineRequestContext, now: string): OfflineResponse 
     };
   }
 
+  const importesInvalidos = validarImportesVenta(modelo);
+
+  if (importesInvalidos !== null) {
+    return importesInvalidos;
+  }
+
   // D12: el doble clic en cobrar vuelve con el mismo id. Se devuelve lo mismo y no
   // se escribe nada: ni segunda orden, ni doble descuento de stock.
   const yaGuardada = getLocalOrder(ctx.driver, orderId);
@@ -716,6 +722,44 @@ function fechaLocalDe(iso: string): string | null {
   const d = String(fecha.getDate()).padStart(2, "0");
 
   return `${y}-${m}-${d}`;
+}
+
+/** Rechaza totales, precios o pagos negativos antes de tocar SQLite. */
+function validarImportesVenta(modelo: Record<string, unknown>): OfflineResponse | null {
+  const rechazo = (detalle: string): OfflineResponse => ({
+    status: 400,
+    body: {
+      success: false,
+      offline: true,
+      code: "INVALID_AMOUNT",
+      message: `La venta tiene un importe inválido: ${detalle}.`,
+    },
+  });
+
+  const total = numeroFinito(modelo.totalreal);
+  if (total === null || total < 0) return rechazo("totalreal negativo o inválido");
+
+  const lineas = Array.isArray(modelo.medications) ? modelo.medications : [];
+  for (const cruda of lineas) {
+    const linea = registro(cruda);
+    if (linea === null) continue;
+    const precio = numeroFinito(linea.price);
+    if (precio === null || precio < 0) return rechazo("una línea tiene precio negativo");
+    if (linea.total !== undefined && linea.total !== null) {
+      const totalLinea = numeroFinito(linea.total);
+      if (totalLinea === null || totalLinea < 0) return rechazo("una línea tiene total negativo");
+    }
+  }
+
+  const pagos = Array.isArray(modelo.payments) ? modelo.payments : [];
+  for (const crudo of pagos) {
+    const pago = registro(crudo);
+    if (pago === null) continue;
+    const monto = numeroFinito(pago.amount ?? pago.monto);
+    if (monto === null || monto < 0) return rechazo("un pago tiene monto negativo");
+  }
+
+  return null;
 }
 
 /** Copia el modelo sin los campos de PIN que solo consume el gate local. */
@@ -1725,6 +1769,9 @@ function resolverVentaAcreditada(driver: SqlDriver, orderId: string): void {
  */
 function liberarReservaDevolucion(driver: SqlDriver, seq: number, clave: string): void {
   driver.transaction(() => {
+    // Quien haya encolado Z/cierre detras de esta reserva no puede quedar
+    // apuntando a una fila borrada: el LEFT JOIN la dejaria trabada para siempre.
+    driver.run("UPDATE outbox SET depends_on = NULL WHERE depends_on = ?", [seq]);
     driver.run("DELETE FROM outbox WHERE seq = ? AND idempotency_key = ?", [seq, clave]);
   });
 }
@@ -2324,6 +2371,35 @@ function encolarZ(
   };
 }
 
+/** Acepta la lectura plana del backend o la forma anidada de la UI de recaptura. */
+function normalizarMaquinaRecaptura(
+  raw: Record<string, unknown> | null,
+): Record<string, unknown> | null {
+  if (raw === null) return null;
+  const anidada = esRegistro(raw.z_report) ? raw.z_report : esRegistro(raw.zReport) ? raw.zReport : null;
+  if (anidada === null) return raw;
+  const plana: Record<string, unknown> = {};
+  const numeros: Array<[string, unknown]> = [
+    ["total", anidada.total_ves ?? anidada.totalVes ?? anidada.total],
+    ["exento", anidada.exento],
+    ["base", anidada.base],
+    ["iva", anidada.iva],
+  ];
+  for (const [clave, valor] of numeros) {
+    const n = numeroFinito(valor);
+    if (n !== null) plana[clave] = n;
+  }
+  const docFrom = texto(anidada.doc_from) ?? texto(anidada.documento_desde);
+  const docTo =
+    texto(anidada.doc_to) ??
+    texto(anidada.documento_hasta) ??
+    texto(anidada.ultimo_documento);
+  if (docFrom !== null) plana.doc_from = docFrom;
+  if (docTo !== null) plana.doc_to = docTo;
+  if (esRegistro(anidada.detalle)) plana.detalle = anidada.detalle;
+  return plana;
+}
+
 function respuestaZInvalido(message: string): OfflineResponse {
   return {
     status: 400,
@@ -2383,15 +2459,20 @@ function recapturarZ(ctx: OfflineRequestContext, now: string): OfflineResponse {
     texto(cuerpo.sesion_caja_id) ?? texto(cuerpo.sesionCajaId) ?? lease.sesionCajaId;
   const fecha =
     texto(cuerpo.fiscal_date) ?? texto(cuerpo.fiscalDate) ?? fechaLocalDe(now) ?? now.slice(0, 10);
-  const maquina = registro(
+  const maquinaCruda = registro(
     cuerpo.maquina ?? cuerpo.lectura_maquina ?? cuerpo.lecturaMaquina,
   );
+  const maquina = normalizarMaquinaRecaptura(maquinaCruda);
+  const zReportCrudo = esRegistro(maquinaCruda?.z_report ?? maquinaCruda?.zReport)
+    ? (maquinaCruda?.z_report ?? maquinaCruda?.zReport)
+    : null;
   const numeroCrudo =
     cuerpo.z_number_maquina ??
     cuerpo.z_number ??
     cuerpo.zNumber ??
     maquina?.z_number ??
-    maquina?.z_number_maquina;
+    maquina?.z_number_maquina ??
+    (esRegistro(zReportCrudo) ? zReportCrudo.numero ?? zReportCrudo.z_number : undefined);
   const numeroZ = numeroZDe(numeroCrudo);
   const origenCrudo = cuerpo.origen ?? cuerpo.origen_facturacion;
   // La recaptura es desde la lectura de la maquina; si el cuerpo declara otro
@@ -2412,8 +2493,10 @@ function recapturarZ(ctx: OfflineRequestContext, now: string): OfflineResponse {
     fiscalSerial:
       texto(cuerpo.fiscal_serial) ??
       texto(cuerpo.fiscalSerial) ??
-      texto(maquina?.fiscal_serial) ??
-      texto(maquina?.fiscalSerial),
+      texto(maquinaCruda?.fiscal_serial) ??
+      texto(maquinaCruda?.fiscalSerial) ??
+      texto(maquinaCruda?.serial_maquina) ??
+      texto(maquinaCruda?.serialMaquina),
     totales: totalesZ(ctx.driver, sesionCajaId, modo === "maquina_fiscal" ? maquina : null),
     sesionCajaId,
     cajaId: lease.cajaId,

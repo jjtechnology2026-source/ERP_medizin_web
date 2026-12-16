@@ -24,6 +24,7 @@
 // 4. Espacio en disco antes de cobrar (B8): se mira el espacio libre de la
 //    carpeta de la base; por debajo del umbral documentado, DISK_FULL.
 
+import { rmSync } from "node:fs";
 import { dirname } from "node:path";
 
 import type { SqlDriver } from "../lib/db/driver.ts";
@@ -288,6 +289,15 @@ function restaurarRespaldo(
   }
 
   restoreBackupFile(respaldo, path);
+
+  // El respaldo ya se copio sobre la base: dejarlo en disco haria que el proximo
+  // arranque choque con `VACUUM INTO` (no sobrescribe) y falle para siempre con
+  // DB_BACKUP_FAILED.
+  try {
+    rmSync(respaldo, { force: true });
+  } catch {
+    // Si no se puede borrar, el respaldo restaurado sigue siendo valido.
+  }
 
   return true;
 }

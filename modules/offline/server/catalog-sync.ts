@@ -44,6 +44,8 @@ export interface CatalogRefreshOptions {
   ttlMs?: number;
   limit?: number;
   maxPages?: number;
+  /** Fuerza una descarga nueva aunque haya otra en vuelo (post-venta). */
+  forceFresh?: boolean;
 }
 
 export type CatalogRefreshResult =
@@ -77,7 +79,24 @@ export function refreshCatalog(
   const existente = inFlight.get(driver);
 
   if (existente !== undefined) {
-    return existente;
+    if (options.forceFresh !== true) {
+      return existente;
+    }
+
+    // Post-venta: la descarga en vuelo empezo antes de la venta confirmada y
+    // trae stock viejo. Se encadena otra descarga nueva para cuando termine.
+    const siguiente = existente
+      .then(
+        () => descargarYGuardar(driver, forwarder, options),
+        () => descargarYGuardar(driver, forwarder, options),
+      )
+      .finally(() => {
+        if (inFlight.get(driver) === siguiente) {
+          inFlight.delete(driver);
+        }
+      });
+    inFlight.set(driver, siguiente);
+    return siguiente;
   }
 
   const promesa = descargarYGuardar(driver, forwarder, options).finally(() => {

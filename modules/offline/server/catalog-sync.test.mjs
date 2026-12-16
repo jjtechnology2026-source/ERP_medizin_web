@@ -414,3 +414,36 @@ test("el loop de catalogo sigue la farmacia vigente y no la primera (S22)", asyn
   }
 });
 
+
+// S1/S22: si una descarga de catalogo anterior a la venta sigue en vuelo, el
+// refresco post-venta forceFresh no puede reusar esa promesa vieja.
+test("un refresco forceFresh espera al que esta en vuelo y descarga de nuevo (S1)", async (t) => {
+  const driver = await openBaseDePrueba(t, "catalog-sync-force-fresh");
+  let liberarPrimera;
+  let avisarPrimera;
+  const primeraStarted = new Promise((resolve) => { avisarPrimera = resolve; });
+  let llamadas = 0;
+  const forwarder = {
+    async forward() {
+      llamadas += 1;
+      if (llamadas === 1) {
+        avisarPrimera();
+        await new Promise((resolve) => { liberarPrimera = resolve; });
+        return { ok: true, status: 200, body: respuestaCatalogo([medicamento({ product_id: "products:P-1", stock: 10 })]) };
+      }
+      return { ok: true, status: 200, body: respuestaCatalogo([medicamento({ product_id: "products:P-1", stock: 7 })]) };
+    },
+  };
+
+  const primera = refreshCatalog(driver, forwarder, { pharmacyId: "F-1", now: NOW });
+  await primeraStarted;
+  const segunda = refreshCatalog(driver, forwarder, { pharmacyId: "F-1", now: NOW, forceFresh: true });
+  liberarPrimera();
+
+  const [r1, r2] = await Promise.all([primera, segunda]);
+  assert.equal(r1.ok, true);
+  assert.equal(r2.ok, true);
+  assert.equal(llamadas, 2, "se hizo una descarga nueva despues de la vieja");
+  assert.equal(effectiveStock(driver, "products:P-1", "L-1"), 7);
+});
+

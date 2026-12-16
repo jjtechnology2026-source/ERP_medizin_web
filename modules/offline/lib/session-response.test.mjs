@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { localSessionResponse, parseCashierSession } from "./session-response.ts";
+import { localSessionResponse, parseCashierSession, sessionIdFromOpenResponse } from "./session-response.ts";
 
 // S21 (A3, B9): reabrir la app sin internet tiene que restaurar el turno activo
 // que el POS sabe consumir. El sidecar responde la sesion local con los nombres
@@ -82,3 +82,14 @@ test("el parser acepta la forma snake_case del backend y la camelCase del lease"
   assert.equal(lease.openedByUserId, "u-2");
   assert.equal(lease.approvalStatus, "approved");
 });
+
+// S1/C1: el id de la sesion de apertura se lee tambien del sobre ApiResponse.
+test("sessionIdFromOpenResponse acepta el sobre data y la forma plana (S1)", () => {
+  assert.equal(sessionIdFromOpenResponse({ success: true, data: { id: "ses-1" } }), "ses-1");
+  assert.equal(sessionIdFromOpenResponse({ success: true, data: { sesion: { id: "ses-2" } } }), "ses-2");
+  assert.equal(sessionIdFromOpenResponse({ id: "ses-3" }), "ses-3");
+  assert.equal(sessionIdFromOpenResponse({ data: { sesion_caja_id: "ses-4" } }), "ses-4");
+  assert.equal(sessionIdFromOpenResponse(null), "");
+  assert.equal(sessionIdFromOpenResponse({ success: true, data: {} }), "");
+});
+

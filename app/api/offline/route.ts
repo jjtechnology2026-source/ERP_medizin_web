@@ -424,10 +424,19 @@ interface IntencionVentaRequest {
  * en vez de cobrar una venta que no se va a poder guardar.
  */
 async function resolverIntencionVenta(request: IntencionVentaRequest): Promise<NextResponse> {
-  const [{ getOfflineDriver }, { handleOfflineRequest }] = await Promise.all([
+  const [{ getOfflineDriver, checkWriteAllowed }, { handleOfflineRequest }] = await Promise.all([
     import("@/modules/offline/server/store.ts"),
     import("@/modules/offline/server/dispatch.ts"),
   ]);
+
+  const rechazo = checkWriteAllowed();
+
+  if (rechazo !== null) {
+    return NextResponse.json(
+      { success: false, offline: true, code: rechazo.code, message: rechazo.message },
+      { status: rechazo.status },
+    );
+  }
 
   const driver = await getOfflineDriver();
   const resultado = await handleOfflineRequest({

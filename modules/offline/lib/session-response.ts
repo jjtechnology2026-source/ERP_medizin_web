@@ -20,6 +20,33 @@ function normalizeApprovalStatus(status: string): CashierSession["approvalStatus
 }
 
 /**
+ * Id de la sesion abierta en la respuesta de `POST /admin/sesiones/apertura`.
+ * El backend real envuelve en `{success,data:{id}}`; se acepta tambien la forma
+ * plana por compatibilidad.
+ */
+export function sessionIdFromOpenResponse(data: unknown): string {
+  if (typeof data !== "object" || data === null || Array.isArray(data)) return "";
+  const root = data as Record<string, unknown>;
+  const payload =
+    typeof root.data === "object" && root.data !== null && !Array.isArray(root.data)
+      ? (root.data as Record<string, unknown>)
+      : root;
+  const sesion = payload.sesion;
+  const anidada =
+    typeof sesion === "object" && sesion !== null && !Array.isArray(sesion)
+      ? (sesion as Record<string, unknown>)
+      : null;
+  const crudo =
+    payload.id ??
+    payload.sesion_caja_id ??
+    anidada?.id ??
+    (typeof payload.sesionCaja === "object" && payload.sesionCaja !== null
+      ? (payload.sesionCaja as Record<string, unknown>).id
+      : undefined);
+  return typeof crudo === "string" ? crudo.trim() : "";
+}
+
+/**
  * Respuesta de sesion local: los campos del lease firmado y los nombres que lee
  * el parser existente del POS (`fetchActiveSession` / `parseSession`).
  */

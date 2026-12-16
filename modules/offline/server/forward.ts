@@ -43,7 +43,7 @@ export interface ForwardRequest {
 }
 
 export type ForwardResult =
-  | { ok: true; status: number; body: unknown }
+  | { ok: true; status: number; body: unknown; retryAfterMs?: number }
   | { ok: false; reason: "network" | "timeout"; message: string };
 
 export interface Forwarder {
@@ -99,7 +99,15 @@ export function createAxiosForwarder(
           maxRedirects: FORWARD_MAX_REDIRECTS,
         });
 
-        return { ok: true, status: response.status, body: response.data };
+        const retryAfterMs = parseRetryAfterMs(
+          response.headers?.["retry-after"] ?? response.headers?.["Retry-After"],
+        );
+        return {
+          ok: true,
+          status: response.status,
+          body: response.data,
+          ...(retryAfterMs === null ? {} : { retryAfterMs }),
+        };
       } catch (error) {
         const code = (error as { code?: unknown }).code;
         const reason = typeof code === "string" && TIMEOUT_CODES.includes(code) ? "timeout" : "network";
@@ -112,6 +120,18 @@ export function createAxiosForwarder(
       }
     },
   };
+}
+
+/** `Retry-After` de una respuesta 429/503 a milisegundos (segundos o fecha HTTP). */
+export function parseRetryAfterMs(value: unknown): number | null {
+  const raw = Array.isArray(value) ? value[0] : value;
+  const texto = typeof raw === "string" ? raw.trim() : "";
+  if (texto === "") return null;
+  const segundos = Number(texto);
+  if (Number.isFinite(segundos) && segundos >= 0) return Math.round(segundos * 1000);
+  const fecha = Date.parse(texto);
+  if (!Number.isNaN(fecha)) return Math.max(0, fecha - Date.now());
+  return null;
 }
 
 function normalizeTimeout(value: number | undefined): number {

@@ -39,6 +39,8 @@ export interface PushResult {
   response?: unknown;
   errorKind?: "network" | "server" | "auth" | "rejected";
   message?: string;
+  /** Retardo pedido por el servidor (`Retry-After`) en milisegundos. */
+  retryAfterMs?: number;
 }
 
 /**
@@ -227,7 +229,7 @@ function resolverFalloDePush(
   // A9: un 401 es sesion vencida, no un rechazo de la venta. Se reintenta con
   // backoff y se corta el ciclo, sin convertir la venta cobrada en conflicto.
   if (push.errorKind === "auth") {
-    markFailed(driver, item.seq, `sesion: ${detalle}`, now);
+    markFailed(driver, item.seq, `sesion: ${detalle}`, now, push.retryAfterMs);
     summary.retried += 1;
 
     return "network";
@@ -256,7 +258,13 @@ function resolverFalloDePush(
 
   // 408, 429, 5xx, `errorKind: "server"` y cualquier fallo sin diagnostico claro:
   // transitorio. Una venta no puede frenar a las de atras por un 503 pasajero.
-  markFailed(driver, item.seq, `${esTransitorio(push.status) ? "servidor" : "fallo"}: ${detalle}`, now);
+  markFailed(
+    driver,
+    item.seq,
+    `${esTransitorio(push.status) ? "servidor" : "fallo"}: ${detalle}`,
+    now,
+    push.retryAfterMs,
+  );
   summary.retried += 1;
 
   return null;

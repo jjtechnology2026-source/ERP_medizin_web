@@ -111,6 +111,7 @@ async function runOfflineSyncOnce(
         pharmacyId: lease.pharmacyId,
         headers: { Authorization: `Bearer ${token}` },
         now: options.now ?? new Date().toISOString(),
+        forceFresh: true,
       });
     } catch {
       // Refresco best-effort: nunca convierte un ciclo exitoso en error.

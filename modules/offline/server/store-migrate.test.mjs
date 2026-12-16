@@ -251,3 +251,34 @@ test("una base al dia abre sin respaldo nuevo y sin modo solo lectura", async (t
   const ordenes = driver.get("SELECT count(*) AS total FROM order_local");
   assert.equal(ordenes.total, 1);
 });
+
+// F3/S1: tras restaurar el respaldo por una migracion fallida, el proximo intento
+// no puede quedar trabado con DB_BACKUP_FAILED por el .bak que dejo el restore.
+test("tras restaurar respaldo se puede reintentar la migracion sin DB_BACKUP_FAILED (F3, S1)", async (t) => {
+  const dir = await directorio(t);
+  const path = await baseEnVersion(dir, 1);
+  const sabotaje = await openSqliteDriver(path);
+  sabotaje.exec("ALTER TABLE product_cache ADD COLUMN controlled INTEGER");
+  sabotaje.close();
+  conRuta(t, path);
+
+  await assert.rejects(
+    () => getOfflineDriver(),
+    (error) => {
+      assert.equal(error.code, "DB_MIGRATION_FAILED");
+      return true;
+    },
+  );
+
+  resetOfflineStoreForTests();
+  await assert.rejects(
+    () => getOfflineDriver(),
+    (error) => {
+      assert.equal(error.code, "DB_MIGRATION_FAILED");
+      assert.notEqual(error.code, "DB_BACKUP_FAILED");
+      return true;
+    },
+  );
+  resetOfflineStoreForTests();
+});
+
