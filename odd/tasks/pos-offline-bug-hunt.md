@@ -15,19 +15,19 @@ Sesión de revisión de lógica del sistema offline de Mara (web + escritorio, m
 
 | ID | Tarea | Specs | Ruta | Commit |
 | --- | --- | --- | --- | --- |
-| T1 | Orden FIFO: arqueo/Z/cierre/transacción no adelantan ventas pendientes | S1 | inline | pendiente |
-| T2 | Conflictos del outbox (Z/arqueo/transacción/cierre) bloquean el cierre | S1 | inline | pendiente |
-| T3 | 401 en sync no convierte ventas en conflicto (reintenta tras refrescar sesión) | S1 | inline | pendiente |
-| T4 | Ciclos de sync solapados: single-flight y rearme solo al arranque | S1 | inline | pendiente |
-| T5 | Pagos en divisa (method dollars/divisaElectronica) al libro de caja en USD | S1 | inline | pendiente |
-| T6 | Lease firmado atado a la fila session_lease (no se puede editar vencimiento) | S1 | inline | pendiente |
-| T7 | Producto fuera del catálogo local bloquea con CATALOG_MISSING (D8) | S1 | inline | pendiente |
-| T8 | Cerrar turno cierra el lease local (portero de update y /sesiones/activa) | S1 | inline | pendiente |
-| T9 | Devolución con reserva blocked tras crash se reintenta en vez de quedar trabada | S1 | inline | pendiente |
-| T10 | Sustituir producto recalcula los movimientos de caja de la venta | S1 | inline | pendiente |
-| T11 | Transacciones de turno sin id explícito no se pisan entre sí | S1 | inline | pendiente |
-| T12 | Reintento explícito de cierre rearma la fila cierre en conflict | S1 | inline | pendiente |
-| T13 | Catálogo: TTL y refresco por farmacia no quedan pegados al primer turno/farmacia | S1 | inline | pendiente |
+| T1 | Orden FIFO: arqueo/Z/cierre/transacción no adelantan ventas pendientes | S1 | inline | a85378c |
+| T2 | Conflictos del outbox (Z/arqueo/transacción/cierre) bloquean el cierre | S1 | inline | 854447b |
+| T3 | 401 en sync no convierte ventas en conflicto (reintenta tras refrescar sesión) | S1 | inline | a4f44a5 |
+| T4 | Ciclos de sync solapados: single-flight y rearme solo al arranque | S1 | inline | e8cb617 |
+| T5 | Pagos en divisa (method dollars/divisaElectronica) al libro de caja en USD | S1 | inline | ef5edbc |
+| T6 | Lease firmado atado a la fila session_lease (no se puede editar vencimiento) | S1 | inline | 8106942 |
+| T7 | Producto fuera del catálogo local bloquea con CATALOG_MISSING (D8) | S1 | inline | c8566f0 |
+| T8 | Cerrar turno cierra el lease local (portero de update y /sesiones/activa) | S1 | inline | dfe1d30 |
+| T9 | Devolución con reserva blocked tras crash se reintenta en vez de quedar trabada | S1 | inline | 95a6f9a |
+| T10 | Sustituir producto recalcula los movimientos de caja de la venta | S1 | inline | 9dd0e8c |
+| T11 | Transacciones de turno sin id explícito no se pisan entre sí | S1 | inline | 87ca1a1 |
+| T12 | Reintento explícito de cierre rearma la fila cierre en conflict | S1 | inline | 7847e66 |
+| T13 | Catálogo: TTL y refresco por farmacia no quedan pegados al primer turno/farmacia | S1 | inline | 003add8 |
 
 ## Log
 
@@ -44,3 +44,5 @@ Sesión de revisión de lógica del sistema offline de Mara (web + escritorio, m
   >
   > Si encontrás un bug: arreglo mínimo + test que falle antes y pase después + commit en inglés + scripts/release-desktop.sh <version> --allow-dirty (clave de firma en /var/tmp/mara-updater-signer; pasarla a ~/.tauri/mara.key). No pushees a master ni abras PR sin que te lo pida. Deudas abiertas: H3 (cifrado en reposo), C7 (estado local de aprobación de supervisor), D6/C5 (SurrealDB real), D9 (correlativos fiscales), MQTT por entorno, y rotar los tokens de R2 que pasaste por chat.
 - **L2** (hallazgos de exploración): 3 exploradores read-only reportaron 15 candidatos; se verifican contra el código y se corrigen los confirmados. B5 (bloqueo de PIN salteable adelantando el reloj del SO) queda documentado como limitación abierta porque requiere un reloj monótono inmune a la manipulación del sistema.
+
+- **L3** (cierre): los 13 fixes quedaron commiteados en `feat/pos-offline-desktop`; suite offline 555/555 y `npx tsc --noEmit` limpio. Queda abierto (documentado, sin fix): B5 (el bloqueo de PIN por 5 minutos se puede saltar adelantando el reloj del SO dentro de un lease vigente; hace falta un contador monotono inmune al reloj del sistema), el suscriptor MQTT atado a la primera farmacia (`delta-subscriber.ts` module-level `current`), y `transaccion` encolada sin `id` de idempotencia en el body (el backend podria duplicar un gasto si se pierde la respuesta HTTP).
