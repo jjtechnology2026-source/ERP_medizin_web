@@ -252,3 +252,23 @@ test("la venta anulada deja de ser conflicto y expone refundRequested (S24, T27)
     cerrar();
   }
 });
+
+// S1/C1/S24: un conflicto de Z, arqueo, transaccion o cierre es una fila que
+// necesita a una persona y tiene que bloquear el cierre, no desaparecer del conteo.
+test("los conflictos del outbox que no son ventas bloquean el cierre (C1, C9)", async () => {
+  const { driver, cerrar } = await base();
+
+  try {
+    cola(driver, "K1", "order.created", "done", "ORD-1");
+    cola(driver, "K2", "z.report", "conflict", "z:SES-1");
+    cola(driver, "K3", "arqueo", "conflict", "arqueo:SES-1");
+
+    const snapshot = readTraySnapshot(driver);
+
+    assert.equal(snapshot.counts.conflicts, 2);
+    assert.equal(snapshot.counts.pending, 0);
+    assert.equal(snapshot.counts.zPending, 1, "el Z en conflicto sigue sin registrarse");
+  } finally {
+    cerrar();
+  }
+});

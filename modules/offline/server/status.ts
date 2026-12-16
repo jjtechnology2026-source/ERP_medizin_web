@@ -162,8 +162,15 @@ function leerCola(driver: SqlDriver, readOnly: OfflineTraySnapshot["readOnly"]):
   const pendientes = driver.get<CountRow>(
     "SELECT COUNT(*) AS total FROM outbox WHERE state NOT IN ('done','conflict')",
   );
-  const conflictos = driver.get<CountRow>(
+  // Un conflicto de cualquier fila de la cola (Z, arqueo, transaccion, cierre)
+  // bloquea el cierre igual que una venta en conflicto. Las ventas ya se cuentan
+  // por order_local (el motor tambien les marca ahi el conflicto), asi que del
+  // outbox solo se suman los otros tipos para no contar dos veces.
+  const conflictosVentas = driver.get<CountRow>(
     "SELECT COUNT(*) AS total FROM order_local WHERE status IN ('conflict','rejected')",
+  );
+  const conflictosOutbox = driver.get<CountRow>(
+    "SELECT COUNT(*) AS total FROM outbox WHERE state = 'conflict' AND kind <> 'order.created'",
   );
   const incidentes = driver.get<CountRow>(
     "SELECT COUNT(*) AS total FROM order_local WHERE status = 'synced_incident'",
@@ -178,7 +185,7 @@ function leerCola(driver: SqlDriver, readOnly: OfflineTraySnapshot["readOnly"]):
 
   const counts: OfflineStatusCounts = {
     pending: toNumber(pendientes?.total),
-    conflicts: toNumber(conflictos?.total),
+    conflicts: toNumber(conflictosVentas?.total) + toNumber(conflictosOutbox?.total),
     incidents: toNumber(incidentes?.total),
     sanitaryIncidents: toNumber(incidentesSanitarios?.total),
     zPending: countPendingZ(driver),
@@ -211,7 +218,7 @@ function leerCola(driver: SqlDriver, readOnly: OfflineTraySnapshot["readOnly"]):
 /** Z impreso y no registrado en el backend (C9): tambien bloquea el cierre. */
 export function countPendingZ(driver: SqlDriver): number {
   const fila = driver.get<CountRow>(
-    "SELECT COUNT(*) AS total FROM outbox WHERE kind = 'z.report' AND state NOT IN ('done','conflict')",
+    "SELECT COUNT(*) AS total FROM outbox WHERE kind = 'z.report' AND state <> 'done'",
   );
 
   return toNumber(fila?.total);
