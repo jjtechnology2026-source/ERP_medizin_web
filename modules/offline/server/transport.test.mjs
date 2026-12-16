@@ -415,3 +415,16 @@ test("el transporte nunca lanza: forwarder o auth que explotan se reportan (§7.
   assert.equal(pushZ.ok, false);
   assert.equal(pushZ.errorKind, "rejected");
 });
+
+// A9: un 401 es sesion vencida (reintentable tras refrescar), nunca rechazo
+// definitivo de la venta.
+test("un 401 del backend se clasifica como auth y no como rechazo (A9)", async () => {
+  const forwarder = forwarderFalso(() => ok({ message: "token expirado" }, 401));
+  const transport = createHttpTransport(forwarder, authFalso(), { sesionCajaId: "ses-1" });
+
+  const push = await transport.push(item());
+
+  assert.equal(push.ok, false);
+  assert.equal(push.status, 401);
+  assert.equal(push.errorKind, "auth");
+});

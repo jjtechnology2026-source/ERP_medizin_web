@@ -127,6 +127,11 @@ export function createHttpTransport(
       return { status: "pending", detail: res.message };
     }
 
+    if (res.status === 401) {
+      // A9: sesion vencida al confirmar: no es un rechazo de la venta.
+      return { status: "pending", detail: "HTTP 401 al confirmar la orden" };
+    }
+
     if (res.status === 404) {
       return { status: "conflict", detail: "la orden no existe en el backend" };
     }
@@ -205,7 +210,11 @@ export function createHttpTransport(
           return { status: "applied" };
         }
 
-        if (push.errorKind === "network" || push.errorKind === "server") {
+        if (
+          push.errorKind === "network" ||
+          push.errorKind === "server" ||
+          push.errorKind === "auth"
+        ) {
           return { status: "pending", detail: push.message ?? "push no confirmado" };
         }
 
@@ -227,9 +236,11 @@ function clasificarPush(res: ForwardResult): PushResult {
   }
 
   const errorKind: PushResult["errorKind"] =
-    res.status === 408 || res.status === 429 || (res.status >= 500 && res.status <= 599)
-      ? "server"
-      : "rejected";
+    res.status === 401
+      ? "auth"
+      : res.status === 408 || res.status === 429 || (res.status >= 500 && res.status <= 599)
+        ? "server"
+        : "rejected";
 
   return {
     ok: false,

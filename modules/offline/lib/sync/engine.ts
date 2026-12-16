@@ -37,7 +37,7 @@ export interface PushResult {
   ok: boolean;
   status?: number;
   response?: unknown;
-  errorKind?: "network" | "server" | "rejected";
+  errorKind?: "network" | "server" | "auth" | "rejected";
   message?: string;
 }
 
@@ -219,6 +219,15 @@ function resolverFalloDePush(
   // A6: sin red. Backoff y alto: reintentar el resto solo quema intentos.
   if (push.errorKind === "network") {
     markFailed(driver, item.seq, `red: ${detalle}`, now);
+    summary.retried += 1;
+
+    return "network";
+  }
+
+  // A9: un 401 es sesion vencida, no un rechazo de la venta. Se reintenta con
+  // backoff y se corta el ciclo, sin convertir la venta cobrada en conflicto.
+  if (push.errorKind === "auth") {
+    markFailed(driver, item.seq, `sesion: ${detalle}`, now);
     summary.retried += 1;
 
     return "network";
