@@ -28,6 +28,9 @@ Sesión de revisión de lógica del sistema offline de Mara (web + escritorio, m
 | T11 | Transacciones de turno sin id explícito no se pisan entre sí | S1 | inline | 87ca1a1 |
 | T12 | Reintento explícito de cierre rearma la fila cierre en conflict | S1 | inline | 7847e66 |
 | T13 | Catálogo: TTL y refresco por farmacia no quedan pegados al primer turno/farmacia | S1 | inline | 003add8 |
+| T14 | PIN: bloqueo de 5 min medido también con uptime monótono (resistente a reloj hacia adelante) | S1 | inline | 80998ee |
+| T15 | Suscriptor MQTT se resuscribe al cambiar de farmacia | S1 | inline | 605cd78 |
+| T16 | Transacción/devolución encolada lleva `id` y `client_op_id` deterministas en el body | S1 | inline | de7e71d |
 
 ## Log
 
@@ -48,3 +51,5 @@ Sesión de revisión de lógica del sistema offline de Mara (web + escritorio, m
 - **L3** (cierre): los 13 fixes quedaron commiteados en `feat/pos-offline-desktop`; suite offline 555/555 y `npx tsc --noEmit` limpio. Queda abierto (documentado, sin fix): B5 (el bloqueo de PIN por 5 minutos se puede saltar adelantando el reloj del SO dentro de un lease vigente; hace falta un contador monotono inmune al reloj del sistema), el suscriptor MQTT atado a la primera farmacia (`delta-subscriber.ts` module-level `current`), y `transaccion` encolada sin `id` de idempotencia en el body (el backend podria duplicar un gasto si se pierde la respuesta HTTP).
 
 - **L4** (release 1.0.13): bloqueado por credenciales R2 ausentes del entorno (R2_ACCOUNT_ENDPOINT, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, R2_BUCKET). El script las busca en variables del entorno o en el .env de la raiz (no presente/con variables faltantes). La clave de firma existe en /var/tmp/mara-updater-signer; se puede pasar con TAURI_SIGNING_PRIVATE_KEY_PATH=/var/tmp/mara-updater-signer sin copiarla. Comando pendiente cuando esten los tokens rotados: `TAURI_SIGNING_PRIVATE_KEY_PATH=/var/tmp/mara-updater-signer scripts/release-desktop.sh 1.0.13 --allow-dirty`.
+
+- **L5** (deudas): cerradas T14 (bloqueo de PIN anclado tambien al uptime monotono con migracion v9), T15 (delta subscriber cambia de farmacia) y T16 (id/client_op_id en payload de transacciones). Suite offline 557/557 y tsc limpio.
