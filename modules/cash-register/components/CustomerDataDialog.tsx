@@ -3,8 +3,11 @@ import { useState, useCallback } from "react";
 import { HiX } from "react-icons/hi";
 import { useCurrentOrderStore } from "@/modules/cash-register/store/current-order.store";
 import { customerService, type Customer } from "@/modules/customers/api/customer.service";
-const DOC_PREFIXES = ["V", "J", "E"] as const;
+const DOC_PREFIXES = ["V", "J", "E", "G"] as const;
 type DocPrefix = (typeof DOC_PREFIXES)[number];
+
+/** J (jurídico) y G (gobierno) son RIF por definición y exigen 9 dígitos. */
+const prefijoEsRif = (prefix: DocPrefix) => prefix === "J" || prefix === "G";
 
 const PHONE_PREFIXES = ["0412", "0414", "0416", "0424", "0426", "0422", "0212"];
 
@@ -119,7 +122,7 @@ export default function CustomerDataDialog({
 
   const handleDocPrefixChange = (prefix: DocPrefix) => {
     setDocPrefix(prefix);
-    if (prefix !== "J") {
+    if (!prefijoEsRif(prefix)) {
       setRetencion("0");
       setCustomerField("retencion", "0");
     }
@@ -150,11 +153,11 @@ export default function CustomerDataDialog({
     if (!documento) return;
 
     let cedula = docNumber.trim();
-    if (docPrefix === "J" && cedula.length < 9) {
+    if (prefijoEsRif(docPrefix) && cedula.length < 9) {
       setSearchError("El RIF debe tener 9 dígitos");
       setFormError(null);
       return;
-    } else if (docPrefix !== "J" && (cedula.length < 7 || cedula.length > 9)) {
+    } else if (!prefijoEsRif(docPrefix) && (cedula.length < 7 || cedula.length > 9)) {
       setSearchError("La cédula debe tener entre 7 y 8 dígitos (9 si es RIF)");
       setFormError(null);
       return;
@@ -214,8 +217,8 @@ export default function CustomerDataDialog({
   const validateForm = (): boolean => {
     const documento = combineDocument(docPrefix, docNumber).trim();
     if (!documento) { setFormError("Debe ingresar una cédula o RIF."); return false; }
-    if (docPrefix === "J" && docNumber.length < 9) { setFormError("El RIF debe tener 9 dígitos."); return false; }
-    if (docPrefix !== "J") {
+    if (prefijoEsRif(docPrefix) && docNumber.length < 9) { setFormError("El RIF debe tener 9 dígitos."); return false; }
+    if (!prefijoEsRif(docPrefix)) {
       if (docNumber.length < 7 || docNumber.length > 9) { setFormError("La cédula debe tener entre 7 y 8 dígitos (9 si es RIF)."); return false; }
       if (!/^\d+$/.test(docNumber)) { setFormError("La cédula debe contener solo números."); return false; }
     }
