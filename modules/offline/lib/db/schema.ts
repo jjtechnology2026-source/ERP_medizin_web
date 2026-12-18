@@ -338,4 +338,12 @@ ALTER TABLE order_local ADD COLUMN expired_lot INTEGER NOT NULL DEFAULT 0;
     // no venza los 5 minutos de bloqueo ni permita fuerza bruta.
     sql: "ALTER TABLE pin_attempt ADD COLUMN locked_uptime_ms INTEGER;",
   },
+  {
+    version: 10,
+    name: "vat-catalogo",
+    // Los modos pos80/simple/digital arman el comprobante y el reporte con la
+    // alícuota de cada producto. Sin IVA en el cache local, todo lo vendido sin
+    // red salía exento al sincronizar.
+    sql: "ALTER TABLE product_cache ADD COLUMN vat INTEGER NOT NULL DEFAULT 0;",
+  },
 ];

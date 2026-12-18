@@ -637,14 +637,26 @@ export default function FiscalConfigCard() {
   };
 
   const handleReportX = async () => {
+    const perfilX = useAuthStore.getState().profile;
+    const cierreX = cierrePorModo(resolveModoFacturacion(perfilX));
+    if (!cierreX.imprime) {
+      // Simple y digital no imprimen papel local: el reporte X no saca ticket
+      // por la POS80 aunque el servicio fiscal no esté instalado.
+      chatToast.show(
+        "Este modo de facturación no imprime reporte X en papel: el turno sigue abierto.",
+      );
+      return;
+    }
     setReportXStatus("printing");
     const done = () => setReportXStatus("done");
     const fail = () => setReportXStatus("error");
     try {
-      // El canal se DETECTA antes de decidir: con el servicio fiscal vivo el X
-      // sale por la maquina fiscal y un fallo es error con motivo; sin servicio,
-      // el X sale por la POS80. El corte no cruza de canal (Regla R7).
-      const decision = await resolveTerminalChannel();
+      // El modo pos80 declara su papel; los demás detectan el canal. Con el
+      // servicio fiscal vivo el X sale por la máquina y un fallo es error; en
+      // pos80 sale por la POS80 sin preguntar al servicio fiscal.
+      const decision = await resolveTerminalChannel(
+        cierreX.canalDeclarado ? { declaredChannel: cierreX.canalDeclarado } : {},
+      );
 
       if (decision.channel === "fiscal") {
         // No tiene sentido pedirle un corte parcial a una POS80 cuando la

@@ -400,6 +400,8 @@ function mapearProducto(
   // guarda por producto/lote para poder marcar el lote vencido en la venta; una
   // fecha ausente o ilegible queda NULL y nunca se marca nada.
   const vencimiento = normalizarVencimiento(raw.vencimiento ?? raw.fecha_vencimiento_lote);
+  const vatRaw = numero(raw.vat);
+  const vat = vatRaw === null ? 0 : Math.max(0, Math.round(vatRaw));
 
   return {
     productId,
@@ -410,6 +412,7 @@ function mapearProducto(
     price,
     basePrice,
     stockServer,
+    vat,
     controlled,
     vencimiento,
     stockServerAt: syncedAt,

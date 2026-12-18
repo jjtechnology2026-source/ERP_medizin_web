@@ -30,6 +30,8 @@ export interface CatalogProduct {
   price: number;
   basePrice: number;
   stockServer: number;
+  /** Alícuota de IVA del producto (16, 8, 31, 0 exento). */
+  vat: number;
   /** Marca del backend; `null` si el catalogo no la trajo (se bloquea solo true). */
   controlled: boolean | null;
   /**
@@ -51,6 +53,7 @@ export interface ProductUpsert {
   price: number;
   basePrice: number;
   stockServer?: number;
+  vat?: number;
   controlled?: boolean | null;
   /** Vencimiento del lote en `YYYY-MM-DD`; `null`/ausente = sin fecha conocida. */
   vencimiento?: string | null;
@@ -86,6 +89,7 @@ const SELECT_COLUMNS = `
   price,
   base_price AS basePrice,
   stock_server AS stockServer,
+  vat,
   controlled,
   vencimiento,
   stock_server_at AS stockServerAt,
@@ -117,10 +121,15 @@ export function upsertProducts(
       assertEntero(product.stockServer ?? 0, `stockServer de ${product.productId}`);
       const vencimiento = normalizarVencimiento(product.vencimiento);
 
+      const vat =
+        typeof product.vat === "number" && Number.isFinite(product.vat)
+          ? Math.max(0, Math.round(product.vat))
+          : 0;
+
       driver.run(
         `INSERT INTO product_cache (product_id, pharmacy_id, lote, bar_code, name, price,
-           base_price, stock_server, controlled, vencimiento, stock_server_at, synced_at, ttl_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           base_price, stock_server, vat, controlled, vencimiento, stock_server_at, synced_at, ttl_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(product_id, lote) DO UPDATE SET
            pharmacy_id = excluded.pharmacy_id,
            bar_code = excluded.bar_code,
@@ -128,6 +137,7 @@ export function upsertProducts(
            price = excluded.price,
            base_price = excluded.base_price,
            stock_server = excluded.stock_server,
+           vat = excluded.vat,
            controlled = excluded.controlled,
            vencimiento = excluded.vencimiento,
            stock_server_at = excluded.stock_server_at,
@@ -142,6 +152,7 @@ export function upsertProducts(
           product.price,
           product.basePrice,
           product.stockServer ?? 0,
+          vat,
           product.controlled === undefined || product.controlled === null
             ? null
             : product.controlled

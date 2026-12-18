@@ -447,3 +447,18 @@ test("un refresco forceFresh espera al que esta en vuelo y descarga de nuevo (S1
   assert.equal(effectiveStock(driver, "products:P-1", "L-1"), 7);
 });
 
+
+// S1: el cache local guarda la alícuota de IVA del producto; sin ella, todo lo
+// vendido sin red salía exento al armar la factura y el Z.
+test("el catalogo local guarda el IVA del producto (S1)", async (t) => {
+  const driver = await openBaseDePrueba(t, "catalog-sync-vat");
+  const forwarder = forwarderDeCatalogo({
+    inicio: respuestaCatalogo([medicamento({ product_id: "products:P-1", vat: 16 })]),
+  });
+
+  const res = await refreshCatalog(driver, forwarder, { pharmacyId: "F-1", now: NOW });
+  assert.equal(res.ok, true);
+  const fila = findByBarcode(driver, "7590001")[0];
+  assert.equal(fila.vat, 16);
+});
+

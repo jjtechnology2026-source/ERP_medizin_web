@@ -2813,7 +2813,7 @@ function vistaDeCatalogo(fila: CatalogProduct, stock: number): VistaCatalogo {
     stock,
     description: "",
     controlled: fila.controlled === true,
-    vat: 0,
+    vat: fila.vat ?? 0,
     antibiotic: false,
     minimum: 0,
     timestamp: null,

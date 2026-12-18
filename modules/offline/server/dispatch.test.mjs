@@ -2658,3 +2658,25 @@ test("total, precio o pago negativo se rechaza sin tocar la base (S1)", async (t
   }
 });
 
+
+// S1: el listado offline expone el IVA del cache para que el carrito arme la
+// factura y el ticket con base/IVA reales.
+test("el catalogo offline devuelve el IVA cacheado del producto (S1)", async (t) => {
+  const driver = await openBaseDePrueba(t, "dispatch-catalogo-vat");
+  saveLease(driver, leaseAbierto());
+  upsertProducts(driver, [
+    { ...producto("prod-1", "7590001", "L1", 10), vat: 16 },
+  ]);
+
+  const res = await handleOfflineRequest(
+    pedido(driver, {
+      path: "/admin/Pharmacy/farm-1/medications/cursor?limit=10",
+      method: "GET",
+    }),
+  );
+
+  assert.equal(res.status, 200);
+  const item = res.body.medications.find((m) => m.productId === "prod-1");
+  assert.equal(item.vat, 16);
+});
+

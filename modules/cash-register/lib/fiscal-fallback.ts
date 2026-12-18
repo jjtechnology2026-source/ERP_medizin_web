@@ -126,6 +126,10 @@ export interface FallbackZInvoiceLine {
 export interface FallbackZInvoice {
   controlNumber?: string;
   totalVes?: number;
+  /** Desglose fiscal que ya trae la factura del listado (sesion-actual). */
+  baseImponibleVes?: number;
+  totalExentoVes?: number;
+  ivaMontoVes?: number;
   lines?: FallbackZInvoiceLine[];
 }
 
@@ -175,26 +179,45 @@ export function buildFallbackZReport(input?: {
     invoices.map((i) => ({ quantity: 1, unit_price: toBs2(i.totalVes || 0) })),
   );
 
-  // Base/IVA/exento reales por linea (si vienen); si no, todo gravado.
+  // Base/IVA/exento reales: primero el detalle por linea si vino; si no, el
+  // desglose fiscal que ya expone la factura del listado (base_imponible_ves,
+  // total_exento_ves, iva_monto_ves). Solo si no hay ninguno se cae a total
+  // gravado para no romper el total.
   let base = 0;
   let iva = 0;
   let exento = 0;
+  let hayDesglose = false;
   for (const inv of invoices) {
-    for (const l of inv.lines ?? []) {
-      const sub = toBs2(l.subtotalVes ?? (Number(l.quantity) || 0) * (Number(l.unitPriceVes) || 0));
-      const pct = Number(l.vatPercentage) || 0;
-      if (pct > 0) {
-        base += sub;
-        iva += toBs2(sub * (pct / 100));
-      } else {
-        exento += sub;
+    const lineas = inv.lines ?? [];
+    if (lineas.length > 0) {
+      for (const l of lineas) {
+        const sub = toBs2(l.subtotalVes ?? (Number(l.quantity) || 0) * (Number(l.unitPriceVes) || 0));
+        const pct = Number(l.vatPercentage) || 0;
+        if (pct > 0) {
+          base += sub;
+          iva += toBs2(sub * (pct / 100));
+        } else {
+          exento += sub;
+        }
       }
+      hayDesglose = true;
+      continue;
+    }
+    if (
+      typeof inv.baseImponibleVes === "number" ||
+      typeof inv.totalExentoVes === "number" ||
+      typeof inv.ivaMontoVes === "number"
+    ) {
+      base += Number(inv.baseImponibleVes) || 0;
+      exento += Number(inv.totalExentoVes) || 0;
+      iva += Number(inv.ivaMontoVes) || 0;
+      hayDesglose = true;
     }
   }
   base = toBs2(base);
   iva = toBs2(iva);
   exento = toBs2(exento);
-  if (toBs2(base + iva + exento) === 0) {
+  if (!hayDesglose || toBs2(base + iva + exento) === 0) {
     base = total_sales;
     iva = 0;
     exento = 0;
