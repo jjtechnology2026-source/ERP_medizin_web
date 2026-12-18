@@ -220,11 +220,20 @@ export default function ZReportHistoryDialog({ onClose }: ZReportHistoryDialogPr
                 </div>
                 <div className="bg-blue-50 rounded-xl p-3">
                   <span className="text-[10px] font-bold text-blue-600 uppercase tracking-wider block">Base imponible</span>
-                  <span className="text-base font-black text-blue-700">{formatMoney(selectedReport.taxedSales)}</span>
+                  <span className="text-base font-black text-blue-700">
+                    {formatMoney(selectedReport.libroVentas ? selectedReport.libroVentas.base : selectedReport.taxedSales)}
+                  </span>
+                  {selectedReport.libroVentas && (
+                    <span className="text-[10px] font-bold text-blue-600/70 block mt-1">
+                      IVA {formatMoney(selectedReport.libroVentas.iva)} · del libro de ventas
+                    </span>
+                  )}
                 </div>
                 <div className="bg-slate-50 rounded-xl p-3">
                   <span className="text-[10px] font-bold text-slate-600 uppercase tracking-wider block">Exento</span>
-                  <span className="text-base font-black text-slate-700">{formatMoney(selectedReport.exemptSales)}</span>
+                  <span className="text-base font-black text-slate-700">
+                    {formatMoney(selectedReport.libroVentas ? selectedReport.libroVentas.exento : selectedReport.exemptSales)}
+                  </span>
                 </div>
                 <div className="bg-amber-50 rounded-xl p-3">
                   <span className="text-[10px] font-bold text-amber-600 uppercase tracking-wider block">Contribuyentes</span>

@@ -1178,15 +1178,22 @@ export default function ZReportDialog({ onClose, mode }: ZReportDialogProps) {
                     Base imponible
                   </span>
                   <span className="text-base font-black text-blue-700">
-                    {formatMoney(report.taxedSales)}
+                    {formatMoney(report.libroVentas ? report.libroVentas.base : report.taxedSales)}
                   </span>
+                  {/* En facturación simple el bloque fiscal del Z va en cero: las cifras
+                      reales del día llegan del libro en `libroVentas`. */}
+                  {report.libroVentas && (
+                    <span className="text-[10px] font-bold text-blue-600/70 block mt-1">
+                      IVA {formatMoney(report.libroVentas.iva)} · del libro de ventas
+                    </span>
+                  )}
                 </div>
                 <div className="bg-slate-50 rounded-xl p-3">
                   <span className="text-[10px] font-bold text-slate-600 uppercase tracking-wider block">
                     Exento
                   </span>
                   <span className="text-base font-black text-slate-700">
-                    {formatMoney(report.exemptSales)}
+                    {formatMoney(report.libroVentas ? report.libroVentas.exento : report.exemptSales)}
                   </span>
                 </div>
                 <div className="bg-amber-50 rounded-xl p-3">

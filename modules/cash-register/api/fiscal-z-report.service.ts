@@ -27,6 +27,20 @@ function readString(val: unknown): string {
   return String(val).trim();
 }
 
+/**
+ * Bloque del libro de ventas de un cierre sin bloque fiscal: `{ base, iva, exento }`.
+ * Ausente (o `null`) en un Z fiscal y en los cierres viejos.
+ */
+function parseLibroVentas(raw: unknown): { base: number; iva: number; exento: number } | null {
+  if (!raw || typeof raw !== "object") return null;
+  const m = raw as Record<string, unknown>;
+  return {
+    base: readDouble(m["base"]),
+    iva: readDouble(m["iva"]),
+    exento: readDouble(m["exento"]),
+  };
+}
+
 function readDouble(val: unknown): number {
   if (typeof val === "number") return val;
   const parsed = parseFloat(String(val ?? ""));
@@ -251,6 +265,7 @@ function parseCreatedZReport(raw: unknown): CreatedZReport | null {
     creditNotes: parseDocRange(m["credit_notes"] ?? m["creditNotes"]),
     debitNotes: parseDocRange(m["debit_notes"] ?? m["debitNotes"]),
     nonFiscalSales: parseDocRange(m["non_fiscal_sales"] ?? m["nonFiscalSales"]),
+    libroVentas: parseLibroVentas(m["libro_ventas"] ?? m["libroVentas"]),
     taxWithholdingsCount: withholdingsCount,
     libroEstado: parseLibroEstado(m["libro_estado"] ?? m["libroEstado"]),
     maquina: parseMaquina(m["maquina"]),

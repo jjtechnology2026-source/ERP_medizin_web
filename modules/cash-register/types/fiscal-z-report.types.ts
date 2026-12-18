@@ -205,6 +205,12 @@ export interface CreatedZReport {
   totalSales: number | null;
   taxedSales: number | null;
   exemptSales: number | null;
+  /**
+   * Cifras reales del día cuando el cierre **no trae bloque fiscal** (facturación
+   * simple, POS 80, digital): ahí `taxedSales` y `exemptSales` van en cero por
+   * diseño y lo vendido vive en el libro de ventas. Ausente en un Z fiscal.
+   */
+  libroVentas?: { base: number; iva: number; exento: number } | null;
   taxpayers: number | null;
   nonTaxpayers: number | null;
   invoices: ZReportDocRange | null;
