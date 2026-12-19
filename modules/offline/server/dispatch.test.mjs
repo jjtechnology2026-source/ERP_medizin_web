@@ -2680,3 +2680,42 @@ test("el catalogo offline devuelve el IVA cacheado del producto (S1)", async (t)
   assert.equal(item.vat, 16);
 });
 
+
+// S1: cadena completa offline: el catálogo local entrega el IVA, el carrito lo
+// conserva y la orden encolada llega al backend con vat real (si no, la factura
+// y el Z de pos80/simple/digital salen exentos).
+test("la venta offline conserva el IVA del catálogo en el payload encolado (S1)", async (t) => {
+  const driver = await openBaseDePrueba(t, "dispatch-iva-cadena");
+  saveLease(driver, leaseAbierto());
+  upsertProducts(driver, [{ ...producto("prod-1", "7590001", "L1", 10), vat: 16 }]);
+
+  const catalogo = await handleOfflineRequest(
+    pedido(driver, {
+      path: "/admin/Pharmacy/farm-1/medications/cursor?limit=10",
+      method: "GET",
+    }),
+  );
+  const item = catalogo.body.medications.find((m) => m.productId === "prod-1");
+  assert.equal(item.vat, 16, "el listado offline entrega el IVA del cache");
+
+  const venta = await handleOfflineRequest(
+    pedido(driver, {
+      path: "/admin/Orders/insertorder",
+      params: { sesion_caja_id: "ses-1" },
+      body: cuerpoVenta({
+        medications: [
+          { productId: "prod-1", barCode: "7590001", name: "Amoxicilina", price: 6.17, quantity: 2, lote: "L1", vat: item.vat },
+        ],
+        totalreal: 12.34,
+        totalsystem: 12.34,
+        payments: [{ method: "cash", amount: 12.34, currency: "USD" }],
+      }),
+    }),
+  );
+  assert.equal(venta.status, 201);
+
+  const fila = filasOutbox(driver).find((f) => f.kind === "order.created");
+  const payload = JSON.parse(fila.payloadJson);
+  assert.equal(payload.order.medications[0].vat, 16, "el vat viaja al backend");
+});
+
