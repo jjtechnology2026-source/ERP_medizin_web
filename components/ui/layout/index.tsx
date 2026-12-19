@@ -11,6 +11,7 @@ import { useSession } from "next-auth/react";
 import { resolveSectionName } from "@/components/ui/sidebar/menuConstants";
 import { usePageTitle } from "@/modules/core/hooks/usePageTitle";
 import { useAuthStore } from "@/modules/auth/store/useAuthStore";
+import TutorialsFab from "@/modules/tutorials/components/TutorialsFab";
 
 export default function DashboardLayout({ children }: { children: ReactNode }) {
   const pathname = usePathname();
@@ -77,6 +78,9 @@ export default function DashboardLayout({ children }: { children: ReactNode }) {
       </div>
 
       <MobileTabBar />
+
+      {/* Mounted once for every authenticated screen: the shell is what wraps them all. */}
+      <TutorialsFab />
     </div>
   );
 }
