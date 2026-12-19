@@ -9,7 +9,8 @@ import { resolveNotaCreditoPaymentMethod } from "@/modules/facturas/lib/nota-cre
 import fiscalPrinterClient from "@/modules/cash-register/api/fiscal-printer-client";
 import { buildFiscalPayload } from "@/modules/cash-register/lib/fiscal-payload";
 import { reconcileFiscalTotal } from "@/modules/cash-register/lib/money";
-import { facturacionRejected, type FallbackInvoice } from "@/modules/cash-register/lib/fiscal-fallback";
+import { buildFallbackInvoice, facturacionRejected, type FallbackInvoice } from "@/modules/cash-register/lib/fiscal-fallback";
+import { CAPABILITIES } from "@/modules/offline/lib/platform";
 import { runOrderFallback } from "@/modules/cash-register/lib/fiscal-fallback-flow";
 import { persistLocalSale, quoteBlockReasonForCart, issuedFiscalForCart, cartSignature, matchesControlNumber, type IssuedFiscalDocument } from "@/modules/cash-register/lib/local-sale-persist";
 import { offlineSaleIntentService } from "@/modules/cash-register/api/offline-sale-intent.service";
@@ -423,6 +424,24 @@ export const useCashierWorkflowStore = create<CashierWorkflowStore>((set, get) =
         const firma = cart ? cartSignature(cart) : "";
         const emitida = get().pos80Issued[cartKey];
         const reutilizar = emitida !== undefined && emitida.signature === firma ? emitida.invoice : null;
+        let reservada: FallbackInvoice | null = null;
+        if (reutilizar === null && CAPABILITIES.offline) {
+          try {
+            const numeroControl = await cashierAccountantService.nextPos80ControlNumber();
+            if (numeroControl !== null) {
+              reservada = { ...buildFallbackInvoice(order as any), numeroControl };
+            }
+          } catch (error: any) {
+            const motivo =
+              error?.response?.data?.message ||
+              describeApiError(error, "no se pudo obtener el correlativo POS80");
+            set({
+              isSubmitting: false,
+              errorMessage: `No se pudo emitir el comprobante POS80: ${motivo}`,
+            });
+            return null;
+          }
+        }
         const pos80 = await runOrderFallback({
           header,
           order,
@@ -432,7 +451,7 @@ export const useCashierWorkflowStore = create<CashierWorkflowStore>((set, get) =
           sessionId: activeSession.id,
           submitOrder: submitOrderTracked,
           print: printNoFiscalTicket,
-          existingInvoice: reutilizar,
+          existingInvoice: reutilizar ?? reservada,
           alreadyPrinted: reutilizar !== null,
         });
         if (!pos80.printed) {

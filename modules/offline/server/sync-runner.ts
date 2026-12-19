@@ -9,6 +9,11 @@ import type { SqlDriver } from "../lib/db/driver.ts";
 import type { Forwarder } from "./forward.ts";
 import { getMeta, setMeta, getNumberMeta } from "../lib/repos/meta.ts";
 import { isLeaseUsable, loadLease } from "../lib/repos/lease.ts";
+import {
+  clearCloseApprovalPending,
+  loadCloseApprovalPending,
+} from "../lib/repos/close-approval.ts";
+import { closeApprovalResolved } from "../lib/close-approval.ts";
 import { rearmStale } from "../lib/outbox/engine.ts";
 import { emitOffline } from "../lib/offline-events.ts";
 import { runSyncCycle, type SyncCycleSummary } from "../lib/sync/engine.ts";
@@ -102,6 +107,8 @@ async function runOfflineSyncOnce(
     maxItems: options.maxItems,
   });
 
+  await refreshPendingCloseApproval(driver, options.forwarder, token);
+
   // S22/E4: si una venta se confirmo, el stock del backend ya cambio. Se refresca
   // el catalogo por HTTP (con o sin broker MQTT conectado). Un fallo conserva el
   // snapshot anterior y no cambia el resultado del ciclo.
@@ -123,6 +130,36 @@ async function runOfflineSyncOnce(
   emitOffline({ type: "sync-result", summary });
 
   return summary;
+}
+
+/**
+ * C7: si hay un cierre aceptado esperando aprobación, consulta el estado de la
+ * sesión al volver la red y limpia el pendiente cuando el supervisor resolvió.
+ * Best-effort: un fallo de red no cambia el estado local ni el ciclo.
+ */
+async function refreshPendingCloseApproval(
+  driver: SqlDriver,
+  forwarder: Forwarder,
+  token: string,
+): Promise<void> {
+  const pendiente = loadCloseApprovalPending(driver);
+  if (pendiente === null) return;
+
+  try {
+    const respuesta = await forwarder.forward({
+      url: "/admin/sesiones/" + encodeURIComponent(pendiente.sesionCajaId),
+      method: "GET",
+      headers: { Authorization: "Bearer " + token },
+    });
+
+    if (!respuesta.ok || respuesta.status !== 200) return;
+    if (closeApprovalResolved(respuesta.body)) {
+      clearCloseApprovalPending(driver);
+      emitOffline({ type: "tray-refresh" });
+    }
+  } catch {
+    // Se reintenta en el proximo ciclo de sincronizacion.
+  }
 }
 
 let loopStarted = false;

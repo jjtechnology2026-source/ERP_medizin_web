@@ -183,6 +183,20 @@ test("rejected_no_stock se confirma como incidente y no como conflicto (S11, E2)
   assert.notEqual(confirm.status, "conflict");
 });
 
+test("Completed con negativeStock confirmado propaga la senal de negativo auditado", async () => {
+  const forwarder = forwarderFalso((req) => {
+    if (req.method === "POST") return ok([{ id: "ORD-0001" }], 200);
+    return ok({ orderId: "ORD-0001", saleStatus: "Completed", negativeStock: true }, 200);
+  });
+  const transport = createHttpTransport(forwarder, authFalso());
+
+  const push = await transport.push(item());
+  const confirm = await transport.confirm(item(), push);
+
+  assert.equal(confirm.status, "applied");
+  assert.equal(confirm.negativeStock, true);
+});
+
 // Un 404 del endpoint de estado es conflicto: no hay orden que confirmar.
 test("un 404 en por-cliente confirma conflicto", async () => {
   const forwarder = forwarderFalso(() => ok({ error: "no existe" }, 404));

@@ -23,6 +23,7 @@
 //    hace T7 al arrancar.
 
 import type { SqlDriver } from "../db/driver.ts";
+import { openField, sealField } from "../db/field-crypto.ts";
 import { recordApplied } from "../repos/inbox.ts";
 
 /** Tipos de operacion de la cola (§5.1). */
@@ -186,7 +187,7 @@ export function enqueue(driver: SqlDriver, input: EnqueueInput): OutboxItem {
       [
         kind,
         input.entityId,
-        JSON.stringify(input.payload ?? null),
+        sealField(driver, JSON.stringify(input.payload ?? null)),
         dependsOn,
         input.idempotencyKey,
         state,
@@ -244,7 +245,7 @@ export function nextRunnable(driver: SqlDriver, now: string): OutboxItem | null 
     [at],
   );
 
-  return row === undefined ? null : toItem(row);
+  return row === undefined ? null : toItem(driver, row);
 }
 
 /**
@@ -531,7 +532,7 @@ export function getOutboxByKey(driver: SqlDriver, idempotencyKey: string): Outbo
     [idempotencyKey],
   );
 
-  return row === undefined ? null : toItem(row);
+  return row === undefined ? null : toItem(driver, row);
 }
 
 function assertDependencia(driver: SqlDriver, dependsOn: number): void {
@@ -552,12 +553,12 @@ function assertKind(kind: OutboxKind): OutboxKind {
   return kind;
 }
 
-function toItem(row: OutboxRow): OutboxItem {
+function toItem(driver: SqlDriver, row: OutboxRow): OutboxItem {
   return {
     seq: row.seq,
     kind: assertKind(row.kind as OutboxKind),
     entityId: row.entityId ?? "",
-    payload: parseJson(row.payloadJson),
+    payload: parseJson(openField(driver, row.payloadJson)),
     dependsOn: row.dependsOn,
     idempotencyKey: row.idempotencyKey,
     state: row.state as OutboxState,

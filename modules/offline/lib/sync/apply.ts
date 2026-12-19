@@ -26,6 +26,10 @@ import type { OutboxItem } from "../outbox/engine.ts";
 import { getLocalOrder, setOrderStatus } from "../repos/orders.ts";
 import { markSynced } from "../repos/catalog.ts";
 import { clearPendingClose } from "../repos/cierre-pendiente.ts";
+import {
+  clearCloseApprovalPending,
+  markCloseApprovalPending,
+} from "../repos/close-approval.ts";
 import { markLeaseClosed } from "../repos/lease.ts";
 import type { ConfirmResult, SyncTransport } from "./engine.ts";
 
@@ -56,6 +60,15 @@ export function applyConfirmOutcome(
     if (confirm.status === "applied") {
       clearPendingClose(driver);
       markLeaseClosed(driver, item.entityId);
+      if (confirm.closeApprovalPending) {
+        markCloseApprovalPending(driver, {
+          sesionCajaId: item.entityId,
+          at: canonical(now),
+          lastError: null,
+        });
+      } else {
+        clearCloseApprovalPending(driver);
+      }
     }
 
     return;
@@ -78,11 +91,11 @@ export function applyConfirmOutcome(
 
   switch (confirm.status) {
     case "applied": {
-      // S25/S11: el endpoint de estado del backend confirma `Completed` sin
-      // exponer la senal de negativo auditado (hoy solo trae orderId,
-      // saleStatus y reasonCode). El incidente se deriva de la marca persistida
-      // al vender en negativo, no se pierde al sincronizar.
-      const estado = orden.negativeStock ? "synced_incident" : "synced";
+      // S25/S11: el backend publica la senal de negativo auditado en el estado
+      // de la orden; se usa esa bandera (y la local como respaldo) para no perder
+      // el incidente si la base local se restauro.
+      const estado =
+        orden.negativeStock || confirm.negativeStock === true ? "synced_incident" : "synced";
       driver.transaction(() => {
         setOrderStatus(driver, item.entityId, estado);
         marcarMovimientos(driver, item.entityId, orden.items, at);

@@ -16,6 +16,7 @@
 // interpreta como permiso concedido.
 
 import type { SqlDriver } from "../db/driver.ts";
+import { openNullable, sealField, sealNullable } from "../db/field-crypto.ts";
 
 export interface CachedAgent {
   id: string;
@@ -69,8 +70,8 @@ export function saveAgent(driver: SqlDriver, agent: AgentCacheInput): void {
       agent.id,
       agent.name,
       agent.role,
-      JSON.stringify([...agent.permits]),
-      agent.pinHash ?? null,
+      sealNullable(driver, JSON.stringify([...agent.permits])) ?? "[]",
+      sealNullable(driver, agent.pinHash ?? null),
       agent.cachedAt ?? new Date().toISOString(),
     ],
   );
@@ -96,8 +97,8 @@ export function loadAgent(driver: SqlDriver, agentId?: string): CachedAgent | nu
     id: row.id,
     name: row.name,
     role: row.role,
-    permits: parsePermits(row.permitsJson),
-    pinHash: row.pinHash,
+    permits: parsePermits(openNullable(driver, row.permitsJson) ?? "[]"),
+    pinHash: openNullable(driver, row.pinHash),
     cachedAt: row.cachedAt,
   };
 }
@@ -158,6 +159,6 @@ export function setAgentPinVerifier(
     `INSERT INTO agent_cache (id, name, role, permits_json, pin_hash, cached_at)
      VALUES (?, ?, '', '[]', ?, ?)
      ON CONFLICT(id) DO UPDATE SET pin_hash = excluded.pin_hash`,
-    [id, id, limpio, now ?? new Date().toISOString()],
+    [id, id, sealField(driver, limpio), now ?? new Date().toISOString()],
   );
 }

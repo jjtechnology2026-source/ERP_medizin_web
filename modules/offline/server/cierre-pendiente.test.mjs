@@ -6,6 +6,7 @@ import { upsertProducts } from "../lib/repos/catalog.ts";
 import { openBaseDePrueba } from "../lib/repos/testing.mjs";
 import { enqueue, nextRunnable } from "../lib/outbox/engine.ts";
 import { applyConfirmOutcome } from "../lib/sync/apply.ts";
+import { openField } from "../lib/db/field-crypto.ts";
 import { runSyncCycle } from "../lib/sync/engine.ts";
 import { wrapTransportWithEffects } from "../lib/sync/apply.ts";
 import {
@@ -320,7 +321,7 @@ test("reintentar el cierre rearma la fila cierre que quedo en conflict (C2)", as
 
   const fila = nextRunnable(driver, "2026-01-01T10:06:00.000Z");
   assert.equal(fila?.kind, "cierre");
-  assert.equal(JSON.parse(driver.get("SELECT payload_json AS p FROM outbox WHERE seq = ?", [item.seq]).p).conteo_fisico.ves, 100);
+  assert.equal(JSON.parse(openField(driver, driver.get("SELECT payload_json AS p FROM outbox WHERE seq = ?", [item.seq]).p)).conteo_fisico.ves, 100);
 });
 
 

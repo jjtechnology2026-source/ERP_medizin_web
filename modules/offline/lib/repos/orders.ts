@@ -13,6 +13,7 @@
 // turno, D2).
 
 import type { SqlDriver } from "../db/driver.ts";
+import { openField, sealField } from "../db/field-crypto.ts";
 import { addCashMovement } from "./cash-ledger.ts";
 
 /** Estados de la venta local (§5.1). */
@@ -199,7 +200,7 @@ export function createLocalOrder(driver: SqlDriver, input: LocalOrderInput): Loc
         status,
         input.negativeStock === true ? 1 : 0,
         input.expiredLot === true ? 1 : 0,
-        JSON.stringify(input.payload ?? null),
+        sealField(driver, JSON.stringify(input.payload ?? null)),
         createdAt,
       ],
     );
@@ -356,7 +357,7 @@ function toOrder(driver: SqlDriver, row: OrderRow): LocalOrder {
     status: row.status,
     negativeStock: row.negativeStock === true || row.negativeStock === 1,
     expiredLot: row.expiredLot === true || row.expiredLot === 1,
-    payload: parseJson(row.payloadJson),
+    payload: parseJson(openField(driver, row.payloadJson)),
     attemptCount: row.attemptCount,
     lastError: row.lastError,
     createdAt: row.createdAt,

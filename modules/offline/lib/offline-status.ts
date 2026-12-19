@@ -87,6 +87,8 @@ export interface OfflineClosePendingInfo {
   lastError: string | null;
 }
 
+import type { PendingCloseApproval } from "./close-approval.ts";
+
 /** Aviso que hay que mostrarle al cajero. */
 export type OfflineNotice =
   | { kind: "needs-internet"; operation: string }
@@ -131,6 +133,8 @@ export interface OfflineStatus {
   saleIntent?: OfflineSaleIntentInfo | null;
   /** Turno pendiente de cierre (C2), o `null` si el turno sigue abierto. */
   closePending?: OfflineClosePendingInfo | null;
+  /** Cierre aceptado pendiente de aprobación del supervisor (C7). */
+  closeApprovalPending?: PendingCloseApproval | null;
   /** Ancla de confianza de la clave del lease (S27/H2). */
   leaseTrust?: OfflineLeaseTrust | null;
   /** Corte por `min_app_version` del lease firmado (S28/F6), o `null` si cumple. */
@@ -184,6 +188,8 @@ export interface OfflineTraySnapshot {
   saleIntent?: OfflineSaleIntentInfo | null;
   /** Turno pendiente de cierre (C2), o `null`. */
   closePending?: OfflineClosePendingInfo | null;
+  /** Cierre aceptado pendiente de aprobación del supervisor (C7), o `null`. */
+  closeApprovalPending?: PendingCloseApproval | null;
   /** Ancla de confianza de la clave del lease (S27/H2). */
   leaseTrust?: OfflineLeaseTrust;
   /** Corte por `min_app_version` del lease firmado (S28/F6), o `null`. */
@@ -241,6 +247,7 @@ export function emptyOfflineStatus(): OfflineStatus {
     lastSyncAt: null,
     readOnly: null,
     saleIntent: null,
+    closeApprovalPending: null,
   };
 }
 
@@ -493,6 +500,7 @@ export function mergeTraySnapshot(status: OfflineStatus, snapshot: OfflineTraySn
     readOnly: snapshot.readOnly ?? null,
     saleIntent: snapshot.saleIntent ?? null,
     closePending: snapshot.closePending ?? null,
+    closeApprovalPending: snapshot.closeApprovalPending ?? null,
     leaseTrust: snapshot.leaseTrust ?? status.leaseTrust ?? null,
     appVersionBlock: snapshot.appVersionBlock ?? status.appVersionBlock ?? null,
     counts: {

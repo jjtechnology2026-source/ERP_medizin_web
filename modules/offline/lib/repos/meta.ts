@@ -7,6 +7,7 @@
 // explicita en `getNumberMeta` para no confundir "ausente" con "0".
 
 import type { SqlDriver } from "../db/driver.ts";
+import { openField, sealField } from "../db/field-crypto.ts";
 
 /** Clave de `meta` con la tasa congelada al abrir turno (D1, D2). */
 export const RATE_META_KEY = "rate";
@@ -14,7 +15,8 @@ export const RATE_META_KEY = "rate";
 /** Valor guardado, o `null` si la clave no existe. */
 export function getMeta(driver: SqlDriver, key: string): string | null {
   const row = driver.get<{ value: string }>("SELECT value FROM meta WHERE key = ?", [key]);
-  return row === undefined ? null : row.value;
+  if (row === undefined) return null;
+  return key === "schema_version" ? row.value : openField(driver, row.value);
 }
 
 /** Crea o reemplaza la clave. Upsert en una sola sentencia: no hay carrera. */
@@ -23,9 +25,10 @@ export function setMeta(driver: SqlDriver, key: string, value: string): void {
     throw new Error("setMeta necesita una clave no vacia");
   }
 
+  const stored = key === "schema_version" ? value : sealField(driver, value);
   driver.run(
     "INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-    [key, value],
+    [key, stored],
   );
 }
 

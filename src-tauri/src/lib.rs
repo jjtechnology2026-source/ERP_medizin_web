@@ -265,11 +265,54 @@ fn ensure_auth_secret(app: &AppHandle) -> Result<String, String> {
     Ok(secret)
 }
 
+/// Clave de cifrado por campo de pos.db (H3): 32 bytes hex en
+/// `app_data_dir()/db-key.txt`, fuera de la base. Una copia de pos.db sin esta
+/// clave no se puede descifrar.
+fn ensure_db_key(app: &AppHandle) -> Result<String, String> {
+    if let Ok(explicit) = std::env::var("MARA_POS_DB_KEY") {
+        let trimmed = explicit.trim();
+        if !trimmed.is_empty() {
+            return Ok(trimmed.to_string());
+        }
+    }
+
+    let dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|error| format!("no se pudo resolver la carpeta de datos de la app: {error}"))?;
+    std::fs::create_dir_all(&dir)
+        .map_err(|error| format!("no se pudo crear {}: {error}", dir.display()))?;
+    let path = dir.join("db-key.txt");
+
+    if let Ok(existing) = std::fs::read_to_string(&path) {
+        let trimmed = existing.trim();
+        if trimmed.len() == 64 && trimmed.chars().all(|c| c.is_ascii_hexdigit()) {
+            return Ok(trimmed.to_string());
+        }
+    }
+
+    let mut bytes = [0u8; 32];
+    getrandom::getrandom(&mut bytes)
+        .map_err(|error| format!("no se pudo generar la clave de la base: {error}"))?;
+    let key: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
+    std::fs::write(&path, &key)
+        .map_err(|error| format!("no se pudo guardar {}: {error}", path.display()))?;
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+    }
+
+    Ok(key)
+}
+
 fn spawn_sidecar(app: &AppHandle, port: u16) -> Result<Child, String> {
     let dir = sidecar_dir(app)?;
     let db_path = offline_db_path(app)?;
     let node = node_program(&dir);
     let auth_secret = ensure_auth_secret(app)?;
+    let db_key = ensure_db_key(app)?;
     let loopback_url = format!("http://127.0.0.1:{port}");
 
     let mut command = Command::new(&node);
@@ -282,6 +325,7 @@ fn spawn_sidecar(app: &AppHandle, port: u16) -> Result<Child, String> {
         .env("NODE_ENV", "production")
         .env("NEXT_PUBLIC_BUILD_TARGET", "desktop")
         .env("OFFLINE_DB_PATH", &db_path)
+        .env("MARA_POS_DB_KEY", &db_key)
         // NextAuth: sin secreto la app responde "Server error"; la URL de
         // callbacks es el loopback de este arranque.
         .env("NEXTAUTH_SECRET", &auth_secret)

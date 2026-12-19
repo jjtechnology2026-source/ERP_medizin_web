@@ -25,6 +25,7 @@
 // al emitir) es contra la que se comparan antes de habilitar cualquier uso.
 
 import type { SqlDriver } from "../db/driver.ts";
+import { openField, sealField } from "../db/field-crypto.ts";
 
 const MS_PER_HOUR = 3_600_000;
 
@@ -66,6 +67,8 @@ export interface OfflineLease {
   /** `open` habilita el turno offline; `closed` lo corta. */
   status: string;
   saldoTeoricoApertura: number;
+  /** Fondo de apertura en USD (firmado en el lease). */
+  saldoTeoricoAperturaUsd?: number;
   serverTimeSeen: string;
   /** Hora local mas alta observada en un chequeo del lease (H1, S27). */
   highestTimeSeen: string;
@@ -86,6 +89,7 @@ const SELECT_COLUMNS = `
   signature,
   status,
   saldo_teorico_apertura AS saldoTeoricoApertura,
+  saldo_teorico_apertura_usd AS saldoTeoricoAperturaUsd,
   server_time_seen AS serverTimeSeen,
   highest_time_seen AS highestTimeSeen,
   clock_checks AS clockChecks
@@ -113,8 +117,8 @@ export function saveLease(driver: SqlDriver, lease: OfflineLease): void {
   driver.run(
     `INSERT INTO session_lease (sesion_caja_id, caja_id, agent_id, pharmacy_id, terminal_id,
        serie_fiscal, opened_at, expires_at, max_offline_hours, signature, status,
-       saldo_teorico_apertura, server_time_seen, highest_time_seen, clock_checks)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       saldo_teorico_apertura, saldo_teorico_apertura_usd, server_time_seen, highest_time_seen, clock_checks)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(sesion_caja_id) DO UPDATE SET
        caja_id = excluded.caja_id,
        agent_id = excluded.agent_id,
@@ -127,6 +131,7 @@ export function saveLease(driver: SqlDriver, lease: OfflineLease): void {
        signature = excluded.signature,
        status = excluded.status,
        saldo_teorico_apertura = excluded.saldo_teorico_apertura,
+       saldo_teorico_apertura_usd = excluded.saldo_teorico_apertura_usd,
        server_time_seen = excluded.server_time_seen,
        highest_time_seen = excluded.highest_time_seen,
        clock_checks = excluded.clock_checks`,
@@ -140,9 +145,10 @@ export function saveLease(driver: SqlDriver, lease: OfflineLease): void {
       canonical(lease.openedAt),
       canonical(lease.expiresAt),
       lease.maxOfflineHours,
-      lease.signature,
+      sealField(driver, lease.signature),
       lease.status,
       lease.saldoTeoricoApertura,
+      Number(lease.saldoTeoricoAperturaUsd) || 0,
       serverTimeSeen,
       highestTimeSeen,
       clockChecks,
@@ -165,7 +171,7 @@ export function loadLease(driver: SqlDriver, sesionCajaId?: string): OfflineLeas
           [sesionCajaId],
         );
 
-  return row === undefined ? null : row;
+  return row === undefined ? null : { ...row, signature: openField(driver, row.signature) };
 }
 
 /**

@@ -22,6 +22,8 @@
 export type SqlValue = string | number | bigint | null | Uint8Array;
 
 export interface SqlDriver {
+  /** Clave de cifrado por campo (H3): acompaña al archivo de la base. */
+  readonly fieldKey?: Buffer;
   exec(sql: string): void;
   run(sql: string, params?: SqlValue[]): void;
   all<T>(sql: string, params?: SqlValue[]): T[];
@@ -64,6 +66,8 @@ const OPENING_PRAGMAS = [
 export async function openSqliteDriver(filePath: string): Promise<SqlDriver> {
   const sqliteModuleId = "node:sqlite";
   const sqlite = (await import(sqliteModuleId)) as SqliteModule;
+  const crypto = await import("./field-crypto.ts");
+  const fieldKey = crypto.resolveFieldKey(filePath);
   const db = new sqlite.DatabaseSync(filePath);
 
   for (const pragma of OPENING_PRAGMAS) {
@@ -152,7 +156,7 @@ export async function openSqliteDriver(filePath: string): Promise<SqlDriver> {
     db.close();
   }
 
-  return { exec, run, all, get, transaction, close, pragma };
+  return { fieldKey, exec, run, all, get, transaction, close, pragma };
 }
 
 function isPromiseLike(value: unknown): boolean {

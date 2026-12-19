@@ -6,6 +6,7 @@ import { openBaseDePrueba } from "../lib/repos/testing.mjs";
 import { saveLease } from "../lib/repos/lease.ts";
 import { Z_RECAPTURE_PATH, localHandlerFor } from "../lib/gate.ts";
 import { handleOfflineRequest } from "./dispatch.ts";
+import { openField } from "../lib/db/field-crypto.ts";
 
 // Caso C10 de `odd/tasks/pos-offline-desktop.md`: el Z fisico se pierde y se
 // recaptura desde la lectura de la maquina que el POS ya tiene. La recaptura es
@@ -92,7 +93,7 @@ test("la recaptura encola el z.report desde la lectura de la maquina y audita qu
   assert.equal(filas[0].kind, "z.report");
   assert.equal(filas[0].state, "pending");
   assert.equal(filas[0].key, "z.report:ses-1:2026-01-01:maquina_fiscal:55");
-  const payload = JSON.parse(filas[0].payload);
+  const payload = JSON.parse(openField(driver, filas[0].payload));
   assert.equal(payload.capturaMaquina.z_number_maquina, 55);
   assert.equal(payload.capturaMaquina.fiscal_serial, "SER-9");
   assert.equal(payload.capturaMaquina.maquina.total, 1234.5);

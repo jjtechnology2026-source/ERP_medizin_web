@@ -12,6 +12,7 @@ import { getLocalOrder } from "../lib/repos/orders.ts";
 import { permitsFromSession } from "../lib/pending-items.ts";
 import { openBaseDePrueba } from "../lib/repos/testing.mjs";
 import { handleOfflineRequest } from "./dispatch.ts";
+import { openField } from "../lib/db/field-crypto.ts";
 
 // Handlers locales del POS offline (S1, S2, S6, S11 / casos A1, A5, D12 de
 // `odd/tasks/pos-offline-desktop.md`).
@@ -215,7 +216,7 @@ test("order.created encola exactamente una operacion con el id de la orden (§7.
   assert.equal(filas[0].entityId, "ORD-0001");
   assert.equal(filas[0].idempotencyKey, "ORD-0001");
   assert.equal(filas[0].state, "pending");
-  assert.equal(JSON.parse(filas[0].payloadJson).order.id, "ORD-0001");
+  assert.equal(JSON.parse(openField(driver, filas[0].payloadJson)).order.id, "ORD-0001");
 });
 
 // D12: doble clic en cobrar. La segunda peticion devuelve lo mismo y no escribe
@@ -373,7 +374,7 @@ test("transaccion guarda el movimiento de caja y lo encola (S6)", async (t) => {
   assert.equal(filas[0].idempotencyKey, movimiento.id);
   // S1: el cuerpo que viaja al backend lleva el id determinista para que un
   // reintento tras perder la respuesta no duplique el movimiento.
-  const payload = JSON.parse(filas[0].payloadJson);
+  const payload = JSON.parse(openField(driver, filas[0].payloadJson));
   assert.equal(payload.id, movimiento.id);
   assert.equal(payload.client_op_id, movimiento.id);
   // Contrato real de CreateTransaccionCajaDto (enums PascalCase y campos del backend).
@@ -497,7 +498,7 @@ test("arqueo se encola una sola vez y devuelve expectedTotals del libro local (C
   assert.equal(filas[0].kind, "arqueo");
   assert.equal(filas[0].state, "pending");
   assert.equal(filas[0].idempotencyKey, "arqueo:ses-1");
-  assert.deepEqual(JSON.parse(filas[0].payloadJson), {
+  assert.deepEqual(JSON.parse(openField(driver, filas[0].payloadJson)), {
     id: "arqueo:ses-1",
     client_op_id: "arqueo:ses-1",
     conteo_fisico: conteo,
@@ -552,7 +553,7 @@ test("Z offline de maquina fiscal guarda la captura y el registro en una sola fi
   assert.equal(primeras.length, 1);
   assert.equal(primeras[0].kind, "z.report");
   assert.equal(primeras[0].state, "pending");
-  const payloadCaptura = JSON.parse(primeras[0].payloadJson);
+  const payloadCaptura = JSON.parse(openField(driver, primeras[0].payloadJson));
   assert.deepEqual(payloadCaptura.capturaMaquina.maquina, maquina);
   assert.equal(payloadCaptura.registro.origen, "maquina_fiscal");
   assert.equal(payloadCaptura.capturaMaquina.fiscal_serial, "SER-1");
@@ -584,7 +585,7 @@ test("Z offline de maquina fiscal guarda la captura y el registro en una sola fi
   const filas = filasOutbox(driver);
   assert.equal(filas.length, 1, "captura y registro comparten la misma fila");
   assert.equal(filas[0].seq, primeras[0].seq);
-  const payload = JSON.parse(filas[0].payloadJson);
+  const payload = JSON.parse(openField(driver, filas[0].payloadJson));
   assert.deepEqual(payload.capturaMaquina.maquina, maquina);
   assert.deepEqual(payload.registro.maquina, maquina);
   assert.equal(payload.registro.fiscal_date, "2026-11-14");
@@ -654,7 +655,7 @@ test("Z offline de POS80 y libro se encola con su origen y sin lectura de maquin
 
   const filas = filasOutbox(driver).filter((fila) => fila.kind === "z.report");
   assert.equal(filas.length, 3);
-  const payloads = filas.map((fila) => JSON.parse(fila.payloadJson));
+  const payloads = filas.map((fila) => JSON.parse(openField(driver, fila.payloadJson)));
 
   assert.equal(payloads[0].capturaMaquina, null);
   assert.deepEqual(payloads[0].registro, {
@@ -1185,10 +1186,10 @@ test("la venta usa la tasa congelada del turno sobre la que manda el POS (D1, D2
   const filaOutbox = driver.get(
     "SELECT payload_json AS payloadJson FROM outbox WHERE entity_id = 'ORD-0001' AND kind = 'order.created'",
   );
-  const payloadOutbox = JSON.parse(filaOutbox.payloadJson);
+  const payloadOutbox = JSON.parse(openField(driver, filaOutbox.payloadJson));
   assert.equal(payloadOutbox.order.rate, 50.5, "el outbox lleva la tasa congelada, no la del POS");
   const payloadLocal = JSON.parse(
-    driver.get("SELECT payload_json AS payloadJson FROM order_local WHERE id = 'ORD-0001'").payloadJson,
+    openField(driver, driver.get("SELECT payload_json AS payloadJson FROM order_local WHERE id = 'ORD-0001'").payloadJson),
   );
   assert.deepEqual(payloadOutbox.order, payloadLocal, "el body de la cola es el mismo que el local");
   assert.equal(payloadOutbox.order.totalreal, 12.34);
@@ -1221,7 +1222,7 @@ test("sin tasa congelada, la tasa del request viaja en el payload de la cola (D1
   const filaOutbox = driver.get(
     "SELECT payload_json AS payloadJson FROM outbox WHERE entity_id = 'ORD-0001' AND kind = 'order.created'",
   );
-  const payloadOutbox = JSON.parse(filaOutbox.payloadJson);
+  const payloadOutbox = JSON.parse(openField(driver, filaOutbox.payloadJson));
   assert.equal(payloadOutbox.order.rate, 36.5);
   assert.equal(payloadOutbox.order.totalreal, 12.34);
   assert.equal(payloadOutbox.order.totalsystem, 12.34);
@@ -1606,7 +1607,7 @@ test("Anular con devolución emite la nota de crédito y encola la devolución c
   assert.equal(filas[0].entityId, "devolucion:ORD-0001");
   assert.equal(filas[0].idempotencyKey, "devolucion:ORD-0001");
   assert.equal(filas[0].state, "pending");
-  assert.deepEqual(JSON.parse(filas[0].payloadJson), {
+  assert.deepEqual(JSON.parse(openField(driver, filas[0].payloadJson)), {
     id: "devolucion:ORD-0001",
     client_op_id: "devolucion:ORD-0001",
     caja_id: "caja-1",
@@ -2287,7 +2288,7 @@ test("la tasa MANUAL del cajero manda sobre la congelada en la venta offline", a
   const filaOutbox = driver.get(
     "SELECT payload_json AS payloadJson FROM outbox WHERE entity_id = 'ORD-0001' AND kind = 'order.created'",
   );
-  const payloadOutbox = JSON.parse(filaOutbox.payloadJson);
+  const payloadOutbox = JSON.parse(openField(driver, filaOutbox.payloadJson));
   assert.equal(payloadOutbox.order.rate, 42.25, "el backend recibe la tasa manual cobrada");
 });
 
@@ -2464,7 +2465,7 @@ test("el PIN de supervisor no se guarda ni se reenvia en el payload de la venta 
   assert.equal("supervisor_pin" in objetoOrden, false);
   assert.equal("pin" in objetoOrden, false);
   const fila = filasOutbox(driver)[0];
-  const payloadCola = JSON.parse(fila.payloadJson);
+  const payloadCola = JSON.parse(openField(driver, fila.payloadJson));
   const objetoCola = payloadCola.order ?? payloadCola;
   assert.equal("supervisorPin" in objetoCola, false);
   assert.equal("supervisor_pin" in objetoCola, false);
@@ -2558,7 +2559,7 @@ test("el Z offline sin fiscal_date usa la fecha local y no la UTC (S1, C9)", asy
 
   assert.equal(res.status, 201);
   const fila = filasOutbox(driver).find((f) => f.kind === "z.report");
-  const payload = JSON.parse(fila.payloadJson);
+  const payload = JSON.parse(openField(driver, fila.payloadJson));
   assert.equal(payload.registro.fiscal_date, "2026-01-01");
 });
 
@@ -2605,7 +2606,7 @@ test("un recuento de arqueo sobre la fila done se rechaza y sobre conflict se re
   assert.equal(sobreConflict.status, 201);
   const fila = driver.get("SELECT state, payload_json AS p FROM outbox WHERE idempotency_key = 'arqueo:ses-1'");
   assert.equal(fila.state, "pending");
-  assert.equal(JSON.parse(fila.p).conteo_fisico.efectivo_ves, 120);
+  assert.equal(JSON.parse(openField(driver, fila.p)).conteo_fisico.efectivo_ves, 120);
 });
 
 // S1: si la nota de credito ya existe en el backend (respuesta perdida), el
@@ -2715,7 +2716,7 @@ test("la venta offline conserva el IVA del catálogo en el payload encolado (S1)
   assert.equal(venta.status, 201);
 
   const fila = filasOutbox(driver).find((f) => f.kind === "order.created");
-  const payload = JSON.parse(fila.payloadJson);
+  const payload = JSON.parse(openField(driver, fila.payloadJson));
   assert.equal(payload.order.medications[0].vat, 16, "el vat viaja al backend");
 });
 

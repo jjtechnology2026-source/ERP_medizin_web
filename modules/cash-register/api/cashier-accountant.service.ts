@@ -265,6 +265,17 @@ async fetchCurrentRate(): Promise<number> {
     await api.post("/admin/sesiones/cierre", payload);
   },
 
+  /**
+   * D9: consume el siguiente correlativo POS80 del bloque reservado en el turno.
+   * En la web/devuelve null (no hay bloque local y la web no conoce el offline).
+   */
+  async nextPos80ControlNumber(): Promise<string | null> {
+    if (!CAPABILITIES.offline) return null;
+    const { data } = await api.post("/offline/fiscal-reserva", {});
+    const numero = data?.data?.numeroControl ?? data?.numeroControl ?? null;
+    return typeof numero === "string" && numero.trim() !== "" ? numero : null;
+  },
+
   async createInvoiceFromOrder(payload: CreateInvoicePayload): Promise<CashierInvoice> {
     const { data } = await api.post("/admin/facturas", payload);
     return parseInvoice(data?.factura ?? data);

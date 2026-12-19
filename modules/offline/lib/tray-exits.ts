@@ -20,6 +20,7 @@
 
 import { normalizeBarcode } from "../../cash-register/lib/barcode.ts";
 import type { SqlDriver } from "./db/driver.ts";
+import { openField, sealField } from "./db/field-crypto.ts";
 import { rearmConflict } from "./outbox/engine.ts";
 import { addCashMovement } from "./repos/cash-ledger.ts";
 import { monedaDePago } from "./payment-currency.ts";
@@ -361,20 +362,20 @@ export function sustituirLinea(driver: SqlDriver, input: SustituirLineaInput): L
 
     const payloadOutbox = actualizarPayload(
       driver,
-      parsearPayload(filaOutbox.payloadJson),
+      parsearPayload(openField(driver, filaOutbox.payloadJson)),
       cambioPayload,
     );
 
     if (esRegistro(orden.payload)) {
       const payloadOrden = actualizarPayload(driver, clonar(orden.payload), cambioPayload);
       driver.run("UPDATE order_local SET payload_json = ? WHERE id = ?", [
-        JSON.stringify(payloadOrden),
+        sealField(driver, JSON.stringify(payloadOrden)),
         orderId,
       ]);
     }
 
     driver.run("UPDATE outbox SET payload_json = ? WHERE seq = ?", [
-      JSON.stringify(payloadOutbox),
+      sealField(driver, JSON.stringify(payloadOutbox)),
       filaOutbox.seq,
     ]);
 

@@ -22,6 +22,7 @@
 import { normalizeBarcode } from "../../cash-register/lib/barcode.ts";
 import { resolveNotaCreditoPaymentMethod } from "../../facturas/lib/nota-credito-flow.ts";
 import type { SqlDriver } from "../lib/db/driver.ts";
+import { sealField } from "../lib/db/field-crypto.ts";
 import { DISK_FULL_STATUS, diskFullBody, isDiskFullError } from "../lib/db/disk.ts";
 import { localHandlerFor, type LocalHandler } from "../lib/gate.ts";
 import { enqueue, lastOutboxSeq, releaseBlocked } from "../lib/outbox/engine.ts";
@@ -48,6 +49,7 @@ import {
 } from "../lib/repos/catalog.ts";
 import { addCashMovement, expectedTotals, saveArqueo } from "../lib/repos/cash-ledger.ts";
 import { loadLease } from "../lib/repos/lease.ts";
+import { consumeFiscalControl } from "../lib/repos/fiscal-reserva.ts";
 import {
   CIERRE_PENDIENTE_CODE,
   CIERRE_PENDIENTE_MESSAGE,
@@ -211,7 +213,33 @@ async function ejecutarHandler(
       return enlazarIntencionVenta(ctx, now);
     case "intent.discard":
       return descartarIntencionVenta(ctx, now);
+    case "fiscal.reserva":
+      return reservarControlFiscal(ctx);
   }
+}
+
+/** D9: siguiente correlativo POS80 del bloque firmado guardado en el lease. */
+function reservarControlFiscal(ctx: OfflineRequestContext): OfflineResponse {
+  const resultado = consumeFiscalControl(ctx.driver);
+  if (!resultado.ok) {
+    return {
+      status: 409,
+      body: {
+        success: false,
+        offline: true,
+        code: resultado.code,
+        message: resultado.message,
+      },
+    };
+  }
+  return {
+    status: 200,
+    body: {
+      success: true,
+      offline: true,
+      data: { numeroControl: resultado.numeroControl, serie: resultado.serie },
+    },
+  };
 }
 
 /**
@@ -2190,11 +2218,11 @@ function guardarArqueo(ctx: OfflineRequestContext, now: string): OfflineResponse
             SET state = 'pending', attempts = 0, next_attempt_at = NULL,
                 last_error = NULL, payload_json = ?
           WHERE seq = ?`,
-        [JSON.stringify(payload), fila.seq],
+        [sealField(ctx.driver, JSON.stringify(payload)), fila.seq],
       );
     } else if (fila.state !== "done") {
       ctx.driver.run("UPDATE outbox SET payload_json = ? WHERE seq = ?", [
-        JSON.stringify(payload),
+        sealField(ctx.driver, JSON.stringify(payload)),
         fila.seq,
       ]);
     }

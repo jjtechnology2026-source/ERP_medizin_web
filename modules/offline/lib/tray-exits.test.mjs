@@ -7,6 +7,7 @@ import { claim, enqueue, markConflict, markFailed } from "./outbox/engine.ts";
 import { openBaseDePrueba } from "./repos/testing.mjs";
 import { addCashMovement, expectedTotals } from "./repos/cash-ledger.ts";
 import { completarVenta, exitAvailability, sustituirLinea } from "./tray-exits.ts";
+import { openField } from "./db/field-crypto.ts";
 
 // Salidas legales de la bandeja (S16, S17 / casos D5, D6, H4 de
 // `odd/tasks/pos-offline-desktop.md`). Lo que se prueba es el estado que queda
@@ -435,7 +436,7 @@ test("sustituir cambia la linea, el stock, el total y el payload de reenvio (S17
   assert.equal(fila.nextAttemptAt, null);
 
   // El payload que se reenvía lleva la linea sustituida y el total nuevo.
-  const payload = JSON.parse(fila.payloadJson);
+  const payload = JSON.parse(openField(driver, fila.payloadJson));
   assert.equal(payload.order.totalreal, 30);
   assert.equal(payload.order.totalsystem, 30);
   assert.deepEqual(
@@ -560,7 +561,7 @@ test("sustituir con un solo pago ajusta su monto al total nuevo (S17)", async (t
   });
 
   const payload = JSON.parse(
-    driver.get("SELECT payload_json AS p FROM outbox WHERE entity_id = 'ORD-0001'").p,
+    openField(driver, driver.get("SELECT payload_json AS p FROM outbox WHERE entity_id = 'ORD-0001'").p),
   );
   const pagos = payload.order.payments;
   assert.equal(pagos.length, 1);
@@ -589,7 +590,7 @@ test("sustituir con varios pagos ajusta el último para que la suma sea el total
   });
 
   const payload = JSON.parse(
-    driver.get("SELECT payload_json AS p FROM outbox WHERE entity_id = 'ORD-0001'").p,
+    openField(driver, driver.get("SELECT payload_json AS p FROM outbox WHERE entity_id = 'ORD-0001'").p),
   );
   const pagos = payload.order.payments;
   assert.deepEqual(pagos.map((pago) => pago.method), ["cash", "card"]);

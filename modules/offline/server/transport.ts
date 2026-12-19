@@ -155,6 +155,7 @@ export function createHttpTransport(
     const cuerpo = esRegistro(raiz.data) && typeof raiz.saleStatus !== "string" ? raiz.data : raiz;
     const saleStatus = typeof cuerpo.saleStatus === "string" ? cuerpo.saleStatus : "";
     const reasonCode = typeof cuerpo.reasonCode === "string" ? cuerpo.reasonCode : undefined;
+    const negativeStock = cuerpo.negativeStock === true || cuerpo.negative_stock === true;
 
     if (saleStatus.trim() === "") {
       return { status: "pending", detail: "la confirmacion no trajo saleStatus" };
@@ -165,13 +166,17 @@ export function createHttpTransport(
     }
 
     if (saleStatus === "Completed") {
-      return { status: "applied" };
+      return { status: "applied", negativeStock };
     }
 
     if (saleStatus === "PipelineFailed" && reasonCode === "rejected_no_stock") {
       // S11/E2: la venta se aplico con stock negativo auditado. Incidente, no
       // conflicto de bandeja.
-      return { status: "rejected_no_stock", detail: "stock negativo auditado en el servidor" };
+      return {
+        status: "rejected_no_stock",
+        detail: "stock negativo auditado en el servidor",
+        negativeStock: true,
+      };
     }
 
     return {
@@ -225,6 +230,15 @@ export function createHttpTransport(
         }
 
         if (push.ok) {
+          if (item.kind === "cierre") {
+            const { closeResponseIsPendingApproval } = await import(
+              "../lib/close-approval.ts"
+            );
+            return {
+              status: "applied",
+              closeApprovalPending: closeResponseIsPendingApproval(push.response),
+            };
+          }
           return { status: "applied" };
         }
 

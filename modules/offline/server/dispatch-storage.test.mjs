@@ -64,6 +64,7 @@ function pedido(driver, overrides = {}) {
 /** Envuelve el driver real para que una escritura concreta falle por disco lleno. */
 function driverConFalloDeEspacio(base, patronSql) {
   return {
+    fieldKey: base.fieldKey,
     exec: (sql) => base.exec(sql),
     run: (sql, params) => {
       if (patronSql.test(sql)) {

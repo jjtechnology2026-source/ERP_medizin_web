@@ -8,6 +8,7 @@
 // todo lo pendiente y el loop de sincronizacion la sigue reintentando.
 
 import type { SqlDriver } from "../lib/db/driver.ts";
+import { sealField } from "../lib/db/field-crypto.ts";
 import { enqueue, getOutboxByKey, lastOutboxSeq, type OutboxItem } from "../lib/outbox/engine.ts";
 import { loadLease } from "../lib/repos/lease.ts";
 import { markClosePending, type PendingClose } from "../lib/repos/cierre-pendiente.ts";
@@ -116,7 +117,7 @@ export function registerPendingClose(
             SET state = 'pending', attempts = 0, next_attempt_at = NULL,
                 last_error = NULL, payload_json = ?
           WHERE idempotency_key = ? AND state = 'conflict'`,
-        [JSON.stringify(input.payload ?? {}), clave],
+        [sealField(driver, JSON.stringify(input.payload ?? {})), clave],
       );
 
       return { close, item: getOutboxByKey(driver, clave) ?? item };

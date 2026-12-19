@@ -359,3 +359,42 @@ Lo que falta para publicar y que el usuario descargue e instale:
 - empaquetar Node en el instalador (hoy el shell busca `MARA_POS_NODE` o el node
   del PATH) y humo en Windows real.
 
+---
+
+## Estado de deudas al cierre 1.0.19
+
+- **Apertura offline (lease)**: el lease firmado incluye `monto_apertura_ves/usd`;
+  el POS los persiste (migración v11 `saldo_teorico_apertura_usd`) y la sesión
+  local devuelve el fondo real; el saldo teórico cae al respaldo también sin
+  transacciones.
+- **C7 aprobación de cierre**: el cierre 2xx del backend queda en
+  `meta.cierre_aprobacion`; `OfflineCloseGate` lo muestra y el loop de sync
+  consulta `GET /admin/sesiones/{id}` al volver la red y lo limpia cuando el
+  supervisor resuelve.
+- **Señal de negativo auditado**: el pipeline persiste
+  `orders.stock_negativo_auditado`; `GET /admin/Orders/por-cliente/{id}` expone
+  `negativeStock` y el POS lo consume (con la bandera local como respaldo).
+- **D4/D9 fiscal**: el lease expone `serie_fiscal` (POS80/SIMPLE) y un bloque
+  POS80 firmado de 500 correlativos reservado por turno; el POS consume el bloque
+  en orden mediante `/offline/fiscal-reserva` y lo guarda en `meta.fiscal_reserva`;
+  SIMPLE sigue numerando secuencialmente en el backend al sincronizar.
+- **H3 cifrado en reposo**: cifrado por campo AES-256-GCM para
+  `order_local.payload_json`, `outbox.payload_json`, `meta`, `agent_cache` y
+  `session_lease.signature`; la clave vive en `app_data_dir/db-key.txt` (Tauri la
+  pasa por `MARA_POS_DB_KEY`) fuera de `pos.db`; los datos legados se cifran al
+  abrir la base. Tests de crypto prueban que una copia de la base sin clave no se
+  puede leer.
+- **D6/C5 integración real**: corrida contra SurrealDB 3.2.4 aislado en memoria:
+  `orders_actions -- --ignored` 60 passed / 33 failed (los fallos son por faltar
+  `google_key` en la configuración de infra y el esquema completo de la base);
+  pasaron los flujos relevantes: `insert_order_decreases_pharmacy_inventory_stock`,
+  `sale_crossing_lots_persists_sealed_sublines_and_lot_trace`,
+  `la_secuencia_simple_vive_por_farmacia_en_la_base`,
+  `el_modo_se_deriva_de_la_fila_de_la_farmacia` y los `client_order_*`.
+  `medications_agent -- --ignored`: 16 passed / 28 failed por la base vacía sin
+  esquema. Queda pendiente para CI/real: correrlos contra una base con el esquema
+  completo y la configuración de infra.
+- **D5 MQTT** sigue por decisión humana usando variables de entorno;
+  **D7** (Authenticode, Node empaquetado, humo Windows), **D12** (PRs) y la
+  rotación de tokens R2 quedan como acciones humanas.
+

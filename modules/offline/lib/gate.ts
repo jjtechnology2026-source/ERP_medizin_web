@@ -59,6 +59,9 @@ export const SALE_INTENT_DISCARD_PATH = "/offline/sale-intent/discard";
 /** Ruta local reservada: recaptura un Z fisico perdido desde la lectura de la maquina (C10). */
 export const Z_RECAPTURE_PATH = "/offline/z/recapture";
 
+/** Ruta local reservada: consume el siguiente correlativo POS80 del bloque del turno (D9). */
+export const FISCAL_RESERVA_PATH = "/offline/fiscal-reserva";
+
 export type GateRoute = "backend" | "local" | "queue" | "unsupported";
 
 export interface GateInput {
@@ -94,7 +97,8 @@ export type LocalHandler =
         | "intent.open"
         | "intent.clear"
         | "intent.link"
-        | "intent.discard";
+        | "intent.discard"
+        | "fiscal.reserva";
       write: boolean;
     }
   | { kind: "catalog" | "session" | "rate"; write: false };
@@ -218,6 +222,10 @@ export function localHandlerFor(path: string): LocalHandler | null {
       // C10: recaptura de un Z fisico perdido desde la lectura de la maquina.
       // Entra a la misma cola `z.report` y deja auditoria del agente y el motivo.
       return { kind: "z.recapture", write: true };
+    case "/offline/fiscal-reserva":
+      // D9: consume el siguiente correlativo del bloque POS80 reservado al abrir
+      // turno. Es escritura local (avanza el contador del bloque).
+      return { kind: "fiscal.reserva", write: true };
     default:
       if (Z_CAPTURE_PATH.test(normalizado)) {
         return { kind: "z.captura", write: true };

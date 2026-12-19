@@ -10,6 +10,7 @@
 import type { SqlDriver } from "../lib/db/driver.ts";
 import { loadSaleIntent } from "../lib/repos/sale-intent.ts";
 import { loadPendingClose } from "../lib/repos/cierre-pendiente.ts";
+import { loadCloseApprovalPending } from "../lib/repos/close-approval.ts";
 import { countCatalogAudit } from "../lib/repos/catalog-audit.ts";
 import type {
   OfflineStatusCounts,
@@ -112,6 +113,7 @@ export function readTraySnapshot(driver: SqlDriver): OfflineTraySnapshot {
       readOnly,
       saleIntent: null,
       closePending: null,
+      closeApprovalPending: null,
       leaseTrust: describeLeaseTrust(driver),
       // F6/S28: sin base legible no se puede leer el `min_app_version` del lease.
       appVersionBlock: null,
@@ -206,6 +208,8 @@ function leerCola(driver: SqlDriver, readOnly: OfflineTraySnapshot["readOnly"]):
     // C2: turno pendiente de cierre (el envio del cierre no confirmo). Mientras
     // exista, no se vende: la UI de cierre y la bandeja lo muestran.
     closePending: loadPendingClose(driver),
+    // C7: cierre aceptado esperando aprobacion del supervisor.
+    closeApprovalPending: loadCloseApprovalPending(driver),
     // S27/H2: de donde salio la clave publica que verifica el lease. Si es la
     // copia editable de la base, el ancla esta degradada y el snapshot lo dice.
     leaseTrust: describeLeaseTrust(driver),

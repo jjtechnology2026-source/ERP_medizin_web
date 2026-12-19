@@ -346,4 +346,11 @@ ALTER TABLE order_local ADD COLUMN expired_lot INTEGER NOT NULL DEFAULT 0;
     // red salía exento al sincronizar.
     sql: "ALTER TABLE product_cache ADD COLUMN vat INTEGER NOT NULL DEFAULT 0;",
   },
+  {
+    version: 11,
+    name: "apertura-lease-usd",
+    // El lease firmado trae el fondo de apertura en VES y USD; el saldo teórico
+    // del cierre offline arranca con ese monto en vez de asumir cero.
+    sql: "ALTER TABLE session_lease ADD COLUMN saldo_teorico_apertura_usd REAL NOT NULL DEFAULT 0;",
+  },
 ];

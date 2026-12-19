@@ -179,6 +179,19 @@ test("una venta negativa confirmada applied queda en incidente y el conteo sobre
   assert.equal(countUncountedNegatives(driver), 0, "solo el conteo fisico lo libera");
 });
 
+test("applied con negativeStock del backend deja synced_incident aunque la bandera local falte", async (t) => {
+  const driver = await openBaseDePrueba(t, "apply-negativo-backend");
+  upsertProducts(driver, [producto("prod-1", "L1", 10)]);
+  const item = ventaConOutbox(driver);
+
+  applyConfirmOutcome(driver, item, { status: "applied", negativeStock: true }, T1);
+
+  assert.equal(getLocalOrder(driver, "ORD-0001").status, "synced_incident");
+  for (const fila of movimientos(driver)) {
+    assert.equal(fila.syncedAt, T1);
+  }
+});
+
 // §7.4: un conflicto no lo aplica el backend, asi que el movimiento local NO se
 // puede marcar: el stock sigue descontado hasta que una persona resuelva.
 test("conflict deja la venta conflict y NO marca el stock (§7.4)", async (t) => {

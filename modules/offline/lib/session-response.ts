@@ -66,6 +66,7 @@ export function localSessionResponse(lease: OfflineLease): Record<string, unknow
     signature: lease.signature,
     status: lease.status,
     saldoTeoricoApertura: lease.saldoTeoricoApertura,
+    saldoTeoricoAperturaUsd: lease.saldoTeoricoAperturaUsd ?? 0,
     serverTimeSeen: lease.serverTimeSeen,
 
     // Nombres del backend que consume el parser del POS (snake_case).
@@ -73,8 +74,8 @@ export function localSessionResponse(lease: OfflineLease): Record<string, unknow
     caja_id: lease.cajaId,
     caja_nombre: lease.cajaId,
     pharmacy_id: lease.pharmacyId,
-    monto_apertura_ves: 0,
-    monto_apertura_usd: 0,
+    monto_apertura_ves: lease.saldoTeoricoApertura,
+    monto_apertura_usd: lease.saldoTeoricoAperturaUsd ?? 0,
     monto_teorico_ves: 0,
     monto_teorico_usd: 0,
     monto_cierre_fisico_ves: 0,

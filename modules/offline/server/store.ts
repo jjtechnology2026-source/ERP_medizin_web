@@ -49,6 +49,7 @@ import {
   diskFreeThresholdBytes,
   isDiskFullError,
 } from "../lib/db/disk.ts";
+import { encryptLegacyFields } from "../lib/db/field-crypto.ts";
 import {
   DB_BACKUP_FAILED_CODE,
   DB_MIGRATION_FAILED_CODE,
@@ -220,6 +221,7 @@ async function openOfflineDriver(): Promise<SqlDriver> {
 
   try {
     migrate(driver);
+    encryptLegacyFields(driver);
   } catch (error) {
     if (error instanceof SchemaDowngradeError) {
       // F4: una base mas nueva que esta aplicacion no se toca; se responde con su

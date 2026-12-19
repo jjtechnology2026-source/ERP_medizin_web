@@ -50,6 +50,10 @@ export interface PushResult {
 export interface ConfirmResult {
   status: "applied" | "rejected_no_stock" | "conflict" | "pending";
   detail?: string;
+  /** El backend aplicó la venta con stock negativo auditado. */
+  negativeStock?: boolean;
+  /** El cierre fue aceptado y quedó pendiente de aprobación del supervisor. */
+  closeApprovalPending?: boolean;
 }
 
 /**

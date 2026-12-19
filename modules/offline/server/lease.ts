@@ -93,6 +93,10 @@ interface LeasePayload {
   terminal_id?: string;
   group_id?: string;
   agent_pin_verifier?: unknown;
+  monto_apertura_ves?: number;
+  monto_apertura_usd?: number;
+  serie_fiscal?: string;
+  reserva_fiscal?: { serie?: string; desde?: number; hasta?: number };
   issued_at?: string;
   expires_at?: string;
   max_offline_hours?: number;
@@ -201,14 +205,21 @@ export async function issueLease(
     agentId: s(payload.agent_id),
     pharmacyId,
     terminalId,
-    serieFiscal: null,
+    serieFiscal: s(payload.serie_fiscal) || null,
     openedAt: issuedAt,
     expiresAt: s(payload.expires_at),
     maxOfflineHours:
       typeof payload.max_offline_hours === "number" ? payload.max_offline_hours : 0,
     signature: s(payload.signature),
     status: "open",
-    saldoTeoricoApertura: 0,
+    saldoTeoricoApertura:
+      typeof payload.monto_apertura_ves === "number" && Number.isFinite(payload.monto_apertura_ves)
+        ? payload.monto_apertura_ves
+        : 0,
+    saldoTeoricoAperturaUsd:
+      typeof payload.monto_apertura_usd === "number" && Number.isFinite(payload.monto_apertura_usd)
+        ? payload.monto_apertura_usd
+        : 0,
     serverTimeSeen: issuedAt,
     // H1: la marca del reloj arranca en la hora firmada por el backend.
     highestTimeSeen: issuedAt,
@@ -218,6 +229,33 @@ export async function issueLease(
   saveLease(driver, lease);
   setMeta(driver, PAYLOAD_KEY, JSON.stringify(payload));
 
+  try {
+    const reserva = payload.reserva_fiscal;
+    if (
+      reserva !== undefined &&
+      typeof reserva.serie === "string" &&
+      typeof reserva.desde === "number" &&
+      typeof reserva.hasta === "number" &&
+      reserva.serie.trim() !== "" &&
+      Number.isInteger(reserva.desde) &&
+      Number.isInteger(reserva.hasta) &&
+      reserva.hasta >= reserva.desde
+    ) {
+      const { saveFiscalReservation } = await import("../lib/repos/fiscal-reserva.ts");
+      saveFiscalReservation(driver, {
+        sesionCajaId,
+        serie: reserva.serie.trim(),
+        desde: reserva.desde,
+        hasta: reserva.hasta,
+      });
+    } else {
+      const { clearFiscalReservation } = await import("../lib/repos/fiscal-reserva.ts");
+      clearFiscalReservation(driver);
+    }
+  } catch {
+    // Un bloque malformado no invalida el lease firmado; el POS avisa al emitir.
+  }
+
   // S27/H2: identidad local de la terminal y de la maquina que abrio el turno.
   // El lease solo verifica contra esta fila; una base copiada a otra PC o con
   // otro id de terminal no verifica.
@@ -226,7 +264,7 @@ export async function issueLease(
     pharmacyId,
     groupId: s(payload.group_id),
     cajaId: lease.cajaId,
-    fiscalSerie: null,
+    fiscalSerie: lease.serieFiscal,
     hostname: currentMachineName(),
     createdAt: issuedAt,
   });

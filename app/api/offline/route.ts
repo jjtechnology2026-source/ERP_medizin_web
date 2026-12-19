@@ -26,6 +26,7 @@ import { getToken } from "next-auth/jwt";
 import {
   decideRoute,
   COUNT_PATH,
+  FISCAL_RESERVA_PATH,
   LEASE_PATH,
   LOCAL_STATUS_PATH,
   SALE_INTENT_CLEAR_PATH,
@@ -230,7 +231,8 @@ export async function POST(req: NextRequest) {
       url === SALE_INTENT_PATH ||
       url === SALE_INTENT_CLEAR_PATH ||
       url === SALE_INTENT_LINK_PATH ||
-      url === SALE_INTENT_DISCARD_PATH
+      url === SALE_INTENT_DISCARD_PATH ||
+      url === FISCAL_RESERVA_PATH
     ) {
       return await resolverIntencionVenta({ url, method, data: payload.data, agent });
     }
@@ -310,11 +312,15 @@ export async function POST(req: NextRequest) {
               { closeSessionIdFrom },
               { markLeaseClosed },
               { clearPendingClose },
+              { markCloseApprovalPending, clearCloseApprovalPending },
+              { closeResponseIsPendingApproval },
             ] = await Promise.all([
               import("@/modules/offline/server/store.ts"),
               import("@/modules/offline/server/close-pending.ts"),
               import("@/modules/offline/lib/repos/lease.ts"),
               import("@/modules/offline/lib/repos/cierre-pendiente.ts"),
+              import("@/modules/offline/lib/repos/close-approval.ts"),
+              import("@/modules/offline/lib/close-approval.ts"),
             ]);
             const driver = await getOfflineDriver();
             const sesionCerrada = closeSessionIdFrom(payload.data, driver);
@@ -326,6 +332,15 @@ export async function POST(req: NextRequest) {
                 "UPDATE outbox SET state = 'done', next_attempt_at = NULL, last_error = NULL WHERE idempotency_key = ? AND state <> 'done'",
                 [`cierre:${sesionCerrada}`],
               );
+              if (closeResponseIsPendingApproval(respuesta.ok ? respuesta.body : null)) {
+                markCloseApprovalPending(driver, {
+                  sesionCajaId: sesionCerrada,
+                  at: new Date().toISOString(),
+                  lastError: null,
+                });
+              } else {
+                clearCloseApprovalPending(driver);
+              }
             }
           } catch {
             // El backend ya confirmo que el turno estaba cerrado.
@@ -347,11 +362,15 @@ export async function POST(req: NextRequest) {
               { closeSessionIdFrom },
               { markLeaseClosed },
               { clearPendingClose },
+              { markCloseApprovalPending, clearCloseApprovalPending },
+              { closeResponseIsPendingApproval },
             ] = await Promise.all([
               import("@/modules/offline/server/store.ts"),
               import("@/modules/offline/server/close-pending.ts"),
               import("@/modules/offline/lib/repos/lease.ts"),
               import("@/modules/offline/lib/repos/cierre-pendiente.ts"),
+              import("@/modules/offline/lib/repos/close-approval.ts"),
+              import("@/modules/offline/lib/close-approval.ts"),
             ]);
             const driver = await getOfflineDriver();
             const sesionCerrada = closeSessionIdFrom(payload.data, driver);
@@ -363,6 +382,15 @@ export async function POST(req: NextRequest) {
                 "UPDATE outbox SET state = 'done', next_attempt_at = NULL, last_error = NULL WHERE idempotency_key = ? AND state <> 'done'",
                 [`cierre:${sesionCerrada}`],
               );
+              if (closeResponseIsPendingApproval(respuesta.body)) {
+                markCloseApprovalPending(driver, {
+                  sesionCajaId: sesionCerrada,
+                  at: new Date().toISOString(),
+                  lastError: null,
+                });
+              } else {
+                clearCloseApprovalPending(driver);
+              }
             }
           } catch {
             // El cierre ya confirmo en el backend: no se convierte en error.

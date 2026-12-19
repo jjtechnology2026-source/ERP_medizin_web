@@ -10,6 +10,7 @@
 
 import { CAPABILITIES } from "../lib/platform.ts";
 import { CIERRE_PENDIENTE_MESSAGE, closeGuard } from "../lib/close-guard.ts";
+import { CLOSE_APPROVAL_PENDING_MESSAGE } from "../lib/close-approval.ts";
 import OfflineCloseBlocker from "./OfflineCloseBlocker.tsx";
 import { useOfflineStatus } from "./useOfflineStatus.ts";
 
@@ -39,8 +40,9 @@ export default function OfflineCloseGate({ onRetry }: OfflineCloseGateProps) {
   });
 
   const closePending = status.closePending ?? null;
+  const closeApprovalPending = status.closeApprovalPending ?? null;
 
-  if (verdict.canClose && closePending === null) return null;
+  if (verdict.canClose && closePending === null && closeApprovalPending === null) return null;
 
   return (
     <>
@@ -63,6 +65,21 @@ export default function OfflineCloseGate({ onRetry }: OfflineCloseGateProps) {
               Ultimo envio: {closePending.lastError}
             </p>
           )}
+        </div>
+      )}
+
+      {closeApprovalPending !== null && (
+        <div
+          role="alert"
+          data-code="CIERRE_APROBACION_PENDIENTE"
+          className="mb-2 rounded-2xl border border-blue-300 bg-blue-50 px-4 py-3"
+        >
+          <p className="text-[11px] font-black uppercase tracking-wider text-blue-800">
+            CIERRE PENDIENTE DE APROBACIÓN
+          </p>
+          <p className="mt-1 text-[11px] font-medium leading-relaxed text-blue-900">
+            {CLOSE_APPROVAL_PENDING_MESSAGE}
+          </p>
         </div>
       )}
 

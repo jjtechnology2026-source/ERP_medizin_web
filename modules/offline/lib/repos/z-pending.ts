@@ -10,6 +10,7 @@
 // sin lectura no se encola.
 
 import type { SqlDriver } from "../db/driver.ts";
+import { openField, sealField } from "../db/field-crypto.ts";
 import { enqueue, getOutboxByKey, type OutboxItem } from "../outbox/engine.ts";
 import {
   construirPayloadZ,
@@ -119,7 +120,7 @@ export function upsertZReport(
     };
 
     driver.run("UPDATE outbox SET payload_json = ? WHERE seq = ?", [
-      JSON.stringify(payloadCombinado),
+      sealField(driver, JSON.stringify(payloadCombinado)),
       existente.seq,
     ]);
 
@@ -164,7 +165,7 @@ export function findPendingZCapture(
   );
 
   for (const fila of filas) {
-    const payload = parseJson(fila.payloadJson);
+    const payload = parseJson(openField(driver, fila.payloadJson));
     const body = registro(payload);
     const reg = registro(body?.registro);
     const captura = registro(body?.capturaMaquina);
