@@ -44,6 +44,7 @@ export interface CashierInvoice {
   totalExentoVes: number;
   ivaPorcentaje: number;
   ivaMontoVes: number;
+  igtfMontoVes?: number;
   exchangeRate: number;
   emittedAt: string | null;
   pdfUrl: string;

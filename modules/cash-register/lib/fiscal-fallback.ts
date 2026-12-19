@@ -130,6 +130,7 @@ export interface FallbackZInvoice {
   baseImponibleVes?: number;
   totalExentoVes?: number;
   ivaMontoVes?: number;
+  igtfMontoVes?: number;
   lines?: FallbackZInvoiceLine[];
 }
 
@@ -222,7 +223,13 @@ export function buildFallbackZReport(input?: {
     iva = 0;
     exento = 0;
   }
-  const igtf = Math.max(0, toBs2(total_sales - toBs2(base + iva + exento)));
+  const igtfExplicito = invoices.some((inv) => typeof inv.igtfMontoVes === "number")
+    ? toBs2(invoices.reduce((suma, inv) => suma + (Number(inv.igtfMontoVes) || 0), 0))
+    : null;
+  const igtf =
+    igtfExplicito !== null
+      ? Math.max(0, igtfExplicito)
+      : Math.max(0, toBs2(total_sales - toBs2(base + iva + exento)));
 
   return {
     z_number,

@@ -657,3 +657,24 @@ test("buildFallbackZReport usa el desglose fiscal de la factura cuando no hay lÃ
   assert.equal(z.igtf_monto, 0);
 });
 
+test("buildFallbackZReport: el IGTF de la factura se usa tal cual y no se recalcula", () => {
+  const z = buildFallbackZReport({
+    sessionInvoices: [
+      {
+        controlNumber: "A-2",
+        totalVes: 120,
+        baseImponibleVes: 100,
+        totalExentoVes: 0,
+        ivaMontoVes: 16,
+        igtfMontoVes: 4,
+        lines: [],
+      },
+    ],
+    pharmacyId: "PH1",
+  });
+  assert.equal(z.total_sales, 120);
+  assert.equal(z.taxed_sales, 100);
+  assert.equal(z.iva_monto, 16);
+  assert.equal(z.igtf_monto, 4);
+});
+

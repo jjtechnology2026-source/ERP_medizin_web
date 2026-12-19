@@ -128,7 +128,9 @@ export default function CashClosurePage() {
   const theoreticalBalanceVes = balances.theoreticalBalanceVes;
   const theoreticalBalanceUsd = balances.theoreticalBalanceUsd;
 
-  const physicalTotalVes = physicalCount.efectivo_ves + physicalCount.tarjeta_ves + physicalCount.pagomovil_ves + physicalCount.biopago_ves + physicalCount.cashea_ves + physicalCount.otros_ves;
+  // Cashea es cuenta por cobrar (CxC), no plata en caja: el saldo teórico del
+  // backend la excluye y sumarla al conteo físico inventa un sobrante.
+  const physicalTotalVes = physicalCount.efectivo_ves + physicalCount.tarjeta_ves + physicalCount.pagomovil_ves + physicalCount.biopago_ves + physicalCount.otros_ves;
   const physicalTotalUsd = physicalCount.efectivo_usd + physicalCount.divisa_electronica_usd;
 
   const differenceVes = computeDifference(physicalTotalVes, theoreticalBalanceVes);

@@ -47,6 +47,15 @@ function parseInvoice(raw: any): CashierInvoice {
     totalExentoVes: Number(raw.total_exento_ves ?? raw.totalExentoVes ?? 0),
     ivaPorcentaje: Number(raw.iva_porcentaje ?? raw.ivaPorcentaje ?? 0),
     ivaMontoVes: Number(raw.iva_monto_ves ?? raw.ivaMontoVes ?? 0),
+    igtfMontoVes: raw.igtf_monto_ves != null || raw.igtfMontoVes != null
+      ? Number(raw.igtf_monto_ves ?? raw.igtfMontoVes)
+      : undefined,
+    tipoComprobante:
+      raw.tipo_comprobante === "no_fiscal" || raw.tipoComprobante === "no_fiscal"
+        ? "no_fiscal"
+        : raw.tipo_comprobante === "fiscal" || raw.tipoComprobante === "fiscal"
+          ? "fiscal"
+          : null,
     exchangeRate: Number(raw.tasa_cambio ?? raw.exchangeRate ?? 1),
     emittedAt: raw.fecha_emision ?? raw.emittedAt ?? null,
     pdfUrl: raw.url_pdf ?? raw.pdfUrl ?? "",
@@ -94,7 +103,7 @@ function parseInvoiceDetail(raw: any): CashierInvoiceDetail {
     clientDocType: f.cliente_tipo_documento ?? f.clientDocType ?? "",
     clientDoc: f.cliente_documento ?? f.clientDoc ?? "",
     baseImponibleVes: Number(f.base_imponible_ves ?? f.baseImponibleVes ?? 0),
-    totalExentoVes: Number(f.total_exento_ves ?? 0),
+    totalExentoVes: Number(f.total_exento_ves ?? f.totalExentoVes ?? 0),
     ivaPorcentaje: Number(f.iva_porcentaje ?? f.ivaPorcentaje ?? 0),
     ivaMontoVes: Number(f.iva_monto_ves ?? f.ivaMontoVes ?? 0),
     igtfMontoVes: f.igtf_monto_ves ?? f.igtfMontoVes ?? null,
