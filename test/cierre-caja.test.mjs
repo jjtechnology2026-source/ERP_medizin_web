@@ -97,8 +97,8 @@ test("resolveTheoreticalBalance: ausente/cero con transacciones cae al respaldo"
   assert.equal(resolveTheoreticalBalance(0, 81525.36, true), 81525.36);
   assert.equal(resolveTheoreticalBalance(null, 81525.36, true), 81525.36);
   assert.equal(resolveTheoreticalBalance(81525.36, 999, true), 81525.36);
-  // Sin transacciones se respeta el valor autoritativo (aunque sea cero).
-  assert.equal(resolveTheoreticalBalance(0, 999, false), 0);
+  // Sin transacciones el cero ausente cae al fondo de apertura del respaldo.
+  assert.equal(resolveTheoreticalBalance(0, 999, false), 999);
 });
 
 // --- Bug 2: resumen fiscal desde los totales persistidos por factura ---

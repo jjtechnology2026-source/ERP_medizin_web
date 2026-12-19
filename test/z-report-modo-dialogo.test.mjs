@@ -479,3 +479,16 @@ test("T11: el parser del listado entiende el bloque anidado y conserva la forma 
     "el bloque anidado tiene que intentarse primero: trae el rango y las anulaciones",
   );
 });
+
+// S1/S5/S7: el alta del Z tiene que viajar con la sesion de caja vigente aunque
+// se haya cargado despues del primer render; sin la dependencia quedaba null y el
+// backend armaba el libro sin acotar la sesion.
+test("T2/S7: el alta del Z depende de sesionCajaId vigente", () => {
+  const alta = bloque(dialogo(), "const register = useCallback(");
+  assert.match(
+    alta.deps,
+    /sesionCajaId/,
+    "el callback register debe rearmarse cuando cambia la sesion activa",
+  );
+});
+

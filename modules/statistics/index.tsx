@@ -8,6 +8,9 @@ import { Order } from "@/modules/orders/types/orders";
 import type { SearchOrdersReturn } from "@/modules/orders/hooks/useOrders";
 import { buildDateRangeParams } from "@/modules/core/utils/date";
 import StatisticsCardList from "./components/StatisticsCardList";
+import { statDebounceMs } from "./lib/debounce";
+import { netSalesFromTotals } from "./lib/totals";
+import { useDebouncedValue } from "./lib/useDebouncedValue";
 
 interface StatProduct {
   id: string;
@@ -145,6 +148,11 @@ export default function StatisticsPage() {
 
   const query = useMemo(() => {
     const cleanParams: Record<string, string> = {
+      // El `limit` sigue en 500 a propósito: la tabla de productos y la tarjeta
+      // "Cantidad total (neta)" se agregan recorriendo estas filas, y `totals`
+      // no trae el desglose por producto (sólo `returns`). Bajarlo recortaría
+      // esas dos cifras. Cuando exista el endpoint de agregación por producto se
+      // pueden servir de ahí y esta query pide una página chica.
       limit: "500",
     };
     if (profile?.id_group && profile.id_group !== "undefined" && profile.id_group !== "null") {
@@ -165,12 +173,21 @@ export default function StatisticsPage() {
     return new URLSearchParams(cleanParams).toString();
   }, [profile?.id_group, profile?.pharmacyId, dateStart, dateEnd]);
 
+  // El rango vive en la queryKey, así que cada `change` del selector de fechas
+  // (uno por segmento del día, y uno por cada día que se arrastra por encima)
+  // disparaba un `SearchOrders?limit=500`. El valor debounceado mueve la query
+  // una sola vez, cuando el usuario deja de tocar el rango.
+  const debouncedQuery = useDebouncedValue(query, statDebounceMs);
+
   const { data: response, isLoading } = useApiQuery<any>(
-    ["statistics-orders-v2", query],
-    `/admin/Orders/SearchOrders?${query}`,
+    ["statistics-orders-v2", debouncedQuery],
+    `/admin/Orders/SearchOrders?${debouncedQuery}`,
     {
-      enabled: true,
-      staleTime: 0,
+      // Sin perfil no hay alcance: la query saldría sin `id_group`/`id_pharmacy`
+      // (todo el sistema) y ese resultado se descartaría cuando el perfil se
+      // hidrata y cambia la queryKey. Un fetch, cuando ya hay alcance.
+      enabled: !!profile,
+      staleTime: 60_000,
       refetchOnMount: true,
       refetchOnWindowFocus: false,
     }
@@ -181,8 +198,7 @@ export default function StatisticsPage() {
   // The backend computes the net scope total over the whole filtered set and
   // subtracts the valid credit notes. The per-product table below applies the
   // same returns, name by name.
-  const netSales =
-    typeof response?.totals?.sales === "number" ? response.totals.sales : null;
+  const netSales = netSalesFromTotals(response?.totals);
 
   const products = useMemo(
     () => applyProductReturns(aggregateProductStats(orders), response?.totals?.returns),

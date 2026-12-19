@@ -1,6 +1,8 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import axios from "axios";
+import { rateRequest } from "@/modules/core/api/rate-request";
+import { CAPABILITIES } from "@/modules/offline/lib/platform";
 
 type RateSource = "api" | "manual";
 
@@ -50,10 +52,11 @@ export const useCurrencyStore = create<CurrencyStore>()(
           const now = new Date();
           const formattedDate = `${now.getFullYear().toString().padStart(4, "0")}-${(now.getMonth() + 1).toString().padStart(2, "0")}-${now.getDate().toString().padStart(2, "0")}`;
 
-          const { data } = await axios.post("/api/proxy", {
-            url: "/Rate",
-            method: "GET",
-            data: { Moneda: "USD", Fechavalor: formattedDate },
+          const request = rateRequest(CAPABILITIES, formattedDate);
+          const { data } = await axios.post(request.baseUrl, {
+            url: request.url,
+            method: request.method,
+            data: request.data,
             headers: { "Content-Type": "application/json" },
           });
 

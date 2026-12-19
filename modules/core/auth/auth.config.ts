@@ -1,4 +1,5 @@
 import { NextAuthOptions } from "next-auth";
+import { sessionCookieName, sessionUsesSecureCookie } from "@/modules/offline/lib/session-cookie.ts";
 import CredentialsProvider from "next-auth/providers/credentials";
 import { authService, mapUserData, TOKEN_EXPIRY_FALLBACK_SECONDS, decodeJwtExp } from "@/modules/auth/api/auth.services";
 
@@ -120,18 +121,16 @@ export const authOptions: NextAuthOptions = {
   // --- CONFIGURACIÓN DE SEGURIDAD ABSOLUTA ---
   cookies: {
     sessionToken: {
-      name: process.env.NODE_ENV === "production"
-        ? `__Secure-next-auth.session-token`
-        : `next-auth.session-token`,
+      name: sessionCookieName(process.env.NODE_ENV),
       options: {
         httpOnly: true, // Bloquea acceso desde document.cookie (Anti-XSS)
         sameSite: "lax", // Protege contra CSRF
         path: "/",
-        secure: process.env.NODE_ENV === "production",
+        secure: sessionUsesSecureCookie(process.env.NODE_ENV),
       },
     },
   },
-  useSecureCookies: process.env.NODE_ENV === "production",
+  useSecureCookies: sessionUsesSecureCookie(process.env.NODE_ENV),
   pages: { signIn: "/" },
   session: { strategy: "jwt", maxAge: 30 * 24 * 60 * 60 },
   secret: process.env.NEXTAUTH_SECRET,

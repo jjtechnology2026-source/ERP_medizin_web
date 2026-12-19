@@ -415,7 +415,7 @@ export default function ZReportDialog({ onClose, mode }: ZReportDialogProps) {
       avisoSinLecturaMaquina(result.maquinaPresente, modoFacturacion),
     );
     setStep("result");
-  }, [pharmacyId, modoFacturacion, cierre.imprime]);
+  }, [pharmacyId, modoFacturacion, cierre.imprime, sesionCajaId]);
 
   // S25: un solo botón. Si el papel salió, el cierre se registra solo —el operador no
   // tiene que apretar otro botón para que el libro exista— y el estado del libro decide

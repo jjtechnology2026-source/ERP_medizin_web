@@ -5,10 +5,21 @@ import { SessionProvider } from "next-auth/react";
 import { QueryClient, QueryClientProvider, QueryCache } from "@tanstack/react-query";
 import AuthSync from "@/modules/auth/components/AuthSync";
 import { MqttOrdersProvider } from "@/modules/marketplace/providers/MqttOrdersProvider";
-import GlobalOrderNotifications from "@/modules/marketplace/components/GlobalOrderNotifications";
+import dynamic from "next/dynamic";
+
+// Las notificaciones globales de pedidos son un overlay que sólo aparece cuando
+// llega un evento, y traen `framer-motion` (~38 KB gzip) colgando del árbol de
+// providers: eso metía la librería de animación en la carga inicial de TODAS las
+// rutas. Como módulo aparte se descarga después de que la app ya es usable; el
+// componente se monta igual, sólo llega un instante más tarde.
+const GlobalOrderNotifications = dynamic(
+  () => import("@/modules/marketplace/components/GlobalOrderNotifications"),
+  { ssr: false },
+);
 import { NotificationProvider } from "./NotificationProvider";
 import { ChatToastProvider } from "./ChatToastProvider";
 import { useCurrencyStore } from "@/modules/core/store/currency.store";
+import SessionTokenSync from "@/modules/core/lib/session-token-sync";
 function CurrencyRatePoller() {
   const fetchRate = useCurrencyStore((s) => s.fetchRate);
 
@@ -40,7 +51,11 @@ export default function Providers({ children }: { children: React.ReactNode }) {
 
   return (
     <QueryClientProvider client={queryClient}>
-      <SessionProvider>
+      {/* `refetchOnWindowFocus` en false: cada cambio de pestaña disparaba una
+          lectura de sesión, y el token ya se refresca explícitamente ante un 401. */}
+      <SessionProvider refetchOnWindowFocus={false}>
+        {/* Publica la sesión del provider para que axios no pida sesión por request */}
+        <SessionTokenSync />
         {/* AuthSync vive dentro del modulo auth y se encarga del store */}
         <AuthSync />
         <NotificationProvider>

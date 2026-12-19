@@ -8,6 +8,7 @@
 // que no se guardo.
 
 import { describeApiError } from "../../core/lib/error-message.ts";
+import { saleGateFromError, type SaleGateInfo } from "./sale-gate.ts";
 
 export interface LocalSaleFacturacionLike {
   success?: boolean;
@@ -56,6 +57,8 @@ export interface PersistLocalSaleOutcome<TResult extends LocalSaleResultLike> {
    */
   uncertainty?: boolean;
   error?: string;
+  /** Rechazo del portero offline (confirmación/PIN) para reintentar la venta. */
+  gate?: SaleGateInfo | null;
 }
 
 /**
@@ -111,12 +114,14 @@ export async function persistLocalSale<TResult extends LocalSaleResultLike>(
   const notPersisted = (
     message: string,
     uncertainty: boolean,
+    gate: SaleGateInfo | null = null,
   ): PersistLocalSaleOutcome<TResult> => ({
     result: null,
     persisted: false,
     reconciled: false,
     ...(uncertainty ? { uncertainty: true } : {}),
     error: message,
+    ...(gate === null ? {} : { gate }),
   });
 
   // Decision manual de re-cobrar: primero se pregunta si ya quedo registrado.
@@ -136,6 +141,11 @@ export async function persistLocalSale<TResult extends LocalSaleResultLike>(
     return { result, persisted: true, reconciled: false };
   } catch (firstError) {
     const firstMessage = messageOf(firstError, "Error al registrar la venta");
+    const firstGate = saleGateFromError(firstError);
+
+    if (firstGate !== null) {
+      return notPersisted(firstMessage, false, firstGate);
+    }
 
     // Sin comprobante fiscal emitido no hay nada que reconciliar, pero tampoco
     // hay lectura que pruebe que la orden no se guardo: una sola escritura.

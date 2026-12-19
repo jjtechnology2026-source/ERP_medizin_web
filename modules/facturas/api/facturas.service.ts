@@ -1,15 +1,26 @@
 import api from "@/modules/core/api/client";
-import type { FacturaListItem, FacturaDetail, FacturaTransaccion, NotaCreditoResumen, FacturaFilters } from "../types";
+import type { FacturaListItem, FacturaDetail, FacturaTransaccion, NotaCreditoResumen, FacturaFilters, FacturasPage } from "../types";
 import {
   normalizeNotaCreditoPersistOutcome,
   type NotaCreditoPersistOutcome,
 } from "../lib/nota-credito-flow";
+import { desglosarPaginaFacturas } from "../lib/facturas-paginacion";
 
 export const facturasService = {
-  async list(filtros: FacturaFilters): Promise<FacturaListItem[]> {
+  /**
+   * Una página del listado. `filtros` lleva `limit`/`offset` obligatorios, así que
+   * esta llamada no puede pedir el período entero (S1). El backend contesta el
+   * envelope paginado (`data` + `total` + `has_more`); si la respuesta no lo trae,
+   * `desglosarPaginaFacturas` falla en vez de inventar una página de una sola hoja.
+   */
+  async list(filtros: FacturaFilters): Promise<FacturasPage> {
     const response = await api.get("/admin/facturas", { params: filtros });
-    const payload = response.data?.data ?? response.data;
-    return (Array.isArray(payload) ? payload : []).map(parseFacturaListItem);
+    const { filas, total, has_more } = desglosarPaginaFacturas(response.data);
+    return {
+      items: filas.map(parseFacturaListItem),
+      total,
+      has_more,
+    };
   },
 
   async detail(id: string): Promise<FacturaDetail> {

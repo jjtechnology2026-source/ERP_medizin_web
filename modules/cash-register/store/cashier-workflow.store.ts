@@ -9,11 +9,15 @@ import { resolveNotaCreditoPaymentMethod } from "@/modules/facturas/lib/nota-cre
 import fiscalPrinterClient from "@/modules/cash-register/api/fiscal-printer-client";
 import { buildFiscalPayload } from "@/modules/cash-register/lib/fiscal-payload";
 import { reconcileFiscalTotal } from "@/modules/cash-register/lib/money";
-import { facturacionRejected } from "@/modules/cash-register/lib/fiscal-fallback";
+import { buildFallbackInvoice, facturacionRejected, type FallbackInvoice } from "@/modules/cash-register/lib/fiscal-fallback";
+import { CAPABILITIES } from "@/modules/offline/lib/platform";
 import { runOrderFallback } from "@/modules/cash-register/lib/fiscal-fallback-flow";
 import { persistLocalSale, quoteBlockReasonForCart, issuedFiscalForCart, cartSignature, matchesControlNumber, type IssuedFiscalDocument } from "@/modules/cash-register/lib/local-sale-persist";
+import { offlineSaleIntentService } from "@/modules/cash-register/api/offline-sale-intent.service";
 import { printNoFiscalTicket } from "@/modules/cash-register/lib/pos80-print";
+import { saleGateFromError, type SaleGateInfo } from "@/modules/cash-register/lib/sale-gate";
 import { describeApiError } from "@/modules/core/lib/error-message";
+import { sanitaryWarningMessage, type SubmitOrderResult } from "@/modules/offline/lib/order-response";
 import {
   motivoCanalDe,
   resolveTerminalChannel,
@@ -30,6 +34,20 @@ import {
 // el store y el dialogo de pago usan el mismo seam real, sin duplicar la lista
 // de dependencias del servicio fiscal ni de la POS80.
 
+/** S25/A5: la venta la guardo el sidecar local y se sincronizara al volver la red. */
+const OFFLINE_SAVED_MESSAGE = "La orden se guardó local. Se sincroniza cuando vuelva el internet.";
+
+/**
+ * E6: aviso de venta guardada local + aviso sanitario explicito (nombra producto
+ * y lote) cuando el sidecar marco la venta con un lote vencido.
+ */
+function offlineSavedInfo(
+  result?: Pick<SubmitOrderResult, "sanitaryIncident" | "warnings"> | null,
+): string {
+  const aviso = result === null || result === undefined ? null : sanitaryWarningMessage(result);
+  return aviso === null ? OFFLINE_SAVED_MESSAGE : `${OFFLINE_SAVED_MESSAGE} ${aviso}`;
+}
+
 interface CashierWorkflowStore extends CashierWorkflowState {
   pharmacyId: string | undefined;
   currentRate: number;
@@ -41,11 +59,18 @@ interface CashierWorkflowStore extends CashierWorkflowState {
    * otro.
    */
   fiscalIssued: Record<string, IssuedFiscalDocument>;
+  /** Comprobantes POS80 ya impresos, indexados por carrito (reintento sin reimprimir). */
+  pos80Issued: Record<string, { invoice: FallbackInvoice; signature: string }>;
+  /** Último rechazo del portero offline que la UI puede reintentar con confirmación/PIN. */
+  pendingSaleGate: SaleGateInfo | null;
   load: (pharmacyId?: string) => Promise<void>;
   ensureSession: () => Promise<void>;
   selectCashBox: (id: string | null) => void;
   openSession: () => Promise<void>;
-  registerSale: (saleType?: "local" | "digital") => Promise<{ facturacion: any; ordenId: string; fiscalFallback?: boolean; printError?: string } | null>;
+  registerSale: (
+    saleType?: "local" | "digital",
+    retry?: { confirmStockZero?: boolean; pin?: string },
+  ) => Promise<{ facturacion: any; ordenId: string; offline?: boolean; fiscalFallback?: boolean; printError?: string } | null>;
   saveQuote: () => Promise<{ quoteNumber: string | null; ordenId: string; order: Record<string, any> } | null>;
   saveDeliveryNote: () => Promise<{ quoteNumber: string | null; ordenId: string; order: Record<string, any> } | null>;
   checkFiscalHealth: () => Promise<void>;
@@ -60,7 +85,7 @@ interface CashierWorkflowStore extends CashierWorkflowState {
 }
 
 const initialState: CashierWorkflowState &
-  Pick<CashierWorkflowStore, "currentRate" | "fiscalIssued"> = {
+  Pick<CashierWorkflowStore, "currentRate" | "fiscalIssued" | "pos80Issued" | "pendingSaleGate"> = {
   isLoading: false,
   isSubmitting: false,
   isCashierRole: true,
@@ -75,6 +100,8 @@ const initialState: CashierWorkflowState &
   currentRate: 0,
   fiscalAvailable: null,
   fiscalIssued: {},
+  pos80Issued: {},
+  pendingSaleGate: null,
 };
 
 // Un solo intento de auto-apertura por montaje del POS: evita reintentos en
@@ -277,7 +304,11 @@ export const useCashierWorkflowStore = create<CashierWorkflowStore>((set, get) =
     }
   },
 
-  registerSale: async (saleType: "local" | "digital" = "local") => {
+  registerSale: async (
+    saleType: "local" | "digital" = "local",
+    retry?: { confirmStockZero?: boolean; pin?: string },
+  ) => {
+    set({ pendingSaleGate: null });
     const { activeSession } = get();
     if (!activeSession?.id) {
       set({ errorMessage: "No hay sesión de caja activa" });
@@ -308,8 +339,49 @@ export const useCashierWorkflowStore = create<CashierWorkflowStore>((set, get) =
       set({ errorMessage: "No hay productos en la orden" });
       return null;
     }
+    if (retry?.confirmStockZero === true) order.confirmStockZero = true;
+    if (typeof retry?.pin === "string" && retry.pin.trim() !== "") order.pin = retry.pin.trim();
+
+    // S26/B2/D11: antes de imprimir ni cobrar, la terminal anota la intención de
+    // venta en la base local. Si la base no puede escribir (modo solo lectura,
+    // disco lleno) o hay un comprobante impreso sin reconciliar, la venta no se
+    // cobra y no se imprime nada: el cajero ve el codigo y el mensaje del sidecar.
+    const orderId = String(order.id);
+    const intencion = await offlineSaleIntentService.open(orderId);
+    if (!intencion.ok) {
+      set({
+        errorMessage:
+          intencion.message ??
+          "La terminal no puede guardar la venta: no se cobró ni se imprimió nada.",
+      });
+      return null;
+    }
+    // La intencion queda viva SOLO si el papel ya salio y la venta no se pudo
+    // registrar (B2): es el caso que al arrancar hay que reconciliar. En
+    // cualquier otro final (venta guardada, cancelada o sin imprimir) se limpia.
+    let mantenerIntencion = false;
 
     set({ isSubmitting: true, errorMessage: null });
+
+    // S25/A5: la venta guardada local del sidecar no es un fallo. Se rastrea el
+    // marcador `offline` en el unico punto que llama al servicio para que el
+    // aviso al cajero diga "guardada local" en todos los canales.
+    let offlineSaved = false;
+    let offlineResult: SubmitOrderResult | null = null;
+    const submitOrderTracked = async (
+      o: Record<string, any>,
+      s: "local" | "digital",
+      sesion: string,
+    ) => {
+      const resultado = await cashierAccountantService.submitOrder(o, s, sesion);
+
+      if (resultado.offline === true && resultado.ordenId !== "") {
+        offlineSaved = true;
+        offlineResult = resultado;
+      }
+
+      return resultado;
+    };
     try {
       // El canal de la terminal se DETECTA, no se configura: si el servicio
       // fiscal responde, el comprobante es fiscal; si no esta, sale por la
@@ -347,6 +419,29 @@ export const useCashierWorkflowStore = create<CashierWorkflowStore>((set, get) =
           return null;
         }
         stampChannel(chosen);
+        const cart = currentCart();
+        const cartKey = String(order.id);
+        const firma = cart ? cartSignature(cart) : "";
+        const emitida = get().pos80Issued[cartKey];
+        const reutilizar = emitida !== undefined && emitida.signature === firma ? emitida.invoice : null;
+        let reservada: FallbackInvoice | null = null;
+        if (reutilizar === null && CAPABILITIES.offline) {
+          try {
+            const numeroControl = await cashierAccountantService.nextPos80ControlNumber();
+            if (numeroControl !== null) {
+              reservada = { ...buildFallbackInvoice(order as any), numeroControl };
+            }
+          } catch (error: any) {
+            const motivo =
+              error?.response?.data?.message ||
+              describeApiError(error, "no se pudo obtener el correlativo POS80");
+            set({
+              isSubmitting: false,
+              errorMessage: `No se pudo emitir el comprobante POS80: ${motivo}`,
+            });
+            return null;
+          }
+        }
         const pos80 = await runOrderFallback({
           header,
           order,
@@ -354,8 +449,10 @@ export const useCashierWorkflowStore = create<CashierWorkflowStore>((set, get) =
           transportFailed: true,
           saleType,
           sessionId: activeSession.id,
-          submitOrder: cashierAccountantService.submitOrder,
+          submitOrder: submitOrderTracked,
           print: printNoFiscalTicket,
+          existingInvoice: reutilizar ?? reservada,
+          alreadyPrinted: reutilizar !== null,
         });
         if (!pos80.printed) {
           // La orden NO se envio: `runOrderFallback` no registra sin papel, y
@@ -366,21 +463,41 @@ export const useCashierWorkflowStore = create<CashierWorkflowStore>((set, get) =
           });
           return null;
         }
+        if (reutilizar === null) {
+          set({
+            pos80Issued: {
+              ...get().pos80Issued,
+              [cartKey]: { invoice: pos80.invoice, signature: firma },
+            },
+          });
+        }
         if (!pos80.persisted) {
           // El papel ya salio y el backend no registro la orden. Es la
           // direccion inversa de R6 y la mas cara: la venta existe en el papel
           // y no en el sistema. Reimprimir duplicaria el comprobante, asi que
-          // se avisa y se para.
+          // se avisa y se para. La intencion queda viva (B2): al arrancar la
+          // terminal bloquea ventas hasta reconciliar este comprobante.
+          mantenerIntencion = true;
           set({
             isSubmitting: false,
+            pendingSaleGate: pos80.persistGate ?? null,
             errorMessage: `El comprobante salió en la POS80 pero la venta no se pudo registrar: ${
               pos80.persistError ?? "error desconocido"
             }. No vuelvas a imprimir: verificá el listado de órdenes y registrala desde ahí.`,
           });
           return null;
         }
-        set({ isSubmitting: false, infoMessage: "Venta registrada con comprobante POS80" });
-        await get().load();
+        const restantesPos80 = { ...get().pos80Issued };
+        delete restantesPos80[cartKey];
+        set({
+          isSubmitting: false,
+          errorMessage: null,
+          pos80Issued: restantesPos80,
+          infoMessage: offlineSaved
+            ? offlineSavedInfo(offlineResult)
+            : "Venta registrada con comprobante POS80",
+        });
+        if (!offlineSaved) await get().load();
         return pos80;
       };
 
@@ -406,6 +523,7 @@ export const useCashierWorkflowStore = create<CashierWorkflowStore>((set, get) =
           console.error("❌ [registerSale] Error en modo simple:", motivo);
           set({
             isSubmitting: false,
+            pendingSaleGate: saleGateFromError(error),
             errorMessage: `No se pudo enviar la venta: ${motivo}. La orden pudo haberse registrado: verificá el listado de órdenes antes de reintentar.`,
           });
           return null;
@@ -419,6 +537,17 @@ export const useCashierWorkflowStore = create<CashierWorkflowStore>((set, get) =
               "El servidor respondió sin registrar la orden. No se pudo confirmar la venta: verificá el listado de órdenes antes de reintentar.",
           });
           return null;
+        }
+
+        // S25/A5: la venta se guardo local y se encolara al reconectar. No es un
+        // error y tampoco se anuncia como emitida por el backend.
+        if (simple.offline === true) {
+          set({
+            isSubmitting: false,
+            errorMessage: null,
+            infoMessage: offlineSavedInfo(simple),
+          });
+          return simple;
         }
 
         // La orden esta registrada. Si el backend ademas declara un fallo de
@@ -550,10 +679,10 @@ export const useCashierWorkflowStore = create<CashierWorkflowStore>((set, get) =
           saleType: "local",
           sessionId: activeSession.id,
           controlNumber,
-          // Volver a cobrar el mismo carrito es un reintento: primero se pregunta
-          // al libro si el comprobante ya quedo registrado.
-          reconcileFirst: Boolean(alreadyIssued),
-          submitOrder: cashierAccountantService.submitOrder,
+          // Con reintento de portero (confirmación/PIN) sabemos que el sidecar
+          // rechazó antes de escribir: no hace falta reconciliar contra el libro.
+          reconcileFirst: Boolean(alreadyIssued) && retry === undefined,
+          submitOrder: submitOrderTracked,
           findPersistedInvoice: (control) => findIssuedInvoice(activeSession.cashBoxId, control),
         });
 
@@ -562,7 +691,10 @@ export const useCashierWorkflowStore = create<CashierWorkflowStore>((set, get) =
             ? `La máquina fiscal emitió el comprobante ${controlNumber}, pero no se pudo confirmar si la venta quedó registrada. Verifique el libro de ventas antes de reintentar: reintentar a ciegas duplica el comprobante.`
             : `La máquina fiscal emitió el comprobante ${controlNumber} y la venta no se pudo registrar: ${persist.error ?? "error desconocido"}. Verifique el libro de ventas antes de reintentar: la orden pudo guardarse igual.`;
           console.error("❌ [registerSale] Persistencia local fallida:", mensaje);
-          set({ isSubmitting: false, errorMessage: mensaje });
+          // Comprobante impreso sin venta registrada (B2): la intencion queda viva
+          // para que al arrancar la terminal pida reconciliarla.
+          mantenerIntencion = true;
+          set({ isSubmitting: false, pendingSaleGate: persist.gate ?? null, errorMessage: mensaje });
           return null;
         }
 
@@ -570,27 +702,47 @@ export const useCashierWorkflowStore = create<CashierWorkflowStore>((set, get) =
         // siguen pendientes de registrar y no se pueden perder.
         const remaining = { ...get().fiscalIssued };
         delete remaining[String(order.id)];
+        const ventaLocalResultado =
+          persist.result?.offline === true ? persist.result : offlineResult;
+        const ventaLocal = persist.result?.offline === true || offlineSaved;
         set({
           isSubmitting: false,
           fiscalIssued: remaining,
-          infoMessage: persist.reconciled
-            ? "Venta registrada: el comprobante ya estaba en el libro"
-            : "Venta procesada exitosamente",
+          ...(ventaLocal ? { errorMessage: null } : {}),
+          infoMessage: ventaLocal
+            ? offlineSavedInfo(ventaLocalResultado)
+            : persist.reconciled
+              ? "Venta registrada: el comprobante ya estaba en el libro"
+              : "Venta procesada exitosamente",
         });
+        if (ventaLocal) return persist.result;
         await get().load();
         return persist.result;
       }
 
       let result: Awaited<ReturnType<typeof cashierAccountantService.submitOrder>> | null = null;
       let transportFailed = false;
+      let submitError: unknown = null;
       try {
         result = await cashierAccountantService.submitOrder(order, saleType, activeSession.id);
       } catch (error) {
         transportFailed = true;
+        submitError = error;
         console.error(
           "❌ [registerSale] Error fiscal digital:",
           error instanceof Error ? error.message : "Error de transporte",
         );
+      }
+
+      // S25/A5: la respuesta 201 del sidecar significa venta guardada local, con
+      // su id de orden. Mostrarla como fallo invitaba a cobrar dos veces.
+      if (!transportFailed && result?.offline === true && result.ordenId !== "") {
+        set({
+          isSubmitting: false,
+          errorMessage: null,
+          infoMessage: offlineSavedInfo(result),
+        });
+        return result;
       }
 
       // Exito real del canal digital: respondio con numero de control.
@@ -615,6 +767,7 @@ export const useCashierWorkflowStore = create<CashierWorkflowStore>((set, get) =
         // se informa la duda y no se inventa un resultado.
         set({
           isSubmitting: false,
+          pendingSaleGate: saleGateFromError(submitError),
           errorMessage:
             "No hubo respuesta del servidor al registrar la venta. La orden pudo haberse registrado: verificá el listado de órdenes antes de reintentar.",
         });
@@ -634,8 +787,19 @@ export const useCashierWorkflowStore = create<CashierWorkflowStore>((set, get) =
     } catch (error: any) {
       const mensaje = error.response?.data?.message || error.message || "Error al procesar la venta";
       console.error("❌ [registerSale] Error:", mensaje);
-      set({ isSubmitting: false, errorMessage: mensaje });
+      set({
+        isSubmitting: false,
+        pendingSaleGate: saleGateFromError(error),
+        errorMessage: mensaje,
+      });
       return null;
+    } finally {
+      // S26/B2: la intencion se limpia en todo final que no sea "papel impreso
+      // sin venta registrada". Es idempotente: si el sidecar ya la limpio al
+      // persistir la venta, no hay nada que borrar.
+      if (!mantenerIntencion) {
+        await offlineSaleIntentService.clear(orderId);
+      }
     }
   },
 
@@ -764,6 +928,7 @@ export const useCashierWorkflowStore = create<CashierWorkflowStore>((set, get) =
     try {
       await cashierAccountantService.requestCloseSession({
         caja_id: activeSession.cashBoxId,
+        sesion_caja_id: activeSession.id,
         conteo_fisico: physicalCount,
         observaciones: options.observations,
         abrir_nuevo_turno: options.openNewTurn ?? false,

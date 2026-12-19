@@ -10,6 +10,7 @@
 import {
   buildFallbackInvoice,
   applyFallbackInvoiceToOrder,
+  type FallbackInvoice,
   buildFallbackZReport,
   buildFallbackNote,
   type FallbackNote,
@@ -36,6 +37,7 @@ import type { NoFiscalTicket, NoFiscalPrintResult } from "./pos80-print.ts";
 import type { TicketHeader, TicketMoneyLine } from "./pos80-ticket.ts";
 import type { CreateZReportDto } from "@/modules/cash-register/types/fiscal-z-report.types";
 import type { SaleChannel } from "./channel-detect.ts";
+import { saleGateFromError, type SaleGateInfo } from "./sale-gate.ts";
 
 export type PrintFn = (ticket: NoFiscalTicket) => Promise<NoFiscalPrintResult>;
 
@@ -239,6 +241,10 @@ export interface OrderFallbackInputs<TResult extends { ordenId: string }> {
     sessionId: string,
   ) => Promise<TResult>;
   print: PrintFn;
+  /** Identidad ya impresa de este carrito: un reintento no emite otra. */
+  existingInvoice?: FallbackInvoice | null;
+  /** El papel ya salio en un intento anterior: no se imprime de nuevo. */
+  alreadyPrinted?: boolean;
 }
 
 export interface OrderFallbackOutcome {
@@ -253,25 +259,31 @@ export interface OrderFallbackOutcome {
    * sistema aunque el cliente se lleve el ticket (Regla R6, direccion inversa).
    */
   persisted: boolean;
+  invoice: FallbackInvoice;
   printError?: string;
   persistError?: string;
+  /** Rechazo del portero offline (confirmación/PIN) al persistir tras imprimir. */
+  persistGate?: SaleGateInfo | null;
 }
 
 export async function runOrderFallback<TResult extends { ordenId: string }>(
   inputs: OrderFallbackInputs<TResult>,
 ): Promise<OrderFallbackOutcome> {
   const order = inputs.order as unknown as FallbackOrderShape;
-  const invoice = buildFallbackInvoice(order);
+  const invoice = inputs.existingInvoice ?? buildFallbackInvoice(order);
   const fallbackOrder = applyFallbackInvoiceToOrder(inputs.order, invoice);
 
-  const printOutcome = await inputs.print(
-    buildSaleTicketForOrder({
-      header: inputs.header,
-      order,
-      controlNumber: invoice.numeroControl,
-      date: fmtDate(invoice.fecha),
-    }),
-  );
+  const printOutcome: NoFiscalPrintResult =
+    inputs.alreadyPrinted === true
+      ? { printed: true, via: "usb" as const }
+      : await inputs.print(
+          buildSaleTicketForOrder({
+            header: inputs.header,
+            order,
+            controlNumber: invoice.numeroControl,
+            date: fmtDate(invoice.fecha),
+          }),
+        );
 
   // Sin papel no hay venta: la orden NO se envia. Antes se enviaba igual y el
   // resultado del print solo se devolvia como dato informativo, asi que un
@@ -284,6 +296,7 @@ export async function runOrderFallback<TResult extends { ordenId: string }>(
       fiscalFallback: true,
       printed: false,
       persisted: false,
+      invoice,
       printError:
         printOutcome.error || "No se pudo imprimir el comprobante en la POS80",
     };
@@ -294,6 +307,7 @@ export async function runOrderFallback<TResult extends { ordenId: string }>(
   let ordenId = inputs.initialResult?.ordenId ?? "";
   let persisted = ordenId !== "";
   let persistError: string | undefined;
+  let persistGate: SaleGateInfo | null = null;
   if (inputs.transportFailed) {
     try {
       const retry = await inputs.submitOrder(
@@ -308,6 +322,7 @@ export async function runOrderFallback<TResult extends { ordenId: string }>(
       // y el call site anunciaba "Venta registrada": una venta perdida en
       // silencio con el ticket en la mano del cliente (Regla R6).
       persistError = messageOf(error, "error desconocido al registrar");
+      persistGate = saleGateFromError(error);
       console.error(
         "❌ [registerSale] Reintento de persistencia de la venta fallo:",
         persistError,
@@ -324,7 +339,9 @@ export async function runOrderFallback<TResult extends { ordenId: string }>(
     fiscalFallback: true,
     printed: true,
     persisted,
+    invoice,
     ...(persistError ? { persistError } : {}),
+    ...(persistGate === null ? {} : { persistGate }),
   };
 }
 

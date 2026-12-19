@@ -17,6 +17,12 @@ export interface FacturaFiltersDraft {
   estado: FacturaEstadoFilter;
 }
 
+const ESTADO_OPTIONS: ReadonlyArray<{ id: FacturaEstadoFilter; label: string }> = [
+  { id: "all", label: "Todas" },
+  { id: "con-nc", label: "Con nota de crédito" },
+  { id: "sin-nc", label: "Sin nota de crédito" },
+];
+
 interface MobileFacturasFiltersSheetProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -24,12 +30,6 @@ interface MobileFacturasFiltersSheetProps {
   onApply: (draft: FacturaFiltersDraft) => void;
   onReset: () => void;
 }
-
-const ESTADO_OPTIONS: ReadonlyArray<{ id: FacturaEstadoFilter; label: string }> = [
-  { id: "all", label: "Todas" },
-  { id: "con-nc", label: "Con nota de crédito" },
-  { id: "sin-nc", label: "Sin nota de crédito" },
-];
 
 /** A 44px row of a filter group, announced as pressed (WCAG 4.1.2). */
 function FilterChip({
@@ -76,6 +76,12 @@ function SectionLabel({ children }: { children: React.ReactNode }) {
  *
  * The bounds are local calendar days (`lib/date-presets.ts`), and the inputs are
  * 16px so iOS does not zoom on focus (spec S8).
+ *
+ * The «Estado» group («Todas» / «Con nota de crédito» / «Sin nota de crédito»)
+ * vuelve en T6 con el filtro del lado del servidor: el listado es una página de
+ * 20 filas, así que el estado viaja como `con_nota_credito` y lo resuelve el
+ * backend cruzando `nota_credito`. Antes recortaba el array completo ya bajado;
+ * sobre una página eso habría respondido por 20 de 5.268.
  */
 export default function MobileFacturasFiltersSheet({
   open,
@@ -106,7 +112,7 @@ export default function MobileFacturasFiltersSheet({
       open={open}
       onOpenChange={onOpenChange}
       title="Filtros de facturas"
-      description="Rango de fechas y estado del documento"
+      description="Rango de fechas"
       footer={
         <div className="flex gap-2">
           <button

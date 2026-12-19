@@ -141,7 +141,7 @@ export function resolveTheoreticalBalance(
   hasTransactions: boolean,
 ): number {
   const auth = toBs2(authoritative ?? 0);
-  if (hasTransactions && auth === 0) return toBs2(fallback);
+  if (auth === 0) return toBs2(fallback);
   return auth;
 }
 

@@ -633,3 +633,48 @@ test("runNoteFallback: cubre el reintento TFHKA y no propaga un reintento fallid
   assert.equal(note.fiscal_error, FALLBACK_NOTE_ERROR);
   assert.equal(typeof note.numero_control, "string");
 });
+
+// S1: cuando la factura del listado trae su desglose fiscal (sin líneas), el Z y
+// el X usan base/exento/IVA reales en vez de asumir todo gravado con IVA 0.
+test("buildFallbackZReport usa el desglose fiscal de la factura cuando no hay líneas (S1)", () => {
+  const z = buildFallbackZReport({
+    sessionInvoices: [
+      {
+        controlNumber: "A-1",
+        totalVes: 166,
+        baseImponibleVes: 100,
+        totalExentoVes: 50,
+        ivaMontoVes: 16,
+        lines: [],
+      },
+    ],
+    pharmacyId: "PH1",
+  });
+  assert.equal(z.total_sales, 166);
+  assert.equal(z.taxed_sales, 100);
+  assert.equal(z.exempt_sales, 50);
+  assert.equal(z.iva_monto, 16);
+  assert.equal(z.igtf_monto, 0);
+});
+
+test("buildFallbackZReport: el IGTF de la factura se usa tal cual y no se recalcula", () => {
+  const z = buildFallbackZReport({
+    sessionInvoices: [
+      {
+        controlNumber: "A-2",
+        totalVes: 120,
+        baseImponibleVes: 100,
+        totalExentoVes: 0,
+        ivaMontoVes: 16,
+        igtfMontoVes: 4,
+        lines: [],
+      },
+    ],
+    pharmacyId: "PH1",
+  });
+  assert.equal(z.total_sales, 120);
+  assert.equal(z.taxed_sales, 100);
+  assert.equal(z.iva_monto, 16);
+  assert.equal(z.igtf_monto, 4);
+});
+

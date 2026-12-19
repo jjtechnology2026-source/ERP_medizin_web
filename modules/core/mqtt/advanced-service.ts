@@ -1,4 +1,5 @@
-import mqtt, { MqttClient, IClientOptions } from "mqtt";
+import type { MqttClient, IClientOptions } from "mqtt";
+import { loadMqtt } from "./load-mqtt";
 import { OrderDto } from "@/proto/interfaces/present";
 import { OrderContactAndItems } from "@/proto/interfaces/dto";
 import { MQTT_TOPICS } from "./topics";
@@ -167,7 +168,9 @@ class MqttServerService {
 
     this.log("log", `\n>>> [MQTT:CONNECT] Conectando (${isServer ? "SERVER" : "CLIENT"}): ${finalUrl} clientId=${clientId}`);
 
-    const connectPromise = new Promise<MqttClient>((resolve, reject) => {
+    const connectPromise = (async (): Promise<MqttClient> => {
+      const mqtt = await loadMqtt();
+
       const opts: IClientOptions = {
         protocolVersion: 5,
         clientId,
@@ -180,6 +183,7 @@ class MqttServerService {
         rejectUnauthorized: false,
       };
 
+      return new Promise<MqttClient>((resolve, reject) => {
       const c = mqtt.connect(finalUrl, opts);
 
       let settled = false;
@@ -250,7 +254,8 @@ class MqttServerService {
       });
 
 
-    });
+      });
+    })();
 
     this.connecting = this.withTimeout(connectPromise, 20_000, "Conexión MQTT");
     return this.connecting;

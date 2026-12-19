@@ -1,0 +1,26 @@
+[package]
+name = "mara-pos"
+version = "1.0.19"
+description = "Mara POS desktop shell: Tauri v2 + sidecar Next standalone"
+authors = ["Mara POS"]
+license = ""
+repository = ""
+edition = "2021"
+rust-version = "1.77.2"
+
+[lib]
+name = "mara_pos_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tauri = { version = "2", features = [] }
+tauri-plugin-log = "2"
+tauri-plugin-process = "2"
+tauri-plugin-updater = "2"
+tauri-plugin-dialog = "2"
+getrandom = "0.2"

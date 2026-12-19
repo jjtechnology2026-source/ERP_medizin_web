@@ -44,6 +44,7 @@ export interface CashierInvoice {
   totalExentoVes: number;
   ivaPorcentaje: number;
   ivaMontoVes: number;
+  igtfMontoVes?: number;
   exchangeRate: number;
   emittedAt: string | null;
   pdfUrl: string;
@@ -307,6 +308,7 @@ export interface CreateInvoicePayload {
 
 export interface CloseSessionPayload {
   caja_id: string;
+  sesion_caja_id?: string;
   conteo_fisico: CashierClosePhysicalCount;
   observaciones?: string;
   abrir_nuevo_turno: boolean;

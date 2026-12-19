@@ -4,6 +4,8 @@ import { useAuthStore } from "@/modules/auth/store/useAuthStore";
 import { useCurrencyStore } from "@/modules/core/store/currency.store";
 import { resolveAuthorizedCajaId } from "@/modules/cash-register/lib/cash-session-binding";
 import SessionMetrics from "@/modules/cash-register/components/SessionMetrics";
+import OfflinePendingPanel from "@/modules/offline/components/OfflinePendingPanel";
+import OfflineStartupBlocker from "@/modules/offline/components/OfflineStartupBlocker";
 import { useRouter } from "next/navigation";
 import { 
   HiOutlineCash, 
@@ -69,14 +71,23 @@ export default function CashierSessionCard() {
         </h2>
         {/* Mobile keeps the card informational; refreshing the session lives in
             the overflow sheet so the screen stays within its action budget (S6). */}
-        <button
-          onClick={handleRefresh}
-          className="hidden lg:flex text-xs font-bold text-[#0057FF] hover:text-blue-800 transition-colors items-center gap-1.5"
-        >
-          <HiRefresh className="animate-hover-spin" size={14} />
-          Actualizar
-        </button>
+        <div className="flex items-center gap-2">
+          {/* Bandeja de pendientes del POS offline: en la web no monta nada
+              (S9/G1), y en el escritorio es una sola linea en esta cabecera. */}
+          <OfflinePendingPanel />
+          <button
+            onClick={handleRefresh}
+            className="hidden lg:flex text-xs font-bold text-[#0057FF] hover:text-blue-800 transition-colors items-center gap-1.5"
+          >
+            <HiRefresh className="animate-hover-spin" size={14} />
+            Actualizar
+          </button>
+        </div>
       </div>
+
+      {/* Bloqueo de arranque robusto del POS offline (S26/S27: base en solo
+          lectura B7 y comprobante sin venta B2). En la web no monta nada. */}
+      <OfflineStartupBlocker />
 
       {/* Atadura caja↔terminal (P2 cash-session-attribution) */}
       {boundCajaId ? (

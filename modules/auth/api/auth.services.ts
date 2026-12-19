@@ -1,4 +1,6 @@
 import axios from "axios";
+import { CAPABILITIES } from "@/modules/offline/lib/platform.ts";
+import { loginRequest } from "@/modules/auth/api/login-request.ts";
 
 const loginApi = axios.create({
   baseURL: process.env.NEXT_PUBLIC_API_URL,
@@ -71,15 +73,10 @@ export const authService = {
   async login(credentials: { username: string; password: string }): Promise<LoginResponse> {
     const isClient = typeof window !== "undefined";
     if (isClient) {
-      const { data } = await axios.post("/api/proxy", {
-        url: "/login_agent",
-        method: "POST",
-        data: {
-          user: credentials.username,
-          password: credentials.password,
-          lastLogin: new Date().toISOString(),
-        },
-      }, { timeout: 20000 });
+      // S1/G4: mismo puerto offline-aware que el resto del cliente. En web es
+      // "/api/proxy" (identico al de siempre); en escritorio, "/api/offline".
+      const request = loginRequest(CAPABILITIES, credentials, new Date().toISOString());
+      const { data } = await axios.post(request.baseUrl, request.body, { timeout: 20000 });
       console.log(JSON.stringify(data, null, 2));
       return data;
     } else {

@@ -1,0 +1,59 @@
+{
+  "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
+  "productName": "Mara POS",
+  "version": "1.0.19",
+  "identifier": "com.mara.pos",
+  "build": {
+    "frontendDist": "http://127.0.0.1:4319",
+    "beforeBuildCommand": "bash scripts/build-desktop.sh --skip-tauri"
+  },
+  "app": {
+    "windows": [],
+    "security": {
+      "csp": null
+    }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDA1QjVEMTY2M0NGNEQ4NjQKUldSazJQUThadEcxQlhkNUFMcVpQZ21YenBqSmhZRU5yVjE2OFlyVVVmK0ppQnpVaVVHeEJwUUEK",
+      "endpoints": [
+        "https://pub-0d2423cd33b6485cb75fd3458b81cf70.r2.dev/desktop/updater.json"
+      ],
+      "dangerousInsecureTransportProtocol": false
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": [
+      "nsis"
+    ],
+    "createUpdaterArtifacts": true,
+    "resources": [
+      "sidecar/"
+    ],
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ],
+    "windows": {
+      "webviewInstallMode": {
+        "type": "embedBootstrapper"
+      },
+      "nsis": {
+        "installerIcon": "icons/icon.ico",
+        "uninstallerIcon": "icons/icon.ico",
+        "installMode": "currentUser",
+        "headerImage": "icons/nsis-header.bmp",
+        "sidebarImage": "icons/nsis-sidebar.bmp",
+        "languages": [
+          "Spanish",
+          "English"
+        ],
+        "displayLanguageSelector": false
+      }
+    }
+  }
+}

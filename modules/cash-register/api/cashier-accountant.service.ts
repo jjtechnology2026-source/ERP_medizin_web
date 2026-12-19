@@ -1,4 +1,9 @@
 import api from "@/modules/core/api/client";
+import { CAPABILITIES } from "@/modules/offline/lib/platform";
+import { rateRequest } from "@/modules/core/api/rate-request";
+import { parseCashierSession } from "@/modules/offline/lib/session-response";
+import { parseSubmitOrderResponse, type SubmitOrderResult } from "@/modules/offline/lib/order-response";
+import { sessionIdFromOpenResponse } from "@/modules/offline/lib/session-response";
 import { getSession } from "next-auth/react";
 import axios from "axios";
 import type {
@@ -13,14 +18,6 @@ import type {
   CashierBankAccount,
   PendingQuote,
 } from "@/modules/cash-register/types/cashier.types";
-
-function normalizeApprovalStatus(status: string): string {
-  const s = status.toLowerCase();
-  if (s === "pendiente" || s === "pending") return "pending";
-  if (s === "aprobada" || s === "aprobado" || s === "approved") return "approved";
-  if (s === "rechazada" || s === "rechazado" || s === "rejected") return "rejected";
-  return "unknown";
-}
 
 function parseCashBox(raw: any): CashierCashBox {
   return {
@@ -39,39 +36,6 @@ function parseCashBox(raw: any): CashierCashBox {
   };
 }
 
-function parseSession(raw: any, saldoTeorico?: any, saldoTeoricoUsd?: any): CashierSession {
-  return {
-    id: raw.id ?? raw._id ?? "",
-    cashBoxId: raw.caja_id ?? raw.cashBoxId ?? "",
-    cashBoxName: raw.caja_nombre ?? raw.cashBoxName ?? "",
-    pharmacyId: raw.pharmacy_id ?? raw.pharmacyId ?? "",
-    openingAmountVes: Number(raw.monto_apertura_ves ?? raw.openingAmountVes ?? 0),
-    openingAmountUsd: Number(raw.monto_apertura_usd ?? raw.openingAmountUsd ?? 0),
-    theoreticalAmountVes: Number(
-      saldoTeorico?.ves ?? raw.monto_teorico_ves ?? raw.theoreticalAmountVes ?? 0
-    ),
-    theoreticalAmountUsd: Number(
-      saldoTeorico?.usd ?? raw.monto_teorico_usd ?? raw.theoreticalAmountUsd ?? 0
-    ),
-    saldoTeoricoUsd: saldoTeoricoUsd
-      ? {
-          efectivo_usd: Number(saldoTeoricoUsd.efectivo_usd ?? 0),
-          divisa_electronica_usd: Number(saldoTeoricoUsd.divisa_electronica_usd ?? 0),
-        }
-      : undefined,
-    closingPhysicalAmountVes: Number(raw.monto_cierre_fisico_ves ?? raw.closingPhysicalAmountVes ?? 0),
-    closingPhysicalAmountUsd: Number(raw.monto_cierre_fisico_usd ?? raw.closingPhysicalAmountUsd ?? 0),
-    differenceVes: Number(raw.diferencia_ves ?? raw.differenceVes ?? 0),
-    differenceUsd: Number(raw.diferencia_usd ?? raw.differenceUsd ?? 0),
-    openedByUserId: raw.usuario_apertura_id ?? raw.openedByUserId ?? "",
-    openedAt: raw.fecha_apertura ?? raw.openedAt ?? null,
-    status: raw.estado ?? raw.status ?? "",
-    approvalStatus: normalizeApprovalStatus(
-      raw.estado_apertura ?? raw.approvalStatus ?? ""
-    ) as CashierSession["approvalStatus"],
-  };
-}
-
 function parseInvoice(raw: any): CashierInvoice {
   return {
     id: raw.id ?? raw._id ?? "",
@@ -83,6 +47,15 @@ function parseInvoice(raw: any): CashierInvoice {
     totalExentoVes: Number(raw.total_exento_ves ?? raw.totalExentoVes ?? 0),
     ivaPorcentaje: Number(raw.iva_porcentaje ?? raw.ivaPorcentaje ?? 0),
     ivaMontoVes: Number(raw.iva_monto_ves ?? raw.ivaMontoVes ?? 0),
+    igtfMontoVes: raw.igtf_monto_ves != null || raw.igtfMontoVes != null
+      ? Number(raw.igtf_monto_ves ?? raw.igtfMontoVes)
+      : undefined,
+    tipoComprobante:
+      raw.tipo_comprobante === "no_fiscal" || raw.tipoComprobante === "no_fiscal"
+        ? "no_fiscal"
+        : raw.tipo_comprobante === "fiscal" || raw.tipoComprobante === "fiscal"
+          ? "fiscal"
+          : null,
     exchangeRate: Number(raw.tasa_cambio ?? raw.exchangeRate ?? 1),
     emittedAt: raw.fecha_emision ?? raw.emittedAt ?? null,
     pdfUrl: raw.url_pdf ?? raw.pdfUrl ?? "",
@@ -130,7 +103,7 @@ function parseInvoiceDetail(raw: any): CashierInvoiceDetail {
     clientDocType: f.cliente_tipo_documento ?? f.clientDocType ?? "",
     clientDoc: f.cliente_documento ?? f.clientDoc ?? "",
     baseImponibleVes: Number(f.base_imponible_ves ?? f.baseImponibleVes ?? 0),
-    totalExentoVes: Number(f.total_exento_ves ?? 0),
+    totalExentoVes: Number(f.total_exento_ves ?? f.totalExentoVes ?? 0),
     ivaPorcentaje: Number(f.iva_porcentaje ?? f.ivaPorcentaje ?? 0),
     ivaMontoVes: Number(f.iva_monto_ves ?? f.ivaMontoVes ?? 0),
     igtfMontoVes: f.igtf_monto_ves ?? f.igtfMontoVes ?? null,
@@ -245,17 +218,18 @@ export const cashierAccountantService = {
     const saldoTeorico = payload.saldo_teorico ?? {};
     const saldoTeoricoUsd = payload.saldo_teorico_usd ?? null;
 
-    return parseSession(sessionRaw, saldoTeorico, saldoTeoricoUsd);
+    return parseCashierSession(sessionRaw, saldoTeorico, saldoTeoricoUsd);
   },
 
 async fetchCurrentRate(): Promise<number> {
   try {
     const now = new Date();
     const formattedDate = `${now.getFullYear().toString().padStart(4, "0")}-${(now.getMonth() + 1).toString().padStart(2, "0")}-${now.getDate().toString().padStart(2, "0")}`;
-    const { data } = await axios.post("/api/proxy", {
-      url: "/Rate",
-      method: "GET",
-      data: { Moneda: "USD", Fechavalor: formattedDate },
+    const request = rateRequest(CAPABILITIES, formattedDate);
+    const { data } = await axios.post(request.baseUrl, {
+      url: request.url,
+      method: request.method,
+      data: request.data,
       headers: { "Content-Type": "application/json" },
     });
     const rate = Number(data?.tipocambio) || 0;
@@ -269,11 +243,37 @@ async fetchCurrentRate(): Promise<number> {
 },
 
   async openSession(cashBoxId: string): Promise<void> {
-    await api.post("/admin/sesiones/apertura", { caja_id: cashBoxId });
+    const { data } = await api.post("/admin/sesiones/apertura", { caja_id: cashBoxId });
+
+    // S3/S4: abrir caja exige internet y es el unico momento en que se emite el
+    // permiso offline del turno. Si el backend no lo firma, la caja abre igual
+    // pero sin venta offline: la apertura no se bloquea por esto.
+    if (CAPABILITIES.offline) {
+      const sesionCajaId = sessionIdFromOpenResponse(data);
+
+      if (sesionCajaId !== "") {
+        try {
+          await api.post("/offline/lease", { sesionCajaId });
+        } catch {
+          // Sin permiso offline la terminal sigue operando online.
+        }
+      }
+    }
   },
 
   async requestCloseSession(payload: CloseSessionPayload): Promise<void> {
     await api.post("/admin/sesiones/cierre", payload);
+  },
+
+  /**
+   * D9: consume el siguiente correlativo POS80 del bloque reservado en el turno.
+   * En la web/devuelve null (no hay bloque local y la web no conoce el offline).
+   */
+  async nextPos80ControlNumber(): Promise<string | null> {
+    if (!CAPABILITIES.offline) return null;
+    const { data } = await api.post("/offline/fiscal-reserva", {});
+    const numero = data?.data?.numeroControl ?? data?.numeroControl ?? null;
+    return typeof numero === "string" && numero.trim() !== "" ? numero : null;
   },
 
   async createInvoiceFromOrder(payload: CreateInvoicePayload): Promise<CashierInvoice> {
@@ -282,24 +282,11 @@ async fetchCurrentRate(): Promise<number> {
   },
 
   /** Envía la orden a /orders/local o /insertorder según el tipo */
-  async submitOrder(order: Record<string, any>, saleType: "local" | "digital" = "local", sesionCajaId?: string): Promise<{
-    facturacion: { success: boolean; numeroControl: string | null; urlPdf: string | null; error: string | null };
-    ordenId: string;
-  }> {
+  async submitOrder(order: Record<string, any>, saleType: "local" | "digital" = "local", sesionCajaId?: string): Promise<SubmitOrderResult> {
     const baseUrl = saleType === "digital" ? "/admin/Orders/insertorder" : "/admin/Orders/orders/local";
     const url = sesionCajaId ? `${baseUrl}?sesion_caja_id=${encodeURIComponent(sesionCajaId)}` : baseUrl;
     const { data } = await api.post(url, [order]);
-    const result = Array.isArray(data) ? data[0] : data;
-    const fac = result?.facturacion ?? {};
-    return {
-      facturacion: {
-        success: fac?.success ?? false,
-        numeroControl: fac?.numeroControl ?? fac?.numero_control ?? fac?.resp?.numerocontrol ?? null,
-        urlPdf: fac?.resp?.urlpdf ?? fac?.url_pdf ?? null,
-        error: fac?.error ?? null,
-      },
-      ordenId: result?.id ?? result?.idOrder ?? "",
-    };
+    return parseSubmitOrderResponse(data);
   },
 
   /** Guarda una cotización (sale_status=Quoted) sin pipeline fiscal ni stock. */
