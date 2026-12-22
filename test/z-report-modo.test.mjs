@@ -73,25 +73,132 @@ test("S3: sólo la máquina fiscal saca el libro de su lectura", () => {
   }
 });
 
-test("S8: el total del día suma lo fiscal y lo que quedó sin comprobante fiscal", () => {
-  const total = totalDelDiaZ({
-    totalSales: 0,
-    nonFiscalSales: { count: 3, total: 1250.5 },
-  });
+// T5 (`odd/tasks/z-report-modos-sin-maquina.md`, S2/S4): el modo decide cómo se
+// arma el total del día. En `fiscal` las ventas sin comprobante siguen fuera del
+// bloque fiscal y el total del día las suma; en los modos sin máquina fiscal el
+// backend ya declara TODOS los documentos del día en `total_sales`, así que
+// `non_fiscal_sales` es información y sumarlo contaba el día dos veces.
+
+test("S8/S4: en modo fiscal el total del día suma lo fiscal y lo que quedó sin comprobante fiscal", () => {
+  const total = totalDelDiaZ(
+    { totalSales: 0, nonFiscalSales: { count: 3, total: 1250.5 } },
+    "fiscal",
+  );
   assert.deepEqual(total, { fiscal: 0, sinComprobante: 1250.5, total: 1250.5 });
 });
 
-test("S8: sin ventas sin comprobante el total del día es el fiscal de siempre", () => {
-  const total = totalDelDiaZ({ totalSales: 980, nonFiscalSales: null });
+test("S8/S4: sin ventas sin comprobante el total del día es el fiscal de siempre", () => {
+  const total = totalDelDiaZ({ totalSales: 980, nonFiscalSales: null }, "fiscal");
   assert.deepEqual(total, { fiscal: 980, sinComprobante: 0, total: 980 });
 });
 
+test("S4: en modo fiscal con ventas sin comprobante el total del día las suma una sola vez", () => {
+  const total = totalDelDiaZ(
+    { totalSales: 980, nonFiscalSales: { count: 2, total: 100 }, invoices: { count: 4 } },
+    "fiscal",
+  );
+  assert.deepEqual(total, { fiscal: 980, sinComprobante: 100, total: 1080 });
+});
+
 test("S8: el redondeo no arrastra centavos al sumar los dos bloques", () => {
-  const total = totalDelDiaZ({
-    totalSales: 100.1,
-    nonFiscalSales: { count: 1, total: 0.2 },
-  });
+  const total = totalDelDiaZ(
+    { totalSales: 100.1, nonFiscalSales: { count: 1, total: 0.2 } },
+    "fiscal",
+  );
   assert.equal(total.total, 100.3);
+});
+
+// T5/S2: la forma nueva del backend en los modos sin máquina fiscal. El Z #58 de
+// Tía: 169.278,22 facturados en documentos `SIMPLE-`, declarados en `total_sales`
+// y otra vez en `non_fiscal_sales` como información. Sumar los dos bloques daba
+// Bs 338.556,44 en un día que vendió Bs 169.278,22.
+test("T5/S2: en simple con la forma nueva el total del día es total_sales, sin duplicar", () => {
+  const total = totalDelDiaZ(
+    {
+      totalSales: 169278.22,
+      nonFiscalSales: { count: 12, total: 169278.22 },
+      invoices: { count: 12 },
+    },
+    "simple",
+  );
+  assert.deepEqual(total, { fiscal: 169278.22, sinComprobante: 169278.22, total: 169278.22 });
+  assert.notEqual(total.total, 338556.44, "el día se contó dos veces");
+});
+
+test("T5/S2: en simple con la forma nueva el bloque sin comprobante queda como información", () => {
+  const total = totalDelDiaZ(
+    { totalSales: 1000, nonFiscalSales: { count: 2, total: 150.5 }, invoices: { count: 5 } },
+    "simple",
+  );
+  assert.equal(total.total, 1000);
+  assert.equal(total.fiscal, 1000);
+  assert.equal(total.sinComprobante, 150.5, "el monto sin comprobante no se pierde");
+});
+
+test("T5: en simple con la forma vieja (0/0) el total del día sigue sumando el bloque sin comprobante", () => {
+  const total = totalDelDiaZ(
+    {
+      totalSales: 0,
+      taxedSales: 0,
+      exemptSales: 0,
+      nonFiscalSales: { count: 3, total: 1250.5 },
+      invoices: { count: 0 },
+    },
+    "simple",
+  );
+  assert.deepEqual(total, { fiscal: 0, sinComprobante: 1250.5, total: 1250.5 });
+});
+
+test("T5: en simple con la forma vieja y el bloque en cero el total del día es cero", () => {
+  const total = totalDelDiaZ(
+    { totalSales: 0, nonFiscalSales: { count: 0, total: 0 }, invoices: { count: 0 } },
+    "simple",
+  );
+  assert.deepEqual(total, { fiscal: 0, sinComprobante: 0, total: 0 });
+});
+
+test("T5/S2: pos80 y digital con la forma nueva tampoco duplican el día", () => {
+  for (const modo of ["pos80", "digital"]) {
+    const total = totalDelDiaZ(
+      { totalSales: 860.4, nonFiscalSales: { count: 4, total: 860.4 }, invoices: { count: 4 } },
+      modo,
+    );
+    assert.equal(total.total, 860.4, `${modo} contó el día dos veces`);
+    assert.equal(total.fiscal, 860.4, `${modo} perdió el bloque fiscal`);
+    assert.equal(total.sinComprobante, 860.4, `${modo} perdió el bloque sin comprobante`);
+  }
+});
+
+test("T5: pos80 y digital con la forma vieja siguen sumando el bloque sin comprobante", () => {
+  for (const modo of ["pos80", "digital"]) {
+    const total = totalDelDiaZ(
+      { totalSales: 0, nonFiscalSales: { count: 2, total: 500 }, invoices: { count: 0 } },
+      modo,
+    );
+    assert.equal(total.total, 500, `${modo} dejó el día en cero`);
+  }
+});
+
+// Los Z legacy de farmacias sin máquina fiscal que ya declaraban documentos
+// (`invoices.count > 0`) son la forma nueva: el bloque fiscal ya es el día.
+test("T5: la forma nueva se reconoce también por invoices.count cuando total_sales quedó en cero", () => {
+  const total = totalDelDiaZ(
+    { totalSales: 0, nonFiscalSales: { count: 2, total: 500 }, invoices: { count: 2 } },
+    "simple",
+  );
+  assert.equal(total.total, 0, "con documentos declarados el bloque fiscal ya es el día");
+});
+
+// Mismo criterio defensivo que `cierrePorModo`: un modo que no se sabe leer cae del
+// lado fiscal (que suma), nunca del lado que deja de sumar.
+test("T5: sin modo o con un modo que no se sabe leer el total del día se resuelve como fiscal", () => {
+  for (const modo of [undefined, null, "constructor", "toString", "maquina_fiscal"]) {
+    const total = totalDelDiaZ(
+      { totalSales: 980, nonFiscalSales: { count: 2, total: 100 } },
+      modo,
+    );
+    assert.equal(total.total, 1080, `${String(modo)} no se resolvió como fiscal`);
+  }
 });
 
 // T11/S13: el historial del Z. Cada fila del listado muestra «Total ventas» y el
@@ -103,14 +210,26 @@ test("S8: el redondeo no arrastra centavos al sumar los dos bloques", () => {
 
 test("S13: una fila del historial con solo el bloque fiscal muestra el total fiscal", () => {
   const fila = { id: "z-1", fiscalDate: "2026-12-06", zNumber: 12, totalSales: 980, invoiceCount: 4 };
-  assert.deepEqual(totalDelDiaZ(fila), { fiscal: 980, sinComprobante: 0, total: 980 });
+  assert.deepEqual(totalDelDiaZ(fila, "fiscal"), { fiscal: 980, sinComprobante: 0, total: 980 });
+  assert.deepEqual(totalDelDiaZ(fila, "simple"), { fiscal: 980, sinComprobante: 0, total: 980 });
 });
 
-test("S13: una fila con el bloque sin comprobante muestra el total del dia", () => {
-  const fila = { id: "z-2", fiscalDate: "2026-12-06", zNumber: 13, totalSales: 0, nonFiscalSales: { count: 3, total: 1250.5 } };
-  assert.deepEqual(totalDelDiaZ(fila), { fiscal: 0, sinComprobante: 1250.5, total: 1250.5 });
-  // Con los dos bloques el dia los suma: ninguno tape al otro.
-  assert.equal(totalDelDiaZ({ ...fila, totalSales: 100 }).total, 1350.5);
+test("S13: una fila con el bloque sin comprobante de la forma vieja muestra el total del dia", () => {
+  const fila = { id: "z-2", fiscalDate: "2026-12-06", zNumber: 13, totalSales: 0, invoiceCount: 0, nonFiscalSales: { count: 3, total: 1250.5 } };
+  assert.deepEqual(totalDelDiaZ(fila, "simple"), { fiscal: 0, sinComprobante: 1250.5, total: 1250.5 });
+  assert.deepEqual(totalDelDiaZ(fila, "fiscal"), { fiscal: 0, sinComprobante: 1250.5, total: 1250.5 });
+});
+
+// T5: el listado publica `totalSales` e `invoiceCount` (no el bloque `invoices`).
+// Una fila de una farmacia sin maquina fiscal con la forma nueva trae los dos
+// bloques con el mismo monto: en `simple` el dia es `totalSales`; en `fiscal` los
+// dos bloques son ventas distintas y se suman.
+test("T5: una fila del listado con la forma nueva no suma dos veces el dia", () => {
+  const fila = { id: "z-3", fiscalDate: "2026-12-06", zNumber: 58, totalSales: 169278.22, invoiceCount: 12, nonFiscalSales: { count: 12, total: 169278.22 } };
+  assert.equal(totalDelDiaZ(fila, "simple").total, 169278.22);
+  assert.equal(totalDelDiaZ(fila, "pos80").total, 169278.22);
+  assert.equal(totalDelDiaZ(fila, "digital").total, 169278.22);
+  assert.equal(totalDelDiaZ(fila, "fiscal").total, 338556.44);
 });
 
 // El bloque todavia puede no llegar (el listado no lo publica hasta que el backend
@@ -123,14 +242,16 @@ test("S13: sin el bloque, el total de la fila nunca es NaN ni inventa un monto",
     { totalSales: null, nonFiscalSales: { total: null } },
     { totalSales: "no es un numero", nonFiscalSales: { total: undefined } },
   ];
-  for (const fila of filas) {
-    const total = totalDelDiaZ(fila);
-    const detalle = JSON.stringify(fila);
-    assert.ok(Number.isFinite(total.fiscal), `${detalle}: el bloque fiscal no es un numero`);
-    assert.ok(Number.isFinite(total.sinComprobante), `${detalle}: el bloque sin comprobante no es un numero`);
-    assert.ok(Number.isFinite(total.total), `${detalle}: el total del dia no es un numero`);
-    assert.equal(total.sinComprobante, 0, `${detalle}: se invento un monto sin comprobante`);
-    assert.equal(total.total, total.fiscal, `${detalle}: el total del dia se separo del fiscal sin bloque`);
+  for (const modo of MODOS) {
+    for (const fila of filas) {
+      const total = totalDelDiaZ(fila, modo);
+      const detalle = `${modo} ${JSON.stringify(fila)}`;
+      assert.ok(Number.isFinite(total.fiscal), `${detalle}: el bloque fiscal no es un numero`);
+      assert.ok(Number.isFinite(total.sinComprobante), `${detalle}: el bloque sin comprobante no es un numero`);
+      assert.ok(Number.isFinite(total.total), `${detalle}: el total del dia no es un numero`);
+      assert.equal(total.sinComprobante, 0, `${detalle}: se invento un monto sin comprobante`);
+      assert.equal(total.total, total.fiscal, `${detalle}: el total del dia se separo del fiscal sin bloque`);
+    }
   }
 });
 

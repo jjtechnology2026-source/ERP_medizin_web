@@ -219,9 +219,12 @@ export interface CreatedZReport {
   /**
    * Ventas del día que no llevan comprobante fiscal (`SIMPLE-`/`POS80-`/`NOFISCAL-`).
    *
-   * `totalSales` es sólo el bloque fiscal, así que en una farmacia `simple` o `pos80`
-   * vale cero aunque el día haya tenido ventas. El total del día se arma sumando los
-   * dos bloques (`totalDelDiaZ`).
+   * En modo `fiscal` estas ventas quedan FUERA de `totalSales` y sólo viven acá, así
+   * que el total del día las suma una vez. En los modos sin
+   * máquina fiscal (`simple`, `pos80`, `digital`) `totalSales` ya declara TODOS los
+   * documentos del día —incluidas estas ventas— y este bloque es información: el
+   * total del día es `totalSales`, y sumarlo contaba el día dos veces. Los Z viejos
+   * de esos modos con el bloque fiscal en 0/0 siguen sumando (`totalDelDiaZ`).
    */
   nonFiscalSales: ZReportDocRange | null;
   taxWithholdingsCount: number | null;

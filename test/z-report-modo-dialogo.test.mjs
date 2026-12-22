@@ -145,13 +145,27 @@ test("T3: las ventas totales del cierre son el total del dia, no solo el bloque 
   );
   assert.match(
     tarjeta,
-    /totalDelDia\.sinComprobante > 0/,
-    "el desglose sin comprobante solo aparece si hubo ventas de ese tipo",
+    /totalDelDia\.sinComprobante > 0 && totalDelDia\.fiscal > 0/,
+    "el desglose «incluye» solo se muestra cuando hay una parte fiscal: con el bloque fiscal en 0 todo el dia es sin comprobante",
   );
   assert.match(
     tarjeta,
     /incluye \{formatMoney\(totalDelDia\.sinComprobante\)\} sin comprobante fiscal/,
     "el operador tiene que ver cuanto del total fue sin comprobante fiscal",
+  );
+});
+
+// T5 (`odd/tasks/z-report-modos-sin-maquina.md`): el backend ya declara todos los
+// documentos del dia en `total_sales` para los modos sin maquina fiscal, asi que el
+// total del dia solo se puede armar sabiendo el modo. Sin el, un cierre `simple`
+// con la forma nueva sumaba dos veces el dia (Tia Z #58: Bs 338.556,44 en vez de
+// Bs 169.278,22).
+test("T5: el total del dia del cierre se calcula con el modo de la farmacia", () => {
+  const fuente = dialogo();
+  assert.match(
+    fuente,
+    /const totalDelDia = useMemo\(\(\) => totalDelDiaZ\(report \?\? \{\}, modoFacturacion\), \[report, modoFacturacion\]\)/,
+    "el total del dia tiene que recibir el modo de la farmacia: sin el, la forma nueva de simple/pos80/digital cuenta doble",
   );
 });
 
@@ -387,8 +401,8 @@ test("T11: el detalle del historial muestra el total del dia, no el bloque fisca
   );
   assert.match(
     fuente,
-    /const totalDelDia = useMemo\(\(\) => totalDelDiaZ\(selectedReport \?\? \{\}\), \[selectedReport\]\)/,
-    "el total del dia se resuelve una sola vez, desde el cierre abierto",
+    /const totalDelDia = useMemo\(\(\) => totalDelDiaZ\(selectedReport \?\? \{\}, modoFacturacion\), \[selectedReport, modoFacturacion\]\)/,
+    "el total del dia se resuelve una sola vez, desde el cierre abierto y con el modo de la farmacia",
   );
 
   const tarjeta = recorte(fuente, "Ventas totales", "</div>");
@@ -404,13 +418,34 @@ test("T11: el detalle del historial muestra el total del dia, no el bloque fisca
   );
   assert.match(
     tarjeta,
-    /totalDelDia\.sinComprobante > 0/,
-    "el desglose sin comprobante solo aparece si hubo ventas de ese tipo",
+    /totalDelDia\.sinComprobante > 0 && totalDelDia\.fiscal > 0/,
+    "misma condicion que la pantalla del cierre: sin parte fiscal no hay nada que «incluya»",
   );
   assert.match(
     tarjeta,
     /incluye \{formatMoney\(totalDelDia\.sinComprobante\)\} sin comprobante fiscal/,
     "misma frase que la pantalla del cierre, para que el historial se lea igual",
+  );
+});
+
+// T5: el historial tiene que pasarle el modo a la regla igual que el cierre. El
+// modo lo declara la farmacia en el perfil, y es el mismo que usa el dialogo del Z.
+test("T11/T5: el historial calcula el total del dia con el modo de la farmacia", () => {
+  const fuente = historial();
+  assert.match(
+    fuente,
+    /import \{ resolveModoFacturacion \} from "@\/modules\/auth\/api\/auth\.services"/,
+    "el historial tiene que resolver el modo de la farmacia, igual que el cierre",
+  );
+  assert.match(
+    fuente,
+    /const modoFacturacion = resolveModoFacturacion\(profile\)/,
+    "el modo sale del perfil de la farmacia, no del canal detectado",
+  );
+  assert.equal(
+    (fuente.match(/formatMoney\(totalDelDiaZ\(r, modoFacturacion\)\.total\)/g) ?? []).length,
+    2,
+    "las dos filas del listado tienen que pasarle el modo a la regla del dia",
   );
 });
 
@@ -423,7 +458,7 @@ test("T11: las dos filas del listado arman su total con la regla del dia", () =>
     "ninguna fila puede pintar el campo fiscal crudo como total de ventas",
   );
   assert.equal(
-    (fuente.match(/formatMoney\(totalDelDiaZ\(r\)\.total\)/g) ?? []).length,
+    (fuente.match(/formatMoney\(totalDelDiaZ\(r, modoFacturacion\)\.total\)/g) ?? []).length,
     2,
     "la tarjeta del telefono y la fila de la tabla tienen que usar la regla del dia",
   );
