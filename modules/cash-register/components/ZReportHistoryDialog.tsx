@@ -7,6 +7,7 @@ import {
   HiOutlineArrowLeft,
 } from "react-icons/hi";
 import { useAuthStore } from "@/modules/auth/store/useAuthStore";
+import { resolveModoFacturacion } from "@/modules/auth/api/auth.services";
 import RecordCard from "@/components/ui/record-card";
 import { buildDateRangeParams } from "@/modules/core/utils/date";
 import { fiscalZReportService } from "@/modules/cash-register/api/fiscal-z-report.service";
@@ -78,6 +79,9 @@ function formatDateTime(d: string) {
 export default function ZReportHistoryDialog({ onClose }: ZReportHistoryDialogProps) {
   const profile = useAuthStore((s) => s.profile);
   const pharmacyId = profile?.pharmacyId || profile?.id_group || "";
+  // El modo lo declara la farmacia, igual que en el diálogo del cierre: es lo que
+  // dice cómo se arma el total del día (ver `totalDelDiaZ`).
+  const modoFacturacion = resolveModoFacturacion(profile);
 
   const [reports, setReports] = useState<ZReportListItem[]>([]);
   const [loading, setLoading] = useState(false);
@@ -134,10 +138,10 @@ export default function ZReportHistoryDialog({ onClose }: ZReportHistoryDialogPr
     setDetailError("");
   }, []);
 
-  // `total_sales` del cierre es solo el bloque fiscal: en una farmacia `simple`,
-  // `pos80` o `digital` vale cero aunque el dia haya vendido, asi que el historial
-  // mostraba «Bs 0,00». El total del dia se arma con la regla del cierre (S13).
-  const totalDelDia = useMemo(() => totalDelDiaZ(selectedReport ?? {}), [selectedReport]);
+  // El total del día depende del modo: en `simple`, `pos80` o `digital` el bloque
+  // fiscal ya trae todos los documentos del día y el bloque sin comprobante es
+  // información; en `fiscal` se suman los dos. La regla vive en un solo lugar (S13).
+  const totalDelDia = useMemo(() => totalDelDiaZ(selectedReport ?? {}, modoFacturacion), [selectedReport, modoFacturacion]);
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm p-4">
@@ -211,8 +215,9 @@ export default function ZReportHistoryDialog({ onClose }: ZReportHistoryDialogPr
                   <span className="text-[10px] font-bold text-emerald-600 uppercase tracking-wider block">Ventas totales</span>
                   <span className="text-base font-black text-emerald-700">{formatMoney(totalDelDia.total)}</span>
                   {/* Misma sub-linea que la pantalla del cierre: cuanto del dia fue sin
-                      comprobante fiscal (S13). Sin el bloque no aparece. */}
-                  {totalDelDia.sinComprobante > 0 && (
+                      comprobante fiscal (S13). Sin el bloque, o con el bloque fiscal en 0
+                      (todo el dia sin comprobante), no aparece: el monto ya es el total. */}
+                  {totalDelDia.sinComprobante > 0 && totalDelDia.fiscal > 0 && (
                     <span className="text-[10px] font-bold text-emerald-600/70 block mt-1">
                       incluye {formatMoney(totalDelDia.sinComprobante)} sin comprobante fiscal
                     </span>
@@ -373,7 +378,7 @@ export default function ZReportHistoryDialog({ onClose }: ZReportHistoryDialogPr
                     }
                     subtitle={formatDate(r.fiscalDate)}
                     fields={[
-                      { label: "Total ventas", value: formatMoney(totalDelDiaZ(r).total), emphasis: "strong" },
+                      { label: "Total ventas", value: formatMoney(totalDelDiaZ(r, modoFacturacion).total), emphasis: "strong" },
                       { label: "Facturas", value: r.invoiceCount != null ? r.invoiceCount : "—" },
                     ]}
                     actions={
@@ -435,7 +440,7 @@ export default function ZReportHistoryDialog({ onClose }: ZReportHistoryDialogPr
                             />
                           )}
                         </td>
-                        <td className="p-4 text-right font-bold text-emerald-600">{formatMoney(totalDelDiaZ(r).total)}</td>
+                        <td className="p-4 text-right font-bold text-emerald-600">{formatMoney(totalDelDiaZ(r, modoFacturacion).total)}</td>
                         <td className="p-4 text-right font-bold text-slate-700">
                           {r.invoiceCount != null ? r.invoiceCount : "—"}
                         </td>

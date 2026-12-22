@@ -186,10 +186,12 @@ export default function ZReportDialog({ onClose, mode }: ZReportDialogProps) {
   // Diferencia entre las órdenes y la máquina fiscal (regla E). Se calcula del Z ya
   // registrado: si no hay segunda lectura, no hay aviso.
   const avisoMaquina = useMemo(() => avisoDeDiferenciaMaquina(report), [report]);
-  // Cuánto se vendió en el día. `total_sales` del backend es sólo el bloque fiscal y
-  // en simple / POS 80 ese bloque vale cero, así que mostrarlo como «Ventas totales»
-  // le decía al operador que no se vendió nada en un día que sí vendió (S8).
-  const totalDelDia = useMemo(() => totalDelDiaZ(report ?? {}), [report]);
+  // Cuánto se vendió en el día. Qué significa `total_sales` depende del modo: en
+  // `fiscal` es sólo el bloque fiscal y el día se arma sumando los dos bloques; en
+  // `simple` / `pos80` / `digital` el backend ya declara todos los documentos del día
+  // ahí y `non_fiscal_sales` es información, así que sumarlo contaba el día dos veces
+  // (`odd/tasks/z-report-modos-sin-maquina.md`).
+  const totalDelDia = useMemo(() => totalDelDiaZ(report ?? {}, modoFacturacion), [report, modoFacturacion]);
   const [errorMessage, setErrorMessage] = useState("");
   // El backend dice si el cierre quedó sin la lectura de la máquina: la caja tiene
   // que saberlo, porque ese Z no se puede comparar contra la máquina.
@@ -1165,9 +1167,12 @@ export default function ZReportDialog({ onClose, mode }: ZReportDialogProps) {
                   <span className="text-base font-black text-emerald-700">
                     {formatMoney(totalDelDia.total)}
                   </span>
-                  {/* `total_sales` es solo el bloque fiscal: en simple y POS 80 vale cero,
-                      asi que la sub-linea dice cuanto del dia fue sin comprobante (S8). */}
-                  {totalDelDia.sinComprobante > 0 && (
+                  {/* La sub-línea dice cuánto del total se vendió sin comprobante fiscal.
+                      Sólo se muestra si hay una parte fiscal: con el bloque fiscal en 0
+                      (forma vieja de los modos sin máquina) el día entero es sin
+                      comprobante y decir «incluye» se leería como si hubiera otra parte;
+                      el monto ya es el total y la tarjeta de abajo lo detalla. */}
+                  {totalDelDia.sinComprobante > 0 && totalDelDia.fiscal > 0 && (
                     <span className="text-[10px] font-bold text-emerald-600/70 block mt-1">
                       incluye {formatMoney(totalDelDia.sinComprobante)} sin comprobante fiscal
                     </span>

@@ -218,7 +218,13 @@ export function avisoSinLecturaMaquina(
 
 /** Total del día de un cierre, separado por origen del comprobante. */
 export interface TotalDelDiaZ {
-  /** Lo que el bloque fiscal declaró (`total_sales` del backend): es la máquina. */
+  /**
+   * Lo que el bloque fiscal declaró (`total_sales` del backend).
+   *
+   * En modo `fiscal` es sólo la máquina. En los modos sin máquina fiscal
+   * (`simple`, `pos80`, `digital`) el backend declara acá TODOS los documentos del
+   * día, incluidas las ventas sin comprobante.
+   */
   fiscal: number;
   /** Ventas del día que no llevan comprobante fiscal (`SIMPLE-`/`POS80-`/`NOFISCAL-`). */
   sinComprobante: number;
@@ -227,22 +233,72 @@ export interface TotalDelDiaZ {
 }
 
 /**
+ * Si el modo cierra sin máquina fiscal. Un modo desconocido cae del lado fiscal,
+ * con el mismo criterio defensivo que `cierrePorModo`: lo que no sabemos leer no
+ * puede ser justamente el que deja de sumar.
+ */
+function cierraSinMaquinaFiscal(modo: ModoFacturacion | null | undefined): boolean {
+  return modo === "simple" || modo === "pos80" || modo === "digital";
+}
+
+/** Documentos que el bloque fiscal declaró para el día (`invoices.count`). */
+function documentosDelBloqueFiscal(reporte: {
+  invoices?: { count?: number | null } | null;
+  /** El listado publica el conteo plano, sin el bloque `invoices`. */
+  invoiceCount?: number | null;
+}): number {
+  return Number(reporte.invoices?.count ?? reporte.invoiceCount) || 0;
+}
+
+/**
  * Cuánto se vendió en el día, según el cierre que acaba de registrarse.
  *
- * `total_sales` del backend es **solo el bloque fiscal**: en una farmacia `simple`
- * o `pos80` vale cero, porque sus ventas son `no_fiscal`. Mostrar ese campo como
- * «Ventas totales» le decía al operador que no se vendió nada en un día que sí
- * vendió, así que el total del día se arma con los dos bloques.
+ * El modo decide cómo se arma, porque `total_sales` **no significa lo mismo en
+ * todos los modos**:
  *
- * No se toca el campo del backend a propósito: `total_sales` es fiscal por
- * definición y lo consumen los workers del Z, la alerta `ventas_sin_comprobante`
- * y el archivo que se le entrega al ente.
+ * - `fiscal`: `total_sales` es sólo el bloque fiscal y las ventas sin comprobante
+ *   (`no_fiscal`) quedan fuera, así que el total del día se arma sumando los dos
+ *   bloques (S4, sin cambios).
+ * - sin máquina fiscal (`simple`, `pos80`, `digital`): el backend declara en
+ *   `total_sales` TODOS los documentos del día (`Σ total_ves`, incluidas las ventas
+ *   `SIMPLE-`/`POS80-`/`NOFISCAL-`) y llena `non_fiscal_sales` como información.
+ *   Sumar los dos bloques contaba el día dos veces: el Z #58 de Tía daba
+ *   Bs 338.556,44 en un día que vendió Bs 169.278,22 (`odd/tasks/z-report-modos-sin-maquina.md`, S2).
+ * - sin máquina fiscal con la **forma vieja** (`total_sales` en 0 e `invoices.count`
+ *   en 0, de los Z guardados antes del backfill): sigue sumando como antes, para no
+ *   romper los Z viejos de otras farmacias.
+ *
+ * No se toca el campo del backend a propósito: `total_sales` es el bloque fiscal que
+ * consumen los workers del Z, la alerta `ventas_sin_comprobante` y el archivo que se
+ * le entrega al ente.
  */
-export function totalDelDiaZ(reporte: {
-  totalSales?: number | null;
-  nonFiscalSales?: { total?: number | null } | null;
-}): TotalDelDiaZ {
+export function totalDelDiaZ(
+  reporte: {
+    totalSales?: number | null;
+    nonFiscalSales?: { total?: number | null } | null;
+    invoices?: { count?: number | null } | null;
+    invoiceCount?: number | null;
+  },
+  /** Modo de facturación de la farmacia. Sin modo (o desconocido) se resuelve como `fiscal`. */
+  modo?: ModoFacturacion | null,
+): TotalDelDiaZ {
   const fiscal = toBs2(Number(reporte.totalSales) || 0);
   const sinComprobante = toBs2(Number(reporte.nonFiscalSales?.total) || 0);
+
+  // Modo fiscal: los dos bloques son ventas distintas y se suman. Es también la
+  // salida para un modo que no sabemos leer.
+  if (!cierraSinMaquinaFiscal(modo)) {
+    return { fiscal, sinComprobante, total: toBs2(fiscal + sinComprobante) };
+  }
+
+  // Sin máquina fiscal, forma nueva: el bloque fiscal ya es el día completo y
+  // `non_fiscal_sales` es información. Se reconoce por el monto o por los documentos
+  // que el bloque declara (los Z legacy que ya declaraban documentos son esta forma).
+  if (fiscal > 0 || documentosDelBloqueFiscal(reporte) > 0) {
+    return { fiscal, sinComprobante, total: fiscal };
+  }
+
+  // Sin máquina fiscal, forma vieja (bloque en 0/0): el día esta en el bloque sin
+  // comprobante y se sigue sumando, como antes del cambio del backend.
   return { fiscal, sinComprobante, total: toBs2(fiscal + sinComprobante) };
 }
