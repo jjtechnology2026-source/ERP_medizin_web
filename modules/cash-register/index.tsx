@@ -9,6 +9,8 @@ import Sheet from "@/components/ui/sheet";
 import { useCashierWorkflowStore } from "@/modules/cash-register/store/cashier-workflow.store";
 import { useCurrentOrderStore } from "@/modules/cash-register/store/current-order.store";
 import { useCurrencyStore } from "@/modules/core/store/currency.store";
+import { productsService } from "@/modules/products/api/products.service";
+import type { Medication } from "@/modules/orders/types/orders";
 import CashierSessionCard from "@/modules/cash-register/components/CashierSessionCard";
 import ProductSearchBar from "@/modules/cash-register/components/ProductSearchBar";
 import ActionButtons from "@/modules/cash-register/components/ActionButtons";
@@ -93,6 +95,32 @@ export default function CashRegisterFeature() {
       await ensureSession();
     })();
   }, [pharmacyId, load, ensureSession]);
+
+  // Precarga el producto "Bolsa y empaque" de la farmacia: viaja como una linea
+  // normal del carrito en cada venta nueva. Si la farmacia no la tiene cargada
+  // (o la consulta falla) la caja queda igual que antes, sin bolsa.
+  useEffect(() => {
+    if (!pharmacyId) return;
+    let cancelled = false;
+    (async () => {
+      let bolsa: Medication | null = null;
+      try {
+        const page = await productsService.getCursorInventory(String(pharmacyId), {
+          category: "Bolsa y empaque",
+          limit: 1,
+        });
+        bolsa = page.medications[0] ?? null;
+      } catch (e) {
+        console.error("[Caja] No se pudo cargar la bolsa de empaque:", e);
+        bolsa = null;
+      }
+      if (cancelled) return;
+      useCurrentOrderStore.getState().setBolsaEmpaque(bolsa);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [pharmacyId]);
 
   // Enter → "siguiente" (checkout): pasa del carrito al diálogo de cliente.
   // No dispara mientras se escribe en inputs/selects ni con un diálogo abierto.

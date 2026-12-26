@@ -10,6 +10,8 @@ import { hasUsableBarcode, normalizeBarcode } from "@/modules/cash-register/lib/
 interface CurrentOrderState {
   orders: Order[];
   currentOrderIndex: number;
+  /** Producto "Bolsa y empaque" de la farmacia: se precarga en toda orden nueva. */
+  bolsaEmpaque: Medication | null;
   selectedPaymentMethod: PaymentMethod;
   activePaymentMethods: PaymentMethod[];
   payments: Record<PaymentMethod, Payment>;
@@ -35,6 +37,12 @@ interface CurrentOrderActions {
   switchOrder: (index: number) => void;
   addMedication: (med: Medication, quantity: number) => { success: boolean; error?: string };
   removeMedication: (index: number) => void;
+  /**
+   * Guarda la bolsa de empaque de la farmacia y la precarga en las ordenes que
+   * ya existan vacias. `null` = la farmacia no tiene bolsa: las ordenes siguen
+   * naciendo vacias.
+   */
+  setBolsaEmpaque: (med: Medication | null) => void;
   updateQuantity: (index: number, quantity: number) => { success: boolean; error?: string };
   setCustomerField: (field: string, value: string) => void;
   setPaymentMethod: (method: PaymentMethod) => void;
@@ -67,7 +75,27 @@ function newOrderId(): string {
   return `ORD-${ulid()}`;
 }
 
-function createEmptyOrder(): Order {
+/**
+ * Linea de bolsa lista para precargar en un carrito nuevo, o `null` si no hay
+ * bolsa que precargar.
+ *
+ * - Solo con `stock >= 1`: la bolsa no se precarga si la farmacia la tiene
+ *   agotada. Va directo a `medications`, sin pasar por el guard de
+ *   `addMedication`.
+ * - Codigo normalizado igual que en `addMedication`: si el cajero escanea la
+ *   misma bolsa, cae sobre esta linea y no se duplica el renglon.
+ * - `quantity: 1`: es una linea normal del carrito; la X la quita como a
+ *   cualquier producto y no se vuelve a agregar dentro de la misma venta.
+ */
+function bolsaLine(bolsa: Medication | null | undefined): Medication | null {
+  if (!bolsa) return null;
+  if (Number(bolsa.stock) < 1) return null;
+  if (!hasUsableBarcode(bolsa.barCode)) return null;
+  return { ...bolsa, barCode: normalizeBarcode(bolsa.barCode), quantity: 1 };
+}
+
+function createEmptyOrder(bolsa: Medication | null = null): Order {
+  const line = bolsaLine(bolsa);
   return {
     date: new Date().toISOString(),
     id: newOrderId(),
@@ -76,7 +104,7 @@ function createEmptyOrder(): Order {
     nameAgent: "",
     idPharmacy: "",
     idGroup: "",
-    medications: [],
+    medications: line ? [line] : [],
     totalreal: 0,
     totalsystem: 0,
     rifEmisor: "",
@@ -112,17 +140,32 @@ type CurrentOrderStore = CurrentOrderState & CurrentOrderActions;
 export const useCurrentOrderStore = create<CurrentOrderStore>()((set, get) => ({
   orders: [createEmptyOrder()],
   currentOrderIndex: 0,
+  bolsaEmpaque: null,
   selectedPaymentMethod: "efectivo",
   activePaymentMethods: ["efectivo"],
   payments: createDefaultPayments(),
 
   newOrder: () => {
     set((s) => ({
-      orders: [...s.orders, createEmptyOrder()],
+      orders: [...s.orders, createEmptyOrder(s.bolsaEmpaque)],
       currentOrderIndex: s.orders.length,
       payments: createDefaultPayments(),
       activePaymentMethods: ["efectivo"],
     }));
+  },
+
+  setBolsaEmpaque: (med) => {
+    set((s) => {
+      const line = bolsaLine(med);
+      // Solo la orden que todavia esta vacia la recibe: una venta en curso (o
+      // una donde el cajero ya quito la bolsa con la X) no se toca.
+      const orders = line
+        ? s.orders.map((o) =>
+            o.medications.length === 0 ? { ...o, medications: [line] } : o
+          )
+        : s.orders;
+      return { bolsaEmpaque: med, orders };
+    });
   },
 
   renewOrderId: () => {
@@ -138,7 +181,7 @@ export const useCurrentOrderStore = create<CurrentOrderStore>()((set, get) => ({
       const updated = s.orders.filter((_, i) => i !== s.currentOrderIndex);
       const newIndex = Math.min(s.currentOrderIndex, updated.length - 1);
       return {
-        orders: updated.length === 0 ? [createEmptyOrder()] : updated,
+        orders: updated.length === 0 ? [createEmptyOrder(s.bolsaEmpaque)] : updated,
         currentOrderIndex: newIndex,
       };
     });
@@ -174,7 +217,8 @@ export const useCurrentOrderStore = create<CurrentOrderStore>()((set, get) => ({
   },
 
   deleteAllOrders: () => {
-    set({ orders: [createEmptyOrder()], currentOrderIndex: 0, payments: createDefaultPayments(), activePaymentMethods: ["efectivo"] });
+    const { bolsaEmpaque } = get();
+    set({ orders: [createEmptyOrder(bolsaEmpaque)], currentOrderIndex: 0, payments: createDefaultPayments(), activePaymentMethods: ["efectivo"] });
   },
 
   switchOrder: (index) => {
@@ -535,7 +579,7 @@ export const useCurrentOrderStore = create<CurrentOrderStore>()((set, get) => ({
   clearCurrentOrder: () =>
     set((s) => {
       const updated = s.orders.map((o, i) =>
-        i === s.currentOrderIndex ? createEmptyOrder() : o
+        i === s.currentOrderIndex ? createEmptyOrder(s.bolsaEmpaque) : o
       );
       return { orders: updated, payments: createDefaultPayments(), activePaymentMethods: ["efectivo"] };
     }),

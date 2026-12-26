@@ -87,6 +87,8 @@ export const productsService = {
       stockFilter?: "in" | "out";
       resumen?: boolean;
       offset?: number;
+      /** Filtro exacto por `products.category` (ej. `"Bolsa y empaque"`). */
+      category?: string;
     } = {}
   ): Promise<{
     medications: Medication[];
@@ -102,6 +104,8 @@ export const productsService = {
     if (q) params.set("query", q);
     if (opts.lowStock) params.set("low_stock", "true");
     if (opts.stockFilter) params.set("stock_filter", opts.stockFilter);
+    const category = opts.category?.trim();
+    if (category) params.set("category", category);
     if (opts.resumen) params.set("resumen", "true");
     const { data } = await api.get(
       `/admin/Pharmacy/${pharmacyId}/medications/cursor?${params}`
