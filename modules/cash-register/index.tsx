@@ -109,7 +109,10 @@ export default function CashRegisterFeature() {
           category: "Bolsa y empaque",
           limit: 1,
         });
-        bolsa = page.medications[0] ?? null;
+        // Se filtra también en cliente: un backend sin el filtro `category`
+        // devolvería el primer producto del inventario y lo precargaría como bolsa.
+        bolsa =
+          page.medications.find((m) => m.category === "Bolsa y empaque") ?? null;
       } catch (e) {
         console.error("[Caja] No se pudo cargar la bolsa de empaque:", e);
         bolsa = null;
